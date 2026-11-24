@@ -1,0 +1,40 @@
+plugins {
+    alias(libs.plugins.androidApplication)
+    alias(libs.plugins.composeCompiler)
+}
+
+kotlin {
+    jvmToolchain(21)
+}
+
+android {
+    namespace = "dev.filippo.navi.android"
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = "dev.filippo.naviplayer"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.0.0"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            // Personal sideload build: signed with the local debug key.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+    }
+}
+
+dependencies {
+    implementation(project(":ui"))
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.session)
+}

@@ -1,0 +1,121 @@
+package dev.filippo.navi.player
+
+import dev.filippo.navi.subsonic.Song
+import dev.filippo.navi.subsonic.SubsonicClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlin.time.TimeSource
+
+data class PlaybackState(
+    val queue: List<Song> = emptyList(),
+    val index: Int = -1,
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val playing: Boolean = false,
+    val buffering: Boolean = false,
+) {
+    val current: Song? get() = queue.getOrNull(index)
+}
+
+/** Local playback on this device. Must be called from the main thread. */
+class PlayerController(
+    private val engine: AudioEngine,
+    private val client: () -> SubsonicClient?,
+    scope: CoroutineScope,
+) {
+    private val engineState = MutableStateFlow(EngineState())
+    private val queue = MutableStateFlow<List<Song>>(emptyList())
+    private val _userActions = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    /** Emits on explicit user/remote actions (load, seek, skip) so continuity can publish promptly. */
+    val userActions = _userActions.asSharedFlow()
+
+    val state: StateFlow<PlaybackState> = combine(queue, engineState) { q, e ->
+        PlaybackState(
+            queue = q,
+            index = e.index,
+            positionMs = e.positionMs,
+            durationMs = if (e.durationMs > 0) e.durationMs else (q.getOrNull(e.index)?.duration ?: 0) * 1000L,
+            playing = e.playing,
+            buffering = e.buffering,
+        )
+    }.stateIn(scope, SharingStarted.Eagerly, PlaybackState())
+
+    val queueFlow: StateFlow<List<Song>> = queue.asStateFlow()
+
+    private var stateMark = TimeSource.Monotonic.markNow()
+
+    /** Position right now, extrapolated from the engine's last (periodic) report. */
+    fun positionNow(): Long {
+        val e = engineState.value
+        val pos = if (e.playing && !e.buffering) e.positionMs + stateMark.elapsedNow().inWholeMilliseconds else e.positionMs
+        return if (e.durationMs > 0) pos.coerceAtMost(e.durationMs) else pos
+    }
+
+    init {
+        engine.setListener(object : EngineListener {
+            override fun onStateChanged(state: EngineState) {
+                engineState.value = state
+                stateMark = TimeSource.Monotonic.markNow()
+            }
+        })
+    }
+
+    fun load(songs: List<Song>, startIndex: Int = 0, positionMs: Long = 0, play: Boolean = true) {
+        println("NaviContinuity load index=$startIndex pos=$positionMs play=$play")
+        val c = client() ?: return
+        if (songs.isEmpty()) return
+        queue.value = songs
+        engine.setQueue(
+            songs.map { item(c, it) },
+            startIndex.coerceIn(songs.indices),
+            positionMs,
+            play,
+        )
+        _userActions.tryEmit(Unit)
+    }
+
+    fun append(songs: List<Song>) {
+        val c = client() ?: return
+        if (songs.isEmpty()) return
+        queue.value = queue.value + songs
+        engine.addItems(songs.map { item(c, it) })
+    }
+
+    private fun item(c: SubsonicClient, song: Song) = EngineItem(
+        id = song.id,
+        url = c.streamUrl(song.id),
+        title = song.title,
+        artist = song.artist,
+        album = song.album,
+        artworkUrl = c.coverUrl(song.coverArt, 600),
+        durationMs = song.duration * 1000L,
+    )
+
+    fun play() = engine.play().also { _userActions.tryEmit(Unit) }
+    fun pause() = engine.pause().also { _userActions.tryEmit(Unit) }
+    fun toggle() = if (state.value.playing) pause() else play()
+    fun seekTo(ms: Long) {
+        println("NaviContinuity seekTo $ms (was ${positionNow()})")
+        engine.seekTo(ms)
+        _userActions.tryEmit(Unit)
+    }
+    fun skipTo(index: Int) = engine.skipTo(index).also { _userActions.tryEmit(Unit) }
+
+    fun next() {
+        val s = state.value
+        if (s.index + 1 < s.queue.size) skipTo(s.index + 1)
+    }
+
+    fun previous() {
+        val s = state.value
+        if (s.positionMs > 3000 || s.index <= 0) seekTo(0) else skipTo(s.index - 1)
+    }
+}

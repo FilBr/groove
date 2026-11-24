@@ -1,0 +1,528 @@
+import NaviCore
+import SwiftUI
+
+enum TrackStyle {
+    case numbered(albumArtist: String?)
+    case withArtwork
+}
+
+/// Track rows separated by hairlines: double-click to play, the hover play button needs one click.
+/// With details on, rows also show favourite, plays, rating and audio format when there's room.
+struct TrackList: View {
+    @Environment(AppModel.self) private var model
+    let songs: [Song]
+    let style: TrackStyle
+    var details = true
+    var sources = true
+    var showsArtist = true
+    @State private var width: CGFloat = 0
+
+    private var columns: TrackColumns {
+        guard details else { return .none }
+        return width > (style.isArtwork ? 1040 : 760) ? .full : .compact
+    }
+
+    /// Width of each of the Artist and Album columns; only mixed lists (playlists, search) get them.
+    private var sourceWidth: CGFloat? {
+        guard details, sources, style.isArtwork, width > 720 else { return nil }
+        var fixed: CGFloat = 20 + 40 + TrackMetrics.heart + TrackMetrics.rating + TrackMetrics.time + 16 * 7
+        if columns == .full { fixed += TrackMetrics.plays + TrackMetrics.format + 32 }
+        return max(100, (width - fixed) * 0.27)
+    }
+
+    var body: some View {
+        let sources = sourceWidth
+        LazyVStack(spacing: 0) {
+            if columns != .none { TrackHeader(style: style, columns: columns, sourceWidth: sources) }
+            ForEach(Array(songs.enumerated()), id: \.offset) { i, song in
+                if i > 0 { Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.horizontal, 10) }
+                TrackRow(song: song, index: i, style: style, columns: columns, sourceWidth: sources, showsArtist: showsArtist) { model.play(songs, at: i) }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
+enum TrackColumns { case none, compact, full }
+
+private enum TrackMetrics {
+    static let heart: CGFloat = 22
+    static let plays: CGFloat = 64
+    static let rating: CGFloat = 76
+    static let format: CGFloat = 96
+    static let time: CGFloat = 44
+}
+
+private struct TrackHeader: View {
+    let style: TrackStyle
+    let columns: TrackColumns
+    let sourceWidth: CGFloat?
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Text(style.isArtwork ? "" : "#").frame(width: style.isArtwork ? 40 : 30)
+            Text("Title")
+            Spacer(minLength: 12)
+            if let sourceWidth {
+                Text("Artist").frame(width: sourceWidth, alignment: .leading)
+                Text("Album").frame(width: sourceWidth, alignment: .leading)
+            }
+            Color.clear.frame(width: TrackMetrics.heart, height: 1)
+            if columns == .full { Text("Plays").frame(width: TrackMetrics.plays, alignment: .trailing) }
+            Text("Rating").frame(width: TrackMetrics.rating, alignment: .leading)
+            if columns == .full { Text("Format").frame(width: TrackMetrics.format, alignment: .trailing) }
+            Image(systemName: "clock").frame(width: TrackMetrics.time, alignment: .trailing)
+        }
+        .font(.kicker(8))
+        .tracking(1.4)
+        .textCase(.uppercase)
+        .foregroundStyle(.white.opacity(0.4))
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.08)).frame(height: 1).padding(.horizontal, 10) }
+    }
+}
+
+private struct TrackRow: View {
+    @Environment(AppModel.self) private var model
+    let song: Song
+    let index: Int
+    let style: TrackStyle
+    let columns: TrackColumns
+    var sourceWidth: CGFloat? = nil
+    var showsArtist = true
+    let play: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        let isCurrent = model.current?.id == song.id
+        HStack(spacing: 16) {
+            leading(isCurrent: isCurrent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(song.title)
+                    .font(.system(size: 14, weight: isCurrent ? .semibold : .regular))
+                    .foregroundStyle(isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                if let subtitle {
+                    Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+            Spacer(minLength: 12)
+            if let sourceWidth {
+                ArtistLinks(song: song).frame(width: sourceWidth, alignment: .leading)
+                TrackLink(text: song.album, route: song.albumId.map { .album($0) }).frame(width: sourceWidth, alignment: .leading)
+            }
+            if columns != .none {
+                FavouriteButton(starred: model.isStarred(song), rowHover: hover) { model.toggleStar(song) }
+                    .frame(width: TrackMetrics.heart)
+                if columns == .full {
+                    Text(plays)
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(.white.opacity((song.playCount?.int32Value ?? 0) > 0 ? 0.6 : 0.25))
+                        .frame(width: TrackMetrics.plays, alignment: .trailing)
+                }
+                RatingStars(rating: model.rating(song), rowHover: hover) { model.setRating(song, $0) }
+                    .frame(width: TrackMetrics.rating, alignment: .leading)
+                if columns == .full {
+                    FormatBadge(song: song).frame(width: TrackMetrics.format, alignment: .trailing)
+                }
+            }
+            Text(formatTime(Int64(song.duration) * 1000))
+                .font(.system(size: 12).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: TrackMetrics.time, alignment: .trailing)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: style.isArtwork ? 56 : 46)
+        .background(RoundedRectangle(cornerRadius: 10).fill(hover ? Color.white.opacity(0.08) : .clear))
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture(count: 2).onEnded(play))
+        .onHover { hover = $0 }
+        .help(info)
+        .contextMenu {
+            Button("Play", action: play)
+            Button(model.isStarred(song) ? "Remove from Favourites" : "Add to Favourites") { model.toggleStar(song) }
+            Menu("Rate") {
+                ForEach(1...5, id: \.self) { n in
+                    Button(String(repeating: "★", count: n)) { model.setRating(song, n) }
+                }
+                Button("Clear Rating") { model.setRating(song, 0) }
+            }
+        }
+    }
+
+    @ViewBuilder private func leading(isCurrent: Bool) -> some View {
+        ZStack {
+            if case .withArtwork = style {
+                CoverView(coverArt: song.coverArt, size: 120, corner: 6)
+                    .opacity(isCurrent || hover ? 0.3 : 1)
+            } else if !isCurrent && !hover {
+                Text(song.track.map { String(format: "%02d", $0.int32Value) } ?? String(format: "%02d", index + 1))
+                    .font(.display(17, weight: .regular).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            if hover {
+                Button(action: play) {
+                    Image(systemName: "play.fill")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Play")
+            } else if isCurrent {
+                EqualizerIcon(playing: model.now.playing, color: model.palette.accent)
+                    .frame(width: 14, height: 13)
+            }
+        }
+        .font(.system(size: 13, weight: .semibold))
+        .frame(width: style.isArtwork ? 40 : 30, height: 40)
+    }
+
+    private var subtitle: String? {
+        if sourceWidth != nil { return nil }
+        switch style {
+        case .numbered(let albumArtist):
+            return song.artist != nil && song.artist != albumArtist ? song.artist : nil
+        case .withArtwork:
+            return [showsArtist ? song.artist : nil, song.album].compactMap { $0 }.joined(separator: " · ")
+        }
+    }
+
+    private var plays: String {
+        let n = Int(song.playCount?.int32Value ?? 0)
+        return n == 0 ? "—" : n == 1 ? "1 play" : "\(n) plays"
+    }
+
+    /// Hover tooltip with the less common metadata.
+    private var info: String {
+        var parts: [String] = []
+        if let genre = song.genre, !genre.isEmpty { parts.append(genre) }
+        if let year = song.year { parts.append("\(year.int32Value)") }
+        if let bpm = song.bpm?.int32Value, bpm > 0 { parts.append("\(bpm) BPM") }
+        if let bitRate = song.bitRate?.int32Value, bitRate > 0 { parts.append("\(bitRate) kbps") }
+        if let size = song.size?.int64Value, size > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+        }
+        if let played = song.played.flatMap({ try? Date($0, strategy: .iso8601) }) {
+            parts.append("Last played " + played.formatted(.relative(presentation: .named)))
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Each credited artist as its own link, falling back to the plain artist field.
+private struct ArtistLinks: View {
+    let song: Song
+
+    var body: some View {
+        let refs = song.artists.reduce(into: [ArtistRef]()) { list, ref in
+            if !list.contains(where: { $0.id == ref.id }) { list.append(ref) }
+        }
+        if refs.isEmpty {
+            TrackLink(text: song.artist, route: song.artistId.map { .artist($0) })
+        } else {
+            HStack(spacing: 0) {
+                ForEach(Array(refs.enumerated()), id: \.element.id) { i, ref in
+                    if i > 0 { Text(", ").font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).fixedSize() }
+                    TrackLink(text: ref.name, route: .artist(ref.id)).layoutPriority(Double(refs.count - i))
+                }
+            }
+            .clipped()
+        }
+    }
+}
+
+/// Artist or album name in a track row; underlines on hover and opens its page.
+private struct TrackLink: View {
+    let text: String?
+    let route: Route?
+    @State private var hover = false
+
+    var body: some View {
+        if let text, !text.isEmpty {
+            if let route {
+                NavigationLink(value: route) {
+                    Text(text)
+                        .foregroundStyle(.white.opacity(hover ? 1 : 0.6))
+                        .underline(hover, color: .white.opacity(0.5))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hover = $0 }
+                .font(.system(size: 13))
+                .lineLimit(1)
+                .help(text)
+            } else {
+                Text(text).font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+            }
+        }
+    }
+}
+
+private struct FavouriteButton: View {
+    let starred: Bool
+    let rowHover: Bool
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: starred ? "heart.fill" : "heart")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(starred ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(hover ? 0.9 : 0.5)))
+                .scaleEffect(hover ? 1.15 : 1)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(starred || rowHover ? 1 : 0)
+        .onHover { hover = $0 }
+        .animation(.spring(duration: 0.25, bounce: 0.4), value: starred)
+        .help(starred ? "Remove from Favourites" : "Add to Favourites")
+    }
+}
+
+/// Five small stars; hovering previews a rating and clicking sets it (click the same star to clear).
+private struct RatingStars: View {
+    let rating: Int
+    let rowHover: Bool
+    let set: (Int) -> Void
+    @State private var preview: Int?
+
+    var body: some View {
+        let shown = preview ?? rating
+        HStack(spacing: 2) {
+            ForEach(1...5, id: \.self) { n in
+                Button { set(n) } label: {
+                    Image(systemName: n <= shown ? "star.fill" : "star")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(n <= shown ? AnyShapeStyle(preview != nil ? AnyShapeStyle(.white) : AnyShapeStyle(.tint)) : AnyShapeStyle(.white.opacity(0.3)))
+                        .frame(width: 13, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { preview = n } else if preview == n { preview = nil }
+                }
+            }
+        }
+        .opacity(rating > 0 || rowHover ? 1 : 0)
+        .help(rating > 0 ? "Rated \(rating) of 5" : "Rate")
+    }
+}
+
+/// Codec plus resolution, e.g. "FLAC 24/96" or "MP3 320"; lossless formats are tinted.
+private struct FormatBadge: View {
+    let song: Song
+
+    var body: some View {
+        if let suffix = song.suffix?.uppercased(), !suffix.isEmpty {
+            let lossless = ["FLAC", "ALAC", "WAV", "AIFF", "APE", "WV"].contains(suffix)
+            Text([suffix, detail].compactMap { $0 }.joined(separator: " "))
+                .font(.kicker(8))
+                .tracking(0.6)
+                .lineLimit(1)
+                .foregroundStyle(lossless ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.55)))
+                .padding(.horizontal, 7)
+                .frame(height: 18)
+                .overlay(Capsule().strokeBorder(lossless ? AnyShapeStyle(.tint.opacity(0.5)) : AnyShapeStyle(.white.opacity(0.18))))
+        }
+    }
+
+    private var detail: String? {
+        if let depth = song.bitDepth?.int32Value, let rate = song.samplingRate?.int32Value, depth > 0, rate > 0 {
+            let khz = Double(rate) / 1000
+            return "\(depth)/" + (khz.rounded() == khz ? "\(Int(khz))" : String(format: "%.1f", khz))
+        }
+        if let bitRate = song.bitRate?.int32Value, bitRate > 0 { return "\(bitRate)" }
+        return nil
+    }
+}
+
+private extension TrackStyle {
+    var isArtwork: Bool { if case .withArtwork = self { true } else { false } }
+}
+
+private struct CollectionHeader: View {
+    @Environment(AppModel.self) private var model
+    let kicker: String
+    let title: String
+    let artist: String?
+    var artistRoute: Route?
+    let meta: String
+    let coverArt: String?
+    let songs: [Song]
+    @State private var palette: Palette?
+
+    var body: some View {
+        let p = palette ?? .fallback
+        HStack(alignment: .bottom, spacing: 36) {
+            CoverView(coverArt: coverArt, size: 600, corner: 14)
+                .frame(width: 270)
+                .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+            VStack(alignment: .leading, spacing: 0) {
+                Kicker(text: kicker).foregroundStyle(p.accentColor)
+                Text(title)
+                    .font(.display(48, weight: .black))
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.6)
+                    .padding(.top, 10)
+                TitleRule().padding(.top, 14)
+                if let artist {
+                    Group {
+                        if let artistRoute {
+                            NavigationLink(value: artistRoute) { Text(artist) }.buttonStyle(.plain)
+                        } else {
+                            Text(artist)
+                        }
+                    }
+                    .font(.system(size: 18, weight: .semibold))
+                    .padding(.top, 14)
+                }
+                Text(meta)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 6)
+                HStack(spacing: 10) {
+                    AccentButton(title: "Play", icon: "play.fill", palette: p) { model.play(songs) }
+                    OutlineButton(title: "Shuffle", icon: "shuffle") { model.play(songs, shuffle: true) }
+                }
+                .padding(.top, 22)
+            }
+            .padding(.bottom, 4)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+        .padding(.top, 30)
+        .padding(.bottom, 12)
+        .tint(p.accentColor)
+        .coverPalette(coverArt, into: $palette)
+        .pagePalette(palette)
+    }
+}
+
+struct AlbumView: View {
+    let client: SubsonicClient
+    let id: String
+
+    var body: some View {
+        Loading(id: id, cached: { client.cachedAlbum(id: id) }, load: { try await client.album(id: id) }) { album in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    CollectionHeader(
+                        kicker: "Album" + (album.year.map { " · \($0)" } ?? ""),
+                        title: album.name,
+                        artist: album.artist,
+                        artistRoute: album.artistId.map { Route.artist($0) },
+                        meta: formatTotal(album.song),
+                        coverArt: album.coverArt,
+                        songs: album.song
+                    )
+                    TrackList(songs: album.song, style: .numbered(albumArtist: album.artist))
+                        .padding(10)
+                        .glassCard()
+                        .padding(.horizontal, Metrics.pagePadding)
+                    MissingTracks(album: album)
+                        .padding(.horizontal, Metrics.pagePadding)
+                        .padding(.top, 20)
+                }
+                .padding(.bottom, Metrics.pagePadding)
+            }
+            .debugBottom()
+        }
+    }
+}
+
+struct PlaylistView: View {
+    let client: SubsonicClient
+    let id: String
+
+    var body: some View {
+        Loading(id: id, cached: { client.cachedPlaylist(id: id) }, load: { try await client.playlist(id: id) }) { playlist in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    CollectionHeader(kicker: "Playlist", title: playlist.name, artist: nil, meta: formatTotal(playlist.entry),
+                                     coverArt: playlist.coverArt, songs: playlist.entry)
+                    TrackList(songs: playlist.entry, style: .withArtwork)
+                        .padding(10)
+                        .glassCard()
+                        .padding(.horizontal, Metrics.pagePadding)
+                    .padding(.bottom, Metrics.pagePadding)
+                }
+            }
+        }
+    }
+}
+
+struct QueueView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let queue = model.now.queue
+        let index = Int(model.now.index)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if let song = model.current {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Kicker(text: model.now.remoteDeviceName.map { "Playing on \($0)" } ?? "Now playing")
+                            .foregroundStyle(model.palette.accentColor)
+                        HStack(spacing: 12) {
+                            CoverView(coverArt: song.coverArt, size: 300, corner: 4).frame(width: 64)
+                                .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(song.title).font(.display(17))
+                                Text(song.artist ?? "").font(.system(size: 12)).foregroundStyle(.secondary)
+                            }
+                            .lineLimit(2)
+                        }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Up Next").font(.display(22))
+                    TitleRule(width: 32)
+                }
+                let upcoming = queue.indices.filter { $0 > index }
+                if upcoming.isEmpty {
+                    Text("Nothing queued.").font(.system(size: 13)).foregroundStyle(.secondary)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(upcoming, id: \.self) { i in
+                            QueueRow(song: queue[i], number: i - index) { model.skip(to: i) }
+                        }
+                    }
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+private struct QueueRow: View {
+    let song: Song
+    let number: Int
+    let play: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(String(format: "%02d", number))
+                .font(.display(13, weight: .regular).monospacedDigit())
+                .foregroundStyle(.tertiary)
+                .frame(width: 20, alignment: .leading)
+            CoverView(coverArt: song.coverArt, size: 120, corner: 6).frame(width: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(song.title).font(.system(size: 13))
+                Text(song.artist ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 4)
+        .background(RoundedRectangle(cornerRadius: 8).fill(hover ? Color.white.opacity(0.08) : .clear))
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2, perform: play)
+        .onHover { hover = $0 }
+    }
+}

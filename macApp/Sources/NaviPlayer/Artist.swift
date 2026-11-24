@@ -1,0 +1,308 @@
+import NaviCore
+import SwiftUI
+
+struct ArtistView: View {
+    let client: SubsonicClient
+    let id: String
+
+    var body: some View {
+        Loading(id: id, cached: { client.cachedArtist(id: id) }, load: { try await client.artist(id: id) }) { artist in
+            ArtistPage(client: client, artist: artist)
+        }
+    }
+}
+
+private enum ReleaseKind: String, CaseIterable {
+    case all = "All", albums = "Albums", singles = "Singles & EPs", compilations = "Compilations", live = "Live"
+
+    init(_ album: Album) {
+        let types = album.releaseTypes.map { $0.lowercased() }
+        if album.isCompilation?.boolValue == true || types.contains("compilation") { self = .compilations }
+        else if types.contains("live") { self = .live }
+        else if types.contains("single") || types.contains("ep") { self = .singles }
+        else { self = .albums }
+    }
+
+    var label: String {
+        switch self {
+        case .all, .albums: "Album"
+        case .singles: "Single"
+        case .compilations: "Compilation"
+        case .live: "Live"
+        }
+    }
+}
+
+private struct ArtistPage: View {
+    @Environment(AppModel.self) private var model
+    let client: SubsonicClient
+    let artist: ArtistDetail
+    @State private var info: ArtistInfo?
+    @State private var songs: [Song]?
+    @State private var popular: [Song] = []
+    @State private var showAllPopular = false
+    @State private var filter: ReleaseKind = .all
+    @State private var palette: Palette?
+    @State private var width: CGFloat = 0
+
+    private var albums: [Album] {
+        artist.album.sorted { ($0.year?.intValue ?? 0) > ($1.year?.intValue ?? 0) }
+    }
+
+    private var kinds: [ReleaseKind] {
+        let present = Set(artist.album.map(ReleaseKind.init))
+        return present.count > 1 ? ReleaseKind.allCases.filter { $0 == .all || present.contains($0) } : []
+    }
+
+    var body: some View {
+        let p = palette ?? .fallback
+        ScrollView {
+            VStack(alignment: .leading, spacing: 44) {
+                ArtistHero(artist: artist, songs: songs, popular: popular, palette: p, playRadio: playRadio)
+                Group {
+                    if width > 1080, let bio = biography {
+                        HStack(alignment: .top, spacing: 28) {
+                            popularSection
+                            AboutCard(text: bio, link: info?.lastFmUrl).frame(width: 340)
+                        }
+                    } else {
+                        popularSection
+                        if let bio = biography { AboutCard(text: bio, link: info?.lastFmUrl) }
+                    }
+                }
+                discography
+                MissingReleases(artistName: artist.name, owned: artist.album, songs: songs)
+                if let similar = info?.similarArtist, !similar.isEmpty { similarSection(similar) }
+            }
+            .padding(.horizontal, Metrics.pagePadding)
+            .padding(.bottom, Metrics.pagePadding)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        }
+        .debugBottom()
+        .tint(p.accentColor)
+        .coverPalette(artist.coverArt ?? artist.album.first?.coverArt, into: $palette)
+        .pagePalette(palette)
+        .task(id: "\(artist.id)|\(model.libraryVersion)") { await load() }
+    }
+
+    @ViewBuilder private var popularSection: some View {
+        if !popular.isEmpty {
+            VStack(alignment: .leading, spacing: 16) {
+                SectionHeader(title: "Popular")
+                TrackList(songs: Array(popular.prefix(showAllPopular ? 10 : 5)), style: .withArtwork, sources: false, showsArtist: false)
+                    .padding(10)
+                    .glassCard()
+                if popular.count > 5 {
+                    Button { withAnimation(.snappy(duration: 0.3)) { showAllPopular.toggle() } } label: {
+                        Kicker(text: showAllPopular ? "Show less" : "Show more", size: 9).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 12)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if songs == nil {
+            VStack(alignment: .leading, spacing: 16) {
+                SectionHeader(title: "Popular")
+                VStack(spacing: 14) {
+                    ForEach(0..<5, id: \.self) { _ in SkeletonBlock(width: nil, height: 36) }
+                }
+                .padding(16)
+                .glassCard()
+                .shimmer()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var discography: some View {
+        let shown = albums.filter { filter == .all || ReleaseKind($0) == filter }
+        return VStack(alignment: .leading, spacing: 18) {
+            SectionHeader(title: "Discography") {
+                HStack(spacing: 8) {
+                    ForEach(kinds, id: \.self) { kind in
+                        FilterChip(title: kind.rawValue, selected: filter == kind) {
+                            withAnimation(.snappy(duration: 0.25)) { filter = kind }
+                        }
+                    }
+                }
+            }
+            LazyVGrid(columns: albumGrid, spacing: 32) {
+                ForEach(shown, id: \.id) { album in
+                    AlbumTile(album: album, subtitle: [album.year.map { "\($0.intValue)" }, ReleaseKind(album).label]
+                        .compactMap { $0 }.joined(separator: " · "))
+                }
+            }
+        }
+    }
+
+    private func similarSection(_ similar: [Artist]) -> some View {
+        let count = max(1, Int((width + 24) / (150 + 24)))
+        return VStack(alignment: .leading, spacing: 18) {
+            SectionHeader(title: "Fans also like")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24, alignment: .top), count: count), spacing: 24) {
+                ForEach(similar.prefix(count), id: \.id) { ArtistTile(artist: $0) }
+            }
+        }
+    }
+
+    private var biography: String? {
+        guard let raw = info?.biography else { return nil }
+        let text = raw
+            .replacingOccurrences(of: "<a [^>]*>.*?</a>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    private func load() async {
+        info = client.cachedArtistInfo(id: artist.id)
+        if let fresh = try? await client.artistInfo(id: artist.id) { withAnimation(.easeOut(duration: 0.25)) { info = fresh } }
+
+        let reload = songs != nil
+        var all: [Song] = []
+        for album in albums.prefix(60) {
+            if Task.isCancelled { return }
+            if !reload, let detail = client.cachedAlbum(id: album.id) {
+                all += detail.song
+            } else if let detail = try? await client.album(id: album.id) {
+                all += detail.song
+            }
+        }
+        let own = all.filter { $0.artistId == artist.id || $0.artists.contains { $0.id == artist.id } }
+        let mine = own.isEmpty ? all : own
+        var top = (try? await client.topSongs(artist: artist.name, count: 10)) ?? []
+        if top.isEmpty {
+            top = mine.filter { ($0.playCount?.intValue ?? 0) > 0 }
+                .sorted { ($0.playCount?.intValue ?? 0) > ($1.playCount?.intValue ?? 0) }
+                .prefix(10).map { $0 }
+            if top.count < 5 { top += mine.filter { s in !top.contains { $0.id == s.id } }.prefix(10 - top.count) }
+        }
+        withAnimation(.easeOut(duration: 0.25)) {
+            songs = mine
+            popular = top
+        }
+    }
+
+    private func playRadio() {
+        Task {
+            guard let radio = try? await client.artistRadio(artistId: artist.id, count: 50), !radio.isEmpty else {
+                if let songs { model.play(songs, shuffle: true) }
+                return
+            }
+            model.play(radio)
+        }
+    }
+}
+
+private struct ArtistHero: View {
+    @Environment(AppModel.self) private var model
+    let artist: ArtistDetail
+    let songs: [Song]?
+    let popular: [Song]
+    let palette: Palette
+    let playRadio: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 40) {
+            ZStack {
+                Circle().fill(palette.accentColor.opacity(0.35)).blur(radius: 50).frame(width: 300, height: 300)
+                CoverView(coverArt: artist.coverArt ?? artist.album.first?.coverArt, size: 600, corner: 999)
+                    .frame(width: 230)
+                    .overlay(Circle().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+            }
+            .frame(width: 250, height: 250)
+            VStack(alignment: .leading, spacing: 0) {
+                Kicker(text: "Artist").foregroundStyle(palette.accentColor)
+                Text(artist.name)
+                    .font(.display(64, weight: .black))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.5)
+                    .padding(.top, 10)
+                TitleRule().padding(.top, 14)
+                Text(stats)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 14)
+                if !genres.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(genres, id: \.self) { genre in
+                            Text(genre)
+                                .font(.system(size: 11, weight: .semibold))
+                                .padding(.horizontal, 10)
+                                .frame(height: 22)
+                                .background(Capsule().fill(.white.opacity(0.1)))
+                        }
+                    }
+                    .padding(.top, 12)
+                }
+                HStack(spacing: 10) {
+                    AccentButton(title: "Play", icon: "play.fill", palette: palette) { play(shuffle: false) }
+                    OutlineButton(title: "Shuffle", icon: "shuffle") { play(shuffle: true) }
+                    OutlineButton(title: "Radio", icon: "dot.radiowaves.left.and.right", action: playRadio)
+                }
+                .padding(.top, 22)
+                .disabled(songs == nil && popular.isEmpty)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 30)
+    }
+
+    private func play(shuffle: Bool) {
+        if shuffle, let songs { model.play(songs, shuffle: true) }
+        else if !popular.isEmpty { model.play(popular) }
+        else if let songs { model.play(songs, shuffle: shuffle) }
+    }
+
+    private var stats: String {
+        let albums = artist.album
+        var parts = ["\(albums.count) release" + (albums.count == 1 ? "" : "s")]
+        let count = songs?.count ?? albums.reduce(0) { $0 + Int($1.songCount) }
+        parts.append("\(count) songs")
+        let years = albums.compactMap { $0.year?.intValue }.filter { $0 > 0 }
+        if let lo = years.min(), let hi = years.max() { parts.append(lo == hi ? "\(lo)" : "\(lo)–\(hi)") }
+        let plays = albums.reduce(0) { $0 + ($1.playCount?.intValue ?? 0) }
+        if plays > 0 { parts.append("\(plays.formatted()) plays") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var genres: [String] {
+        var counts: [String: Int] = [:]
+        for genre in artist.album.compactMap(\.genre) where !genre.isEmpty { counts[genre, default: 0] += 1 }
+        return counts.sorted { $0.value > $1.value }.prefix(4).map(\.key)
+    }
+}
+
+private struct AboutCard: View {
+    let text: String
+    let link: String?
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionHeader(title: "About")
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundStyle(.white.opacity(0.8))
+                .lineSpacing(4)
+                .lineLimit(expanded ? nil : 7)
+            HStack(spacing: 16) {
+                Button { withAnimation(.snappy(duration: 0.3)) { expanded.toggle() } } label: {
+                    Kicker(text: expanded ? "Show less" : "Read more", size: 9)
+                }
+                .buttonStyle(.plain)
+                if let link, let url = URL(string: link) {
+                    Link(destination: url) { Kicker(text: "Last.fm ↗", size: 9).foregroundStyle(.secondary) }
+                }
+            }
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard()
+    }
+}

@@ -1,0 +1,278 @@
+import NaviCore
+import SwiftUI
+
+enum SidebarItem: Hashable {
+    case home, albums, artists, playlists
+    case playlist(String)
+}
+
+enum Route: Hashable {
+    case album(String)
+    case artist(String)
+    case playlist(String)
+    case remoteArtist(RemoteArtist)
+    case remoteAlbum(RemoteAlbum)
+}
+
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let client = model.client {
+            MainView(client: client)
+        } else {
+            LoginView()
+        }
+    }
+}
+
+struct MainView: View {
+    @Environment(AppModel.self) private var model
+    let client: SubsonicClient
+    @State private var selection: SidebarItem = .home
+    @State private var path = NavigationPath()
+    @State private var query = ""
+    @State private var playlists: [Playlist] = []
+    @State private var showQueue = false
+    @State private var showLyrics = false
+    @AppStorage("sidebarCompact") private var storedCompact = false
+    @State private var compactSidebar = UserDefaults.standard.bool(forKey: "sidebarCompact")
+    @FocusState private var searchFocused: Bool
+    @Namespace private var lyricsSpace
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(spacing: 0) {
+                WindowDragArea().frame(height: Self.topStrip)
+                Sidebar(selection: selection, playlists: playlists, compact: compactSidebar, select: select)
+                    .glassCard(radius: 18)
+            }
+            .frame(width: compactSidebar ? Sidebar.compactWidth : Sidebar.fullWidth)
+            .zIndex(1)
+
+            ZStack(alignment: .top) {
+                NavigationStack(path: $path) {
+                    content
+                        .navigationDestination(for: Route.self) { route in
+                            Group {
+                                switch route {
+                                case .album(let id): AlbumView(client: client, id: id)
+                                case .artist(let id): ArtistView(client: client, id: id)
+                                case .playlist(let id): PlaylistView(client: client, id: id)
+                                case .remoteArtist(let artist): RemoteArtistView(client: client, artist: artist)
+                                case .remoteAlbum(let album): RemoteAlbumView(client: client, album: album)
+                                }
+                            }
+                            .navigationBarBackButtonHidden(true)
+                        }
+                }
+                .safeAreaPadding(.top, 50)
+                .mask(VStack(spacing: 0) {
+                    Color.clear.frame(height: 42)
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
+                    Color.black
+                })
+
+                TopBar(
+                    leadingInset: compactSidebar ? Self.toggleX + 26 + 8 - (16 + Sidebar.compactWidth) : 0,
+                    canGoBack: !path.isEmpty,
+                    back: { if !path.isEmpty { path.removeLast() } },
+                    query: $query,
+                    focus: $searchFocused
+                )
+                .opacity(showLyrics ? 0 : 1)
+                .allowsHitTesting(!showLyrics)
+
+                if showLyrics {
+                    LyricsCardBackground()
+                        .matchedGeometryEffect(id: "lyrics", in: lyricsSpace)
+                        .padding(.top, 8)
+                        .transition(.opacity.animation(.easeOut(duration: 0.2)))
+                    LyricsView(close: { setLyrics(false) })
+                        .clipShape(RoundedRectangle(cornerRadius: 22))
+                        .padding(.top, 8)
+                        .transition(.asymmetric(
+                            insertion: .opacity.animation(.easeOut(duration: 0.35).delay(0.18)),
+                            removal: .opacity.animation(.easeIn(duration: 0.12))
+                        ))
+                        .zIndex(1)
+                }
+            }
+
+            if showQueue {
+                QueueView()
+                    .frame(width: 320)
+                    .glassCard()
+                    .padding(.top, 8)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 8)
+        .overlay(alignment: .topLeading) {
+            CircleIconButton(icon: "sidebar.left", help: compactSidebar ? "Expand Sidebar" : "Collapse Sidebar", size: 26, action: toggleSidebar)
+                .padding(.leading, Self.toggleX)
+                .padding(.top, 14)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .animation(.snappy, value: showQueue)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            PlayerBar(
+                showQueue: $showQueue,
+                showLyrics: Binding(get: { showLyrics }, set: { setLyrics($0) }),
+                lyricsSpace: lyricsSpace,
+                openAlbum: { song in song.albumId.map { open(.album($0)) } },
+                openArtist: openArtist
+            )
+            .padding(8)
+        }
+        .overlay(alignment: .bottom) { ToastView().padding(.bottom, 120) }
+        .background(AmbientBackground(palette: model.ambientPalette).ignoresSafeArea())
+        .onChange(of: selection) { path = NavigationPath() }
+        .onChange(of: query) {
+            path = NavigationPath()
+            if !query.isEmpty { setLyrics(false) }
+        }
+        .task(id: client.credentials.serverUrl) {
+            if playlists.isEmpty { playlists = client.cachedPlaylists() ?? [] }
+            if let fresh = try? await client.playlists() { playlists = fresh }
+        }
+        #if DEBUG
+        .task { await debugOpen() }
+        #endif
+    }
+
+    private func select(_ item: SidebarItem) {
+        query = ""
+        setLyrics(false)
+        if selection == item { path = NavigationPath() } else { selection = item }
+    }
+
+    private func open(_ route: Route) {
+        setLyrics(false)
+        guard query.isEmpty else {
+            // Clearing the search resets the path, so push once that has happened.
+            query = ""
+            DispatchQueue.main.async { path.append(route) }
+            return
+        }
+        path.append(route)
+    }
+
+    private func openArtist(of song: Song) {
+        if let id = song.artistId { return open(.artist(id)) }
+        guard let albumId = song.albumId else { return }
+        Task {
+            var album = client.cachedAlbum(id: albumId)
+            if album == nil { album = try? await client.album(id: albumId) }
+            if let id = album?.artistId { open(.artist(id)) }
+        }
+    }
+
+    /// Room above the sidebar for the window buttons and the collapse button.
+    private static let topStrip: CGFloat = 50
+    /// Collapse button position, just right of the window buttons.
+    private static let toggleX: CGFloat = 92
+
+    private func toggleSidebar() {
+        withAnimation(.smooth(duration: 0.45)) { compactSidebar.toggle() }
+        storedCompact = compactSidebar
+    }
+
+    private func setLyrics(_ on: Bool) {
+        guard on != showLyrics else { return }
+        withAnimation(.spring(duration: 0.55, bounce: 0.12)) { showLyrics = on }
+    }
+
+    #if DEBUG
+    /// Screenshot helper: NAVI_DEBUG=album|lyrics|artists|queue opens a page with the newest album loaded paused.
+    private func debugOpen() async {
+        guard let mode = ProcessInfo.processInfo.environment["NAVI_DEBUG"],
+              let album = try? await client.albumList(type: "newest", size: 1, offset: 0).first,
+              let detail = try? await client.album(id: album.id) else { return }
+        let position = Int64(ProcessInfo.processInfo.environment["NAVI_POS"] ?? "") ?? 42_000
+        let play = ProcessInfo.processInfo.environment["NAVI_PLAY"] != nil
+        if play { model.engine.volume = 0 }
+        model.core.player.load(songs: detail.song, startIndex: 1, positionMs: position, play: play)
+        if mode.contains("album") { path.append(Route.album(album.id)) }
+        if mode.contains("artists") { selection = .artists }
+        if mode.contains("remoteartist"), let sc = model.soulSync,
+           let artist = try? await sc.findArtist(name: ProcessInfo.processInfo.environment["NAVI_ARTIST"] ?? "Bastille") {
+            path.append(Route.remoteArtist(artist))
+        }
+        if mode.contains("remotealbum"), let sc = model.soulSync,
+           let found = try? await sc.search(query: ProcessInfo.processInfo.environment["NAVI_ARTIST"] ?? "bastille wild world") {
+            if let album = found.albums.first(where: { $0.albumType == "album" }) { path.append(Route.remoteAlbum(album)) }
+        }
+        if mode.contains("artistpage"), let artistId = album.artistId { path.append(Route.artist(artistId)) }
+        if mode.contains("playlist"), let first = playlists.first { selection = .playlist(first.id) }
+        if mode.contains("queue") { showQueue = true }
+        if mode.contains("compact") { compactSidebar = true }
+        if let q = ProcessInfo.processInfo.environment["NAVI_QUERY"] { query = q }
+        if mode.contains("lyrics") {
+            try? await Task.sleep(for: .seconds(1.5))
+            setLyrics(true)
+        }
+    }
+    #endif
+
+    @ViewBuilder private var content: some View {
+        if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+            SearchView(client: client, query: query, playlists: playlists)
+        } else {
+            switch selection {
+            case .home: HomeView(client: client)
+            case .albums: AlbumsView(client: client)
+            case .artists: ArtistsView(client: client)
+            case .playlists: PlaylistsView(client: client)
+            case .playlist(let id): PlaylistView(client: client, id: id).id(id)
+            }
+        }
+    }
+}
+
+extension View {
+    /// Screenshot helper: NAVI_BOTTOM pins scroll views to their end.
+    @ViewBuilder func debugBottom() -> some View {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["NAVI_BOTTOM"] != nil {
+            defaultScrollAnchor(.bottom).defaultScrollAnchor(.bottom, for: .sizeChanges)
+        } else { self }
+        #else
+        self
+        #endif
+    }
+}
+
+/// Runs an async load keyed on `id` and shows a spinner or error until it finishes.
+struct Loading<T, Content: View>: View {
+    @Environment(AppModel.self) private var model
+    let id: String
+    var cached: () -> T? = { nil }
+    let load: () async throws -> T
+    @ViewBuilder let content: (T) -> Content
+    @State private var result: Result<T, Error>?
+    @State private var loadedId: String?
+
+    var body: some View {
+        Group {
+            switch result {
+            case nil: ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .failure(let error):
+                ContentUnavailableView("Couldn't Load", systemImage: "exclamationmark.triangle",
+                                       description: Text(error.localizedDescription))
+            case .success(let value): content(value)
+            }
+        }
+        .task(id: "\(id)|\(model.libraryVersion)") {
+            if loadedId == id, case .success = result {
+                if let fresh = try? await load(), !Task.isCancelled { result = .success(fresh) }
+                return
+            }
+            let stale = cached()
+            result = stale.map { .success($0) }
+            do { result = .success(try await load()) } catch { if stale == nil { result = .failure(error) } }
+            loadedId = id
+        }
+    }
+}
+

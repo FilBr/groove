@@ -1,0 +1,260 @@
+package dev.filippo.navi.ui
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import dev.filippo.navi.subsonic.Album
+import dev.filippo.navi.subsonic.Artist
+import dev.filippo.navi.subsonic.Playlist
+import dev.filippo.navi.subsonic.Song
+import dev.filippo.navi.subsonic.SubsonicClient
+
+val LocalApp = compositionLocalOf<AppState> { error("No AppState") }
+val LocalClient = compositionLocalOf<SubsonicClient> { error("No client") }
+
+expect fun hourOfDay(): Int
+expect fun todayLabel(): String
+
+fun greeting(): String = when (hourOfDay()) {
+    in 5..11 -> "Good morning"
+    in 12..17 -> "Good afternoon"
+    else -> "Good evening"
+}
+
+object Metrics {
+    val page = 20.dp
+    val tile = 152.dp
+}
+
+fun ImageRequest.Builder.withHeaders(headers: Map<String, String>): ImageRequest.Builder =
+    if (headers.isEmpty()) this
+    else httpHeaders(NetworkHeaders.Builder().apply { headers.forEach { (k, v) -> set(k, v) } }.build())
+
+/** Cover art with the server's auth headers, a placeholder note while loading, and rounded corners. */
+@Composable
+fun Cover(coverArt: String?, modifier: Modifier = Modifier, size: Int = 300, corner: Dp = 8.dp, url: String? = null) {
+    val client = LocalClient.current
+    val src = url ?: client.coverUrl(coverArt, size)
+    val context = LocalPlatformContext.current
+    val shape = if (corner >= 999.dp) CircleShape else RoundedCornerShape(corner)
+    Box(
+        modifier.aspectRatio(1f).clip(shape).background(Color.White.copy(alpha = 0.07f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Default.MusicNote, null, Modifier.size(22.dp), tint = Ink.tertiary)
+        if (src != null) {
+            val request = remember(src) {
+                ImageRequest.Builder(context).data(src).withHeaders(client.credentials.headers).crossfade(true).build()
+            }
+            AsyncImage(request, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        }
+    }
+}
+
+@Composable
+fun rememberCoverPalette(coverArt: String?): Palette? {
+    val client = LocalClient.current
+    return rememberPalette(client.coverUrl(coverArt, 300), client.credentials.headers)
+}
+
+@Composable
+fun AlbumTile(album: Album, modifier: Modifier = Modifier, subtitle: String? = album.artist) {
+    val app = LocalApp.current
+    Column(modifier.tap { app.navigate(Screen.Album(album.id)) }) {
+        Cover(album.coverArt, Modifier.fillMaxWidth().shadow(10.dp, RoundedCornerShape(10.dp)), corner = 10.dp)
+        Spacer(Modifier.height(10.dp))
+        Text(album.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!subtitle.isNullOrEmpty()) {
+            Text(subtitle, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+fun ArtistTile(artist: Artist, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    Column(modifier.tap { app.navigate(Screen.Artist(artist.id)) }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Cover(artist.coverArt, Modifier.fillMaxWidth(), corner = 999.dp)
+        Spacer(Modifier.height(10.dp))
+        Text(artist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (artist.albumCount > 0) Text(plural(artist.albumCount, "album"), style = body(12.sp, color = Ink.secondary))
+    }
+}
+
+@Composable
+fun PlaylistTile(playlist: Playlist, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    Column(modifier.tap { app.navigate(Screen.Playlist(playlist.id)) }) {
+        Cover(playlist.coverArt, Modifier.fillMaxWidth(), corner = 10.dp)
+        Spacer(Modifier.height(10.dp))
+        Text(playlist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(plural(playlist.songCount, "song"), style = body(12.sp, color = Ink.secondary))
+    }
+}
+
+/** Big serif page title with a date-like kicker and a trailing action. */
+@Composable
+fun PageHeader(kicker: String?, title: String, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            if (kicker != null) Kicker(kicker)
+            Text(title, Modifier.padding(top = 6.dp), style = display(34.sp, FontWeight.Black), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            TitleRule(Modifier.padding(top = 12.dp))
+        }
+        trailing()
+    }
+}
+
+/** Three bouncing bars for the playing track. */
+@Composable
+fun Equalizer(playing: Boolean, color: Color, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "eq")
+    val durations = listOf(450, 600, 380)
+    val rest = listOf(0.45f, 0.8f, 0.6f)
+    Row(modifier.size(14.dp, 13.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
+        durations.forEachIndexed { i, d ->
+            val h by transition.animateFloat(0.25f, 1f, infiniteRepeatable(tween(d), RepeatMode.Reverse), label = "bar$i")
+            Box(
+                Modifier.weight(1f).fillMaxHeight()
+                    .graphicsLayer {
+                        scaleY = if (playing) h else rest[i]
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+                    }
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(color),
+            )
+        }
+    }
+}
+
+enum class RowStyle { Numbered, Artwork }
+
+/** A track in a list: number or artwork, title and artist, duration; long-press for more later. */
+@Composable
+fun TrackRow(song: Song, index: Int, style: RowStyle, accent: Color, onClick: () -> Unit, showArtist: Boolean = true) {
+    val app = LocalApp.current
+    val now by app.core.nowPlaying.collectAsState()
+    val current = now.current?.id == song.id
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .combinedClickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(Modifier.width(if (style == RowStyle.Artwork) 44.dp else 26.dp), contentAlignment = Alignment.Center) {
+            when {
+                style == RowStyle.Artwork -> {
+                    Cover(song.coverArt, Modifier.size(44.dp), size = 120, corner = 6.dp)
+                    if (current) {
+                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                            Equalizer(now.playing, Color.White)
+                        }
+                    }
+                }
+                current -> Equalizer(now.playing, accent)
+                else -> Text(
+                    (song.track ?: (index + 1)).toString().padStart(2, '0'),
+                    style = display(16.sp, FontWeight.Normal), color = Ink.secondary,
+                )
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Text(song.title, style = body(15.sp, FontWeight.Medium, if (current) accent else Ink.primary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val sub = listOfNotNull(song.artist.takeIf { showArtist }, song.album.takeIf { style == RowStyle.Artwork }).joinToString(" · ")
+            if (sub.isNotEmpty()) Text(sub, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(formatTime(song.duration * 1000L), style = body(12.sp, color = Ink.secondary))
+    }
+}
+
+/** Glass card holding a list of tracks separated by hairlines. */
+@Composable
+fun TrackCard(songs: List<Song>, style: RowStyle, accent: Color, modifier: Modifier = Modifier, albumArtist: String? = null, onPlay: (Int) -> Unit) {
+    Column(modifier.fillMaxWidth().glassCard(radius = 20.dp).padding(6.dp)) {
+        songs.forEachIndexed { i, song ->
+            if (i > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Ink.hairline))
+            TrackRow(song, i, style, accent, { onPlay(i) }, showArtist = albumArtist == null || song.artist != albumArtist)
+        }
+    }
+}
+
+/** Width-aware column count for grids of tiles. */
+@Composable
+fun AdaptiveColumns(min: Dp = Metrics.tile, content: @Composable (columns: Int, width: Dp) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = 16.dp
+        val columns = ((maxWidth + gap) / (min + gap)).toInt().coerceAtLeast(2)
+        content(columns, (maxWidth - gap * (columns - 1)) / columns)
+    }
+}
+
+/** Hairline-bordered square shown while a tile loads. */
+@Composable
+fun TileSkeleton(modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.08f)))
+        SkeletonBlock(Modifier.padding(top = 10.dp), width = 110.dp, height = 12.dp)
+        SkeletonBlock(Modifier.padding(top = 6.dp), width = 70.dp, height = 10.dp)
+    }
+}
+
+@Composable
+fun GlassPill(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.3f)).border(1.dp, Ink.stroke, CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        content = content,
+    )
+}

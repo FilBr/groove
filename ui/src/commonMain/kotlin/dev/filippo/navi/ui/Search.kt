@@ -1,0 +1,119 @@
+package dev.filippo.navi.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+
+private enum class SearchFilter(val label: String) { All("All"), Songs("Songs"), Artists("Artists"), Albums("Albums") }
+
+@Composable
+fun SearchScreen() {
+    val app = LocalApp.current
+    val client = LocalClient.current
+    var debounced by remember { mutableStateOf(app.searchQuery.trim()) }
+    var filter by remember { mutableStateOf(SearchFilter.All) }
+    LaunchedEffect(app.searchQuery) { delay(300); debounced = app.searchQuery.trim() }
+    val result by load(client, debounced, app.libraryVersion) { if (debounced.isEmpty()) null else client.search(debounced) }
+    val pad = LocalPagePadding.current
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(28.dp)) {
+        item {
+            Column(Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) {
+                PageHeader("Find anything", "Search")
+                SearchField(app.searchQuery, { app.searchQuery = it }, Modifier.padding(top = 20.dp))
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(top = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) { SearchFilter.entries.forEach { f -> FilterChip(f.label, filter == f) { filter = f } } }
+            }
+        }
+        val r = (result as? Load.Ok)?.value
+        when {
+            debounced.isEmpty() -> item { EmptyState("What do you want to play?", "Search your library for artists, albums and songs.") }
+            result is Load.Loading -> item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { Spinner() } }
+            r == null -> {}
+            r.artist.isEmpty() && r.album.isEmpty() && r.song.isEmpty() -> item { EmptyState("No results", "Nothing in your library matches “$debounced”.") }
+            else -> {
+                if (filter in setOf(SearchFilter.All, SearchFilter.Songs) && r.song.isNotEmpty()) item {
+                    Column(Modifier.padding(horizontal = Metrics.page - 6.dp)) {
+                        SectionHeader("Songs", Modifier.padding(start = 6.dp), size = 22.sp)
+                        val songs = if (filter == SearchFilter.All) r.song.take(5) else r.song
+                        TrackCard(songs, RowStyle.Artwork, Palette.Fallback.accent, Modifier.padding(top = 14.dp)) { i -> app.core.playSongs(r.song, i) }
+                    }
+                }
+                if (filter in setOf(SearchFilter.All, SearchFilter.Artists) && r.artist.isNotEmpty()) item {
+                    Shelf("Artists") { items(r.artist, key = { it.id }) { ArtistTile(it, Modifier.width(124.dp)) } }
+                }
+                if (filter in setOf(SearchFilter.All, SearchFilter.Albums) && r.album.isNotEmpty()) item {
+                    Shelf("Albums") { items(r.album, key = { it.id }) { AlbumTile(it, Modifier.width(Metrics.tile)) } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Shelf(title: String, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+    Column {
+        SectionHeader(title, Modifier.padding(horizontal = Metrics.page), size = 22.sp)
+        LazyRow(Modifier.padding(top = 14.dp), contentPadding = PaddingValues(horizontal = Metrics.page), horizontalArrangement = Arrangement.spacedBy(16.dp), content = content)
+    }
+}
+
+@Composable
+fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "What do you want to play?") {
+    Row(
+        modifier.fillMaxWidth().height(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.28f)).border(1.dp, Ink.stroke, CircleShape).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(Icons.Default.Search, null, Modifier.size(18.dp), tint = Ink.secondary)
+        Box(Modifier.weight(1f)) {
+            if (value.isEmpty()) Text(placeholder, style = body(15.sp, color = Ink.tertiary))
+            BasicTextField(
+                value, onChange, Modifier.fillMaxWidth(), singleLine = true,
+                textStyle = body(15.sp), cursorBrush = SolidColor(Color.White),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            )
+        }
+        if (value.isNotEmpty()) Icon(Icons.Default.Close, "Clear", Modifier.size(18.dp).tap { onChange("") }, tint = Ink.secondary)
+    }
+}

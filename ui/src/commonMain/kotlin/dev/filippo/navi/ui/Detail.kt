@@ -1,0 +1,116 @@
+package dev.filippo.navi.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.filippo.navi.subsonic.Song
+
+@Composable
+fun AlbumScreen(id: String) {
+    val app = LocalApp.current
+    val client = LocalClient.current
+    val album by load(client, id, app.libraryVersion, cached = { client.cachedAlbum(id) }) { client.album(id) }
+    Loaded(album) { a ->
+        CollectionPage(
+            kicker = "Album" + (a.year?.let { " · $it" } ?: ""),
+            title = a.name,
+            artist = a.artist,
+            onArtist = a.artistId?.let { { app.navigate(Screen.Artist(it)) } },
+            coverArt = a.coverArt,
+            songs = a.song,
+            style = RowStyle.Numbered,
+        )
+    }
+}
+
+@Composable
+fun PlaylistScreen(id: String) {
+    val app = LocalApp.current
+    val client = LocalClient.current
+    val playlist by load(client, id, app.libraryVersion, cached = { client.cachedPlaylist(id) }) { client.playlist(id) }
+    Loaded(playlist) { p ->
+        CollectionPage(kicker = "Playlist", title = p.name, artist = null, onArtist = null, coverArt = p.coverArt, songs = p.entry, style = RowStyle.Artwork)
+    }
+}
+
+/** Album/playlist page: cover hero tinted with its palette, play and shuffle, then the tracks on glass. */
+@Composable
+private fun CollectionPage(kicker: String, title: String, artist: String?, onArtist: (() -> Unit)?, coverArt: String?, songs: List<Song>, style: RowStyle) {
+    val app = LocalApp.current
+    val palette = rememberCoverPalette(coverArt)
+    PagePalette(app, palette)
+    val p = palette ?: Palette.Fallback
+    val pad = LocalPagePadding.current
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
+        item {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Metrics.page).padding(top = 20.dp, bottom = 24.dp)) {
+                val wide = maxWidth >= 600.dp
+                val meta = formatTotal(songs)
+                val info: @Composable (Alignment.Horizontal) -> Unit = { align ->
+                    Column(horizontalAlignment = align) {
+                        Kicker(kicker, color = p.accent)
+                        Text(
+                            title, Modifier.padding(top = 8.dp), style = display(if (wide) 44.sp else 30.sp, FontWeight.Black),
+                            textAlign = if (wide) TextAlign.Start else TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        )
+                        TitleRule(Modifier.padding(top = 12.dp))
+                        if (artist != null) {
+                            Text(
+                                artist, Modifier.padding(top = 12.dp).then(if (onArtist != null) Modifier.tap(onClick = onArtist) else Modifier),
+                                style = body(17.sp, FontWeight.SemiBold),
+                            )
+                        }
+                        Text(meta, Modifier.padding(top = 4.dp), style = body(13.sp, color = Ink.secondary))
+                        Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AccentButton("Play", Icons.Default.PlayArrow, enabled = songs.isNotEmpty()) { app.core.playSongs(songs) }
+                            OutlineButton("Shuffle", Icons.Default.Shuffle, enabled = songs.isNotEmpty()) { app.core.playSongs(songs, shuffle = true) }
+                        }
+                    }
+                }
+                if (wide) {
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                        Cover(coverArt, Modifier.width(240.dp).shadow(24.dp, RoundedCornerShape(14.dp), spotColor = Color.Black), size = 600, corner = 14.dp)
+                        info(Alignment.Start)
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Cover(
+                            coverArt, Modifier.fillMaxWidth(0.72f).shadow(28.dp, RoundedCornerShape(14.dp), ambientColor = p.accent, spotColor = Color.Black),
+                            size = 600, corner = 14.dp,
+                        )
+                        Box(Modifier.padding(top = 24.dp)) { info(Alignment.CenterHorizontally) }
+                    }
+                }
+            }
+        }
+        item {
+            if (songs.isEmpty()) EmptyState("Nothing here yet")
+            else TrackCard(songs, style, p.accent, Modifier.padding(horizontal = Metrics.page - 6.dp), albumArtist = artist) { i ->
+                app.core.playSongs(songs, i)
+            }
+        }
+    }
+}

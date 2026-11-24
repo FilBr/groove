@@ -1,0 +1,53 @@
+import org.jetbrains.kotlin.gradle.plugin.mpp.apple.XCFramework
+
+plugins {
+    alias(libs.plugins.kotlinMultiplatform)
+    alias(libs.plugins.androidKmpLibrary)
+    alias(libs.plugins.kotlinSerialization)
+}
+
+kotlin {
+    jvmToolchain(21)
+
+    android {
+        namespace = "dev.filippo.navi.core"
+        compileSdk = 37
+        minSdk = 26
+    }
+    jvm("desktop")
+
+    val xcf = XCFramework("NaviCore")
+    macosArm64 {
+        binaries.framework {
+            baseName = "NaviCore"
+            isStatic = true
+            xcf.add(this)
+        }
+    }
+
+    sourceSets {
+        commonMain.dependencies {
+            api(libs.coroutines.core)
+            implementation(libs.serialization.json)
+            implementation(libs.ktor.client.core)
+            implementation(libs.ktor.client.websockets)
+        }
+        commonTest.dependencies {
+            implementation(libs.kotlin.test)
+            implementation(libs.ktor.client.mock)
+            implementation(libs.coroutines.test)
+        }
+        androidMain.dependencies {
+            implementation(libs.ktor.client.okhttp)
+            api(libs.coroutines.android)
+        }
+        named("desktopMain") {
+            dependencies {
+                implementation(libs.ktor.client.okhttp)
+            }
+        }
+        macosMain.dependencies {
+            implementation(libs.ktor.client.darwin)
+        }
+    }
+}

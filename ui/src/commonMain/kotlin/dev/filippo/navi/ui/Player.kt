@@ -1,0 +1,422 @@
+package dev.filippo.navi.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.AllInclusive
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.filippo.navi.NowPlaying
+import kotlinx.coroutines.delay
+import kotlin.time.TimeSource
+
+/** Playback position that keeps advancing between state updates while playing. */
+@Composable
+fun rememberPosition(now: NowPlaying, tickMs: Long = 500): Long {
+    var position by remember { mutableLongStateOf(now.positionMs) }
+    LaunchedEffect(now) {
+        position = now.positionMs
+        if (!now.playing) return@LaunchedEffect
+        val remote = now.remote
+        val start = TimeSource.Monotonic.markNow()
+        while (true) {
+            delay(tickMs)
+            position = remote?.positionNow() ?: (now.positionMs + start.elapsedNow().inWholeMilliseconds)
+            position = position.coerceAtMost(now.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        }
+    }
+    return position
+}
+
+/** Palette of the playing song's cover. */
+@Composable
+fun rememberNowPalette(): Palette? {
+    val app = LocalApp.current
+    val now by app.core.nowPlaying.collectAsState()
+    return rememberCoverPalette(now.current?.coverArt)
+}
+
+/** Floating glass bar above the tabs: cover, title, play/pause, next, and a thin progress line. */
+@Composable
+fun MiniPlayer(modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val now by app.core.nowPlaying.collectAsState()
+    val song = now.current ?: return
+    val p = rememberNowPalette() ?: Palette.Fallback
+    val position = rememberPosition(now, 1000)
+    val progress = if (now.durationMs > 0) (position.toFloat() / now.durationMs).coerceIn(0f, 1f) else 0f
+
+    Box(
+        modifier
+            .fillMaxWidth()
+            .shadow(18.dp, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(p.background.copy(alpha = 0.92f))
+            .border(1.dp, Ink.stroke, RoundedCornerShape(18.dp))
+            .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (dy < -12) app.playerOpen = true } }
+            .tap { app.playerOpen = true },
+    ) {
+        Row(
+            Modifier.padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Cover(song.coverArt, Modifier.size(44.dp), size = 120, corner = 8.dp)
+            Column(Modifier.weight(1f)) {
+                Text(song.title, style = body(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val sub = now.remoteDeviceName?.let { "Playing on $it" } ?: song.artist.orEmpty()
+                Text(sub, style = body(12.sp, color = if (now.remoteDeviceName != null) p.accent else Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            DeviceButton(size = 40.dp)
+            CircleIconButton(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", size = 40.dp) { app.core.toggle() }
+            CircleIconButton(Icons.Default.SkipNext, "Next", size = 40.dp) { app.core.next() }
+        }
+        Box(Modifier.align(Alignment.BottomStart).padding(horizontal = 14.dp, vertical = 3.dp).fillMaxWidth().height(2.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.15f))) {
+            Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(Color.White))
+        }
+    }
+}
+
+/** Full-screen now playing: big cover, seek bar and transport, with lyrics and queue pages. */
+@Composable
+fun NowPlayingScreen(modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val now by app.core.nowPlaying.collectAsState()
+    val song = now.current
+    val p = rememberNowPalette() ?: Palette.Fallback
+    if (song == null) {
+        LaunchedEffect(Unit) { app.playerOpen = false }
+        return
+    }
+    var dragTotal by remember { mutableStateOf(0f) }
+    Column(
+        modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragTotal = 0f },
+                    onDragEnd = { if (dragTotal > 160) app.playerOpen = false },
+                ) { _, dy -> dragTotal += dy }
+            }
+            .padding(horizontal = 24.dp),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircleIconButton(Icons.Default.KeyboardArrowDown, "Close") { app.playerOpen = false }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Kicker(now.remoteDeviceName?.let { "Playing on $it" } ?: "Now playing", color = if (now.remoteDeviceName != null) p.accent else Ink.secondary)
+                song.album?.let { Text(it, Modifier.padding(top = 2.dp), style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            DeviceButton()
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
+            AnimatedContent(app.playerPage, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "page") { page ->
+                when (page) {
+                    PlayerPage.Cover -> BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        val side = minOf(maxWidth, maxHeight)
+                        Cover(
+                            song.coverArt,
+                            Modifier.size(side)
+                                .shadow(36.dp, RoundedCornerShape(16.dp), ambientColor = p.accent, spotColor = Color.Black)
+                                .pointerInput(song.id) {
+                                    var dx = 0f
+                                    detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
+                                        if (dx < -120) app.core.next() else if (dx > 120) app.core.previous()
+                                    }) { _, d -> dx += d }
+                                },
+                            size = 900, corner = 16.dp,
+                        )
+                    }
+                    PlayerPage.Lyrics -> LyricsPane(Modifier.fillMaxSize())
+                    PlayerPage.Queue -> QueuePane(Modifier.fillMaxSize())
+                }
+            }
+        }
+        Text(song.title, style = display(26.sp, FontWeight.Black), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(
+            song.artist.orEmpty(),
+            Modifier.padding(top = 4.dp).tap(enabled = song.artistId != null) { song.artistId?.let { app.select(Tab.Library); app.navigate(Screen.Artist(it)) } },
+            style = body(16.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        SeekBar(now, Modifier.padding(top = 20.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            var autoplay by remember { mutableStateOf(app.core.autoplay) }
+            BarIcon(Icons.Default.AllInclusive, "Autoplay similar", on = autoplay, accent = p.accent) { autoplay = !autoplay; app.core.autoplay = autoplay }
+            CircleIconButton(Icons.Default.SkipPrevious, "Previous", size = 52.dp) { app.core.previous() }
+            PlayCircle(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", size = 72.dp, glow = p.accent) { app.core.toggle() }
+            CircleIconButton(Icons.Default.SkipNext, "Next", size = 52.dp) { app.core.next() }
+            BarIcon(Icons.Default.Lyrics, "Lyrics", on = app.playerPage == PlayerPage.Lyrics, accent = p.accent) {
+                app.playerPage = if (app.playerPage == PlayerPage.Lyrics) PlayerPage.Cover else PlayerPage.Lyrics
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 16.dp), horizontalArrangement = Arrangement.Center) {
+            PillButton(
+                if (app.playerPage == PlayerPage.Queue) "Back to cover" else "Up next",
+                Icons.AutoMirrored.Filled.QueueMusic,
+            ) { app.playerPage = if (app.playerPage == PlayerPage.Queue) PlayerPage.Cover else PlayerPage.Queue }
+        }
+    }
+}
+
+@Composable
+private fun SeekBar(now: NowPlaying, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val position = rememberPosition(now, 250)
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val duration = now.durationMs.coerceAtLeast(1)
+    val fraction = drag ?: (position.toFloat() / duration).coerceIn(0f, 1f)
+    Column(modifier.fillMaxWidth()) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .height(24.dp)
+                .pointerInput(duration) {
+                    detectTapGestures { o -> app.core.seekTo((o.x / size.width * duration).toLong()) }
+                }
+                .pointerInput(duration) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { o -> drag = (o.x / size.width).coerceIn(0f, 1f) },
+                        onDragEnd = { drag?.let { app.core.seekTo((it * duration).toLong()) }; drag = null },
+                        onDragCancel = { drag = null },
+                    ) { change, _ -> drag = (change.position.x / size.width).coerceIn(0f, 1f) }
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val h = if (drag != null) 6.dp else 4.dp
+            Box(Modifier.fillMaxWidth().height(h).clip(CircleShape).background(Color.White.copy(alpha = 0.18f))) {
+                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.White))
+            }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            Text(formatTime((fraction * duration).toLong()), style = body(11.sp, FontWeight.Medium, Ink.secondary))
+            Spacer(Modifier.weight(1f))
+            Text("-" + formatTime(duration - (fraction * duration).toLong()), style = body(11.sp, FontWeight.Medium, Ink.secondary))
+        }
+    }
+}
+
+/** Synced lyrics that follow playback, tap a line to seek; plain lyrics just scroll. */
+@Composable
+fun LyricsPane(modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val client = LocalClient.current
+    val now by app.core.nowPlaying.collectAsState()
+    val song = now.current ?: return
+    val lyrics by load(client, song.id) { client.lyrics(song) }
+    val position = rememberPosition(now, 300)
+    val list = rememberLazyListState()
+    when (val l = lyrics) {
+        Load.Loading -> Box(modifier, contentAlignment = Alignment.Center) { Spinner() }
+        is Load.Failed -> EmptyState("No lyrics", modifier = modifier)
+        is Load.Ok -> {
+            val lines = l.value?.lines.orEmpty().filter { it.value.isNotBlank() }
+            if (lines.isEmpty()) {
+                Box(modifier, contentAlignment = Alignment.Center) { EmptyState("No lyrics", "This song doesn't have lyrics on the server.") }
+                return
+            }
+            val synced = l.value?.synced == true
+            val active = if (synced) lines.indexOfLast { it.start <= position } else -1
+            LaunchedEffect(active) { if (active >= 0) list.animateScrollToItem(maxOf(0, active - 2)) }
+            LazyColumn(modifier, state = list, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                itemsIndexed(lines) { i, line ->
+                    val color = when {
+                        !synced -> Ink.primary
+                        i == active -> Color.White
+                        i < active -> Ink.tertiary
+                        else -> Ink.secondary
+                    }
+                    Text(
+                        line.value,
+                        Modifier.fillMaxWidth().tap(enabled = synced) { app.core.seekTo(line.start) },
+                        style = display(if (synced) 24.sp else 19.sp, FontWeight.Bold), color = color,
+                    )
+                }
+                item { Spacer(Modifier.height(120.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+fun QueuePane(modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val now by app.core.nowPlaying.collectAsState()
+    val p = rememberNowPalette() ?: Palette.Fallback
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, now.index))
+    Column(modifier) {
+        SectionHeader("Up next", size = 22.sp, trailing = { Text(plural(now.queue.size - now.index - 1, "song"), style = body(12.sp, color = Ink.secondary)) })
+        LazyColumn(Modifier.padding(top = 10.dp).weight(1f), state = list) {
+            itemsIndexed(now.queue, key = { i, s -> "$i-${s.id}" }) { i, song ->
+                Box(Modifier.alpha(if (i < now.index) 0.45f else 1f)) {
+                    TrackRow(song, i, RowStyle.Artwork, p.accent, { app.core.skipTo(i) })
+                }
+            }
+        }
+    }
+}
+
+
+/** Opens the device list when the hub is configured; lights up while playing elsewhere. */
+@Composable
+fun DeviceButton(size: androidx.compose.ui.unit.Dp = 40.dp) {
+    val app = LocalApp.current
+    val continuity by app.core.continuity.collectAsState()
+    val c = continuity ?: return
+    val active by c.activeDeviceId.collectAsState()
+    val p = rememberNowPalette() ?: Palette.Fallback
+    var open by remember { mutableStateOf(false) }
+    val remote = active != null && active != app.core.deviceId
+    CircleIconButton(Icons.Default.Devices, "Play on", size = size, tint = if (remote) p.accent else Color.White) { open = true }
+    if (open) DeviceSheet { open = false }
+}
+
+@Composable
+private fun DeviceSheet(onDismiss: () -> Unit) {
+    val app = LocalApp.current
+    val c = app.core.continuity.collectAsState().value ?: return
+    val devices by c.devices.collectAsState()
+    val active by c.activeDeviceId.collectAsState()
+    val connected by c.connected.collectAsState()
+    val localPlaying = app.core.player.state.collectAsState().value.playing
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().glassCard(radius = 24.dp, tint = Color.Black.copy(alpha = 0.6f)).padding(20.dp)) {
+            Kicker("Continuity")
+            Text("Play on", Modifier.padding(top = 6.dp), style = display(26.sp, FontWeight.Black))
+            TitleRule(Modifier.padding(top = 10.dp, bottom = 14.dp))
+            if (!connected) {
+                Text("Can't reach your server right now.", Modifier.padding(bottom = 8.dp), style = body(14.sp, color = Ink.secondary))
+            } else if (devices.size <= 1) {
+                Text("Open Navi Player on another device signed in to this server and it shows up here.", Modifier.padding(bottom = 8.dp), style = body(14.sp, color = Ink.secondary))
+            }
+            devices.sortedByDescending { it.id == app.core.deviceId }.forEach { d ->
+                val isActive = d.id == active || (active == null && d.id == app.core.deviceId)
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(if (isActive) Color.White.copy(alpha = 0.1f) else Color.Transparent)
+                        .tap { onDismiss(); app.core.playOn(d.id) }
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Icon(if (d.platform == "android") Icons.Default.PhoneAndroid else Icons.Default.Computer, null, tint = Color.White)
+                    Column(Modifier.weight(1f)) {
+                        Text(if (d.id == app.core.deviceId) "This device" else d.name, style = body(15.sp, FontWeight.SemiBold))
+                        val self = d.id == app.core.deviceId
+                        val kind = when (d.platform) { "android" -> "Android"; "macos" -> "Mac"; "windows" -> "Windows"; else -> "Computer" }
+                        val status = when {
+                            self && localPlaying -> "Playing"
+                            self -> d.name
+                            isActive -> "Playing · $kind"
+                            else -> kind
+                        }
+                        Text(status, style = body(12.sp, color = Ink.secondary))
+                    }
+                    if (isActive && (d.id != app.core.deviceId || localPlaying)) Equalizer(true, Color.White)
+                }
+            }
+        }
+    }
+}
+
+/** Desktop side panel version of the now-playing extras. */
+@Composable
+fun PlayerSidePanel(modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    Column(modifier.glassCard(radius = 22.dp).padding(16.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip("Lyrics", app.playerPage != PlayerPage.Queue) { app.playerPage = PlayerPage.Lyrics }
+            FilterChip("Queue", app.playerPage == PlayerPage.Queue) { app.playerPage = PlayerPage.Queue }
+        }
+        Spacer(Modifier.height(14.dp))
+        if (app.playerPage == PlayerPage.Queue) QueuePane(Modifier.weight(1f)) else LyricsPane(Modifier.weight(1f))
+    }
+}
+
+/** Wide-layout bottom bar: track, transport with seek bar, and extras. */
+@Composable
+fun DesktopPlayerBar(modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val now by app.core.nowPlaying.collectAsState()
+    val song = now.current ?: return
+    val p = rememberNowPalette() ?: Palette.Fallback
+    Row(
+        modifier.fillMaxWidth().glassCard(radius = 22.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Cover(song.coverArt, Modifier.size(52.dp), size = 160, corner = 8.dp)
+            Column {
+                Text(song.title, style = body(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(now.remoteDeviceName?.let { "Playing on $it" } ?: song.artist.orEmpty(), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Column(Modifier.weight(1.4f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircleIconButton(Icons.Default.SkipPrevious, "Previous") { app.core.previous() }
+                PlayCircle(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", glow = p.accent) { app.core.toggle() }
+                CircleIconButton(Icons.Default.SkipNext, "Next") { app.core.next() }
+            }
+            SeekBar(now)
+        }
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+            var autoplay by remember { mutableStateOf(app.core.autoplay) }
+            BarIcon(Icons.Default.AllInclusive, "Autoplay similar", on = autoplay, accent = p.accent) { autoplay = !autoplay; app.core.autoplay = autoplay }
+            BarIcon(Icons.Default.Lyrics, "Lyrics and queue", on = app.playerOpen, accent = p.accent) { app.playerOpen = !app.playerOpen }
+            DeviceButton()
+        }
+    }
+}
