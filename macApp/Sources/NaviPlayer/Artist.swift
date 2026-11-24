@@ -13,19 +13,21 @@ struct ArtistView: View {
 }
 
 private enum ReleaseKind: String, CaseIterable {
-    case all = "All", albums = "Albums", singles = "Singles & EPs", compilations = "Compilations", live = "Live"
+    case all = "All", albums = "Albums", eps = "EPs", singles = "Singles", compilations = "Compilations", live = "Live", appearsOn = "Appears on"
 
     init(_ album: Album) {
         let types = album.releaseTypes.map { $0.lowercased() }
         if album.isCompilation?.boolValue == true || types.contains("compilation") { self = .compilations }
         else if types.contains("live") { self = .live }
-        else if types.contains("single") || types.contains("ep") { self = .singles }
+        else if types.contains("ep") { self = .eps }
+        else if types.contains("single") { self = .singles }
         else { self = .albums }
     }
 
     var label: String {
         switch self {
-        case .all, .albums: "Album"
+        case .all, .albums, .appearsOn: "Album"
+        case .eps: "EP"
         case .singles: "Single"
         case .compilations: "Compilation"
         case .live: "Live"
@@ -42,6 +44,7 @@ private struct ArtistPage: View {
     @State private var popular: [Song] = []
     @State private var showAllPopular = false
     @State private var filter: ReleaseKind = .all
+    @State private var appearsOn: [Album] = []
     @State private var palette: Palette?
     @State private var width: CGFloat = 0
 
@@ -50,7 +53,8 @@ private struct ArtistPage: View {
     }
 
     private var kinds: [ReleaseKind] {
-        let present = Set(artist.album.map(ReleaseKind.init))
+        var present = Set(artist.album.map(ReleaseKind.init))
+        if !appearsOn.isEmpty { present.insert(.appearsOn) }
         return present.count > 1 ? ReleaseKind.allCases.filter { $0 == .all || present.contains($0) } : []
     }
 
@@ -116,7 +120,7 @@ private struct ArtistPage: View {
     }
 
     private var discography: some View {
-        let shown = albums.filter { filter == .all || ReleaseKind($0) == filter }
+        let shown = filter == .appearsOn ? appearsOn : albums.filter { filter == .all || ReleaseKind($0) == filter }
         return VStack(alignment: .leading, spacing: 18) {
             SectionHeader(title: "Discography") {
                 HStack(spacing: 8) {
@@ -129,7 +133,7 @@ private struct ArtistPage: View {
             }
             LazyVGrid(columns: albumGrid, spacing: 32) {
                 ForEach(shown, id: \.id) { album in
-                    AlbumTile(album: album, subtitle: [album.year.map { "\($0.intValue)" }, ReleaseKind(album).label]
+                    AlbumTile(album: album, subtitle: [album.year.map { "\($0.intValue)" }, filter == .appearsOn ? album.artist : ReleaseKind(album).label]
                         .compactMap { $0 }.joined(separator: " · "))
                 }
             }
@@ -161,6 +165,9 @@ private struct ArtistPage: View {
     private func load() async {
         info = client.cachedArtistInfo(id: artist.id)
         if let fresh = try? await client.artistInfo(id: artist.id) { withAnimation(.easeOut(duration: 0.25)) { info = fresh } }
+        if let found = try? await client.appearsOn(artistId: artist.id, artistName: artist.name, owned: Set(artist.album.map(\.id))) {
+            appearsOn = found
+        }
 
         let reload = songs != nil
         var all: [Song] = []

@@ -37,7 +37,7 @@ import dev.filippo.navi.subsonic.ArtistDetail
 import kotlinx.coroutines.launch
 
 private enum class ReleaseKind(val label: String) {
-    All("All"), Albums("Albums"), Singles("Singles & EPs"), Compilations("Compilations"), Live("Live");
+    All("All"), Albums("Albums"), EPs("EPs"), Singles("Singles"), Compilations("Compilations"), Live("Live"), AppearsOn("Appears on");
 
     companion object {
         fun of(album: Album): ReleaseKind {
@@ -45,7 +45,8 @@ private enum class ReleaseKind(val label: String) {
             return when {
                 album.isCompilation == true || "compilation" in types -> Compilations
                 "live" in types -> Live
-                "single" in types || "ep" in types -> Singles
+                "ep" in types -> EPs
+                "single" in types -> Singles
                 else -> Albums
             }
         }
@@ -71,8 +72,11 @@ private fun ArtistPage(artist: ArtistDetail) {
     val popular by load(client, artist.name) { client.topSongs(artist.name, 10) }
     val info by load(client, artist.id, cached = { client.cachedArtistInfo(artist.id) }) { client.artistInfo(artist.id) }
     var kind by remember(artist.id) { mutableStateOf(ReleaseKind.All) }
-    val kinds = remember(artist.album) { ReleaseKind.entries.filter { k -> k == ReleaseKind.All || artist.album.any { ReleaseKind.of(it) == k } } }
-    val albums = artist.album.filter { kind == ReleaseKind.All || ReleaseKind.of(it) == kind }.sortedByDescending { it.year ?: 0 }
+    val appearsOn = (load(client, artist.id) { client.appearsOn(artist.id, artist.name, artist.album.map { it.id }.toSet()) }.value as? Load.Ok)?.value.orEmpty()
+    val kinds = remember(artist.album, appearsOn) {
+        ReleaseKind.entries.filter { k -> k == ReleaseKind.All || (if (k == ReleaseKind.AppearsOn) appearsOn.isNotEmpty() else artist.album.any { ReleaseKind.of(it) == k }) }
+    }
+    val albums = if (kind == ReleaseKind.AppearsOn) appearsOn else artist.album.filter { kind == ReleaseKind.All || ReleaseKind.of(it) == kind }.sortedByDescending { it.year ?: 0 }
     val pad = LocalPagePadding.current
 
     fun playAll(shuffle: Boolean) = scope.launch {
@@ -126,7 +130,10 @@ private fun ArtistPage(artist: ArtistDetail) {
                     Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
                         albums.chunked(columns).forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                row.forEach { AlbumTile(it, Modifier.width(width), subtitle = it.year?.toString()) }
+                                row.forEach {
+                                    val sub = listOfNotNull(it.year?.toString(), it.artist.takeIf { kind == ReleaseKind.AppearsOn }).joinToString(" · ").ifEmpty { null }
+                                    AlbumTile(it, Modifier.width(width), subtitle = sub)
+                                }
                             }
                         }
                     }

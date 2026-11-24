@@ -32,7 +32,8 @@ class ServerContinuityIT {
     private class FakeEngine(private val scope: CoroutineScope) : AudioEngine {
         private var buffering = false
         private var listener: EngineListener? = null
-        private var items: List<EngineItem> = emptyList()
+        var items: List<EngineItem> = emptyList()
+            private set
         private var index = -1
         private var playing = false
         private var base = 0L
@@ -60,6 +61,57 @@ class ServerContinuityIT {
         override fun seekTo(positionMs: Long) { rebase(positionMs); emit() }
         override fun skipTo(index: Int) { this.index = index; rebase(0); emit() }
         override fun addItems(items: List<EngineItem>) { this.items += items }
+        override fun replaceQueue(items: List<EngineItem>, index: Int) { this.items = items; this.index = index; emit() }
+        override fun setRepeat(mode: Int) {}
+    }
+
+    @Test
+    fun playlistEdits() = runBlocking {
+        val server = System.getenv("NAVI_IT_SERVER") ?: return@runBlocking
+        val client = dev.filippo.navi.subsonic.SubsonicClient(io.ktor.client.HttpClient(), dev.filippo.navi.subsonic.Credentials.fromPassword(server, "test", "test"))
+        val songs = client.randomSongs(4).map { it.id }
+        val id = client.makePlaylist("IT playlist", songs.take(2))
+        client.addToPlaylist(id, songs.drop(2))
+        val entries = client.playlist(id).entry.map { it.id }
+        client.removeFromPlaylist(id, listOf(0, 2))
+        val left = client.playlist(id).entry.map { it.id }
+        client.deletePlaylist(id)
+        assertTrue(entries == songs, "playlist holds $entries, expected $songs")
+        assertTrue(left == listOf(songs[1], songs[3]), "after removing got $left")
+    }
+
+    @Test
+    fun localAddressWhenReachable() = runBlocking {
+        val server = System.getenv("NAVI_IT_SERVER") ?: return@runBlocking
+        val local = server.replace("localhost", "127.0.0.1")
+        val main = newSingleThreadContext("main")
+        val scope = CoroutineScope(SupervisorJob() + main)
+        try {
+            withContext(main) {
+                val engine = FakeEngine(scope)
+                val core = NaviCore(MemStore(), engine, "macos", "Mac", scope)
+                core.login(server, "test", "test", emptyMap())
+                core.playSongs(core.client.value!!.randomSongs(3), 0)
+                suspend fun waitFor(what: String, check: () -> Boolean) {
+                    val start = System.currentTimeMillis()
+                    while (!check()) {
+                        if (System.currentTimeMillis() - start > 8_000) fail("Timed out: $what")
+                        delay(100)
+                    }
+                    println("$what: ${System.currentTimeMillis() - start}ms")
+                }
+                core.saveLocalServer(local)
+                waitFor("switched to local") { core.usingLocal.value && core.client.value?.baseUrl == local }
+                waitFor("queue streams from local") { engine.items.isNotEmpty() && engine.items.all { it.url.startsWith(local) } }
+                core.saveLocalServer("http://127.0.0.1:9")
+                waitFor("back to public") { !core.usingLocal.value && core.client.value?.baseUrl == server }
+                waitFor("queue streams from public") { engine.items.all { it.url.startsWith(server) } }
+                core.continuity.value?.stop()
+            }
+        } finally {
+            scope.cancel()
+            main.close()
+        }
     }
 
     @Test
@@ -114,9 +166,16 @@ class ServerContinuityIT {
                 waitFor("A skipped by B") { a.player.state.value.index == 2 }
 
                 waitFor("B sees the skip") { b.nowPlaying.value.current?.id == songs[2].id }
+                b.toggleShuffle()
+                waitFor("A shuffled by B") { a.player.state.value.shuffle && a.player.state.value.index == 0 && a.player.state.value.current?.id == songs[2].id }
+                assertTrue(a.player.state.value.playing, "shuffle must not interrupt playback")
+                b.cycleRepeat()
+                waitFor("A repeats all") { a.player.state.value.repeat == 1 }
+                waitFor("B sees shuffle + repeat") { b.nowPlaying.value.shuffle && b.nowPlaying.value.repeat == 1 && b.nowPlaying.value.index == 0 }
                 delay(3_000)
                 b.playOn(b.deviceId)
                 waitFor("B playing after pull") { b.player.state.value.playing && b.player.state.value.current?.id == songs[2].id }
+                assertTrue(b.player.state.value.shuffle && b.player.state.value.repeat == 1, "pull keeps shuffle/repeat")
                 val pullStart = System.currentTimeMillis()
                 val aAtPull = engA.position
                 delay(2_000)

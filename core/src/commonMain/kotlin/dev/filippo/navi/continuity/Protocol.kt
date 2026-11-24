@@ -12,6 +12,8 @@ data class SessionState(
     val index: Int,
     val positionMs: Long,
     val playing: Boolean,
+    val shuffle: Boolean = false,
+    val repeat: Int = 0,
 )
 
 @Serializable

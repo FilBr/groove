@@ -19,10 +19,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -36,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.filippo.navi.subsonic.Album
+import dev.filippo.navi.subsonic.Song
 import kotlinx.coroutines.launch
 
 /** Space reserved at the bottom (mini player, nav bar) and top (status bar) of scrolling pages. */
@@ -52,13 +57,19 @@ fun HomeScreen() {
         client.albumList("newest", 1).firstOrNull()
     }
     val pad = LocalPagePadding.current
+    val nowState = app.core.nowPlaying.collectAsState()
+    val remote by remember { derivedStateOf { nowState.value.let { n -> n.current?.takeIf { n.remote != null }?.let { Triple(it, n.remoteDeviceName.orEmpty(), n.playing) } } } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(34.dp)) {
         item {
             PageHeader(todayLabel(), greeting(), Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) {
+                CircleIconButton(Icons.Default.Refresh, "Refresh library", size = 36.dp, modifier = Modifier.align(Alignment.Bottom).padding(bottom = 4.dp)) { app.refresh() }
                 CircleIconButton(Icons.Default.Shuffle, "Shuffle all", size = 44.dp) {
                     scope.launch { runCatching { app.core.playSongs(client.randomSongs(100)) } }
                 }
             }
+        }
+        remote?.let { (song, device, playing) ->
+            item(key = "continue") { ContinueCard(song, device, playing, Modifier.padding(horizontal = Metrics.page)) }
         }
         item {
             Box(Modifier.padding(horizontal = Metrics.page)) {
@@ -69,6 +80,31 @@ fun HomeScreen() {
             }
         }
         shelves.forEach { (type, title) -> item(key = type) { AlbumShelf(type, title) } }
+    }
+}
+
+/** Another device is playing: shows what, with a button to continue here (like Spotify's "Listening on"). */
+@Composable
+private fun ContinueCard(song: Song, device: String, playing: Boolean, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val p = rememberCoverPalette(song.coverArt) ?: Palette.Fallback
+    Row(
+        modifier
+            .fillMaxWidth()
+            .glassCard(radius = 22.dp)
+            .background(Brush.horizontalGradient(listOf(p.accent.copy(alpha = 0.22f), Color.Transparent)))
+            .tap { app.playerOpen = true }
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Cover(song.coverArt, Modifier.size(56.dp), size = 160, corner = 8.dp)
+        Column(Modifier.weight(1f)) {
+            Kicker(if (playing) "Playing on $device" else "Paused on $device", color = p.accent)
+            Text(song.title, Modifier.padding(top = 4.dp), style = body(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(song.artist.orEmpty(), style = body(13.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        PillButton("Play here", filled = true) { app.core.playOn(app.core.deviceId) }
     }
 }
 

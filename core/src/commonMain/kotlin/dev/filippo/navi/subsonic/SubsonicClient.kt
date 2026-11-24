@@ -39,11 +39,13 @@ class SubsonicClient(
     private val http: HttpClient,
     val credentials: Credentials,
     private val cache: ResponseCache? = null,
+    /** Where requests go; differs from the saved server URL when a local address is in use. */
+    val baseUrl: String = credentials.serverUrl,
 ) {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
     fun url(endpoint: String, params: Map<String, Any?> = emptyMap()): String = URLBuilder().apply {
-        takeFrom(credentials.serverUrl)
+        takeFrom(baseUrl)
         appendPathSegments("rest", endpoint)
         parameters.append("u", credentials.username)
         parameters.append("t", credentials.token)
@@ -129,6 +131,19 @@ class SubsonicClient(
         call("search3", mapOf("query" to query, "artistCount" to 10, "albumCount" to 20, "songCount" to 50))
             .searchResult3 ?: SearchResult()
 
+    /** Other artists' albums with tracks crediting [artistId] (features, guest spots), newest first. */
+    @Throws(Exception::class)
+    suspend fun appearsOn(artistId: String, artistName: String, owned: Set<String>): List<Album> =
+        call("search3", mapOf("query" to artistName, "artistCount" to 0, "albumCount" to 0, "songCount" to 500), cached = true)
+            .searchResult3?.song.orEmpty()
+            .filter { s -> s.albumId != null && s.albumId !in owned && (s.artistId == artistId || s.artists.any { it.id == artistId }) }
+            .groupBy { it.albumId!! }
+            .map { (id, songs) ->
+                val first = songs.first()
+                Album(id, first.album.orEmpty(), artist = first.displayAlbumArtist ?: first.artist, coverArt = first.coverArt, songCount = songs.size, year = first.year)
+            }
+            .sortedByDescending { it.year ?: 0 }
+
     @Throws(Exception::class)
     suspend fun playlists(): List<Playlist> = call("getPlaylists", cached = true).playlists?.playlist.orEmpty().filterNot { it.isContinuity }
 
@@ -143,6 +158,25 @@ class SubsonicClient(
 
     internal suspend fun updatePlaylist(id: String, name: String? = null, comment: String? = null) {
         call("updatePlaylist", mapOf("playlistId" to id, "name" to name, "comment" to comment, "public" to false), post = true)
+    }
+
+    @Throws(Exception::class)
+    suspend fun addToPlaylist(playlistId: String, songIds: List<String>) {
+        call("updatePlaylist", mapOf("playlistId" to playlistId, "songIdToAdd" to songIds), post = true)
+    }
+
+    /** Removes the entries at [indices] (positions in the playlist, not song ids). */
+    @Throws(Exception::class)
+    suspend fun removeFromPlaylist(playlistId: String, indices: List<Int>) {
+        call("updatePlaylist", mapOf("playlistId" to playlistId, "songIndexToRemove" to indices), post = true)
+    }
+
+    /** Creates a playlist holding [songIds] and returns its id. */
+    @Throws(Exception::class)
+    suspend fun makePlaylist(name: String, songIds: List<String>): String {
+        val id = createPlaylist(name)
+        if (songIds.isNotEmpty()) addToPlaylist(id, songIds)
+        return id
     }
 
     internal suspend fun deletePlaylist(id: String) {

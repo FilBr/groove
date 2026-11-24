@@ -18,6 +18,12 @@ data class EngineState(
     val buffering: Boolean = false,
 )
 
+object RepeatMode {
+    const val OFF = 0
+    const val ALL = 1
+    const val ONE = 2
+}
+
 interface EngineListener {
     fun onStateChanged(state: EngineState)
 }
@@ -33,4 +39,10 @@ interface AudioEngine {
 
     /** Appends to the queue without interrupting playback; resumes if playback had stopped at the end. */
     fun addItems(items: List<EngineItem>)
+
+    /** Replaces the queue around the current item without interrupting it; [index] is its position in [items]. */
+    fun replaceQueue(items: List<EngineItem>, index: Int)
+
+    /** One of [RepeatMode]. */
+    fun setRepeat(mode: Int)
 }

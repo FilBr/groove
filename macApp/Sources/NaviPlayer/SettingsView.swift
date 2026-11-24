@@ -1,9 +1,12 @@
+import NaviCore
 import SwiftUI
 
 struct SettingsView: View {
     var body: some View {
         TabView {
             AccountSettings().tabItem { Label("Account", systemImage: "person.crop.circle") }
+            PlaybackSettings().tabItem { Label("Playback", systemImage: "shuffle") }
+            NetworkSettings().tabItem { Label("Network", systemImage: "wifi") }
             DeviceSettings().tabItem { Label("Devices", systemImage: "hifispeaker.2") }
             SoulSyncSettingsTab().tabItem { Label("SoulSync", systemImage: "arrow.down.circle") }
         }
@@ -30,6 +33,81 @@ private struct AccountSettings: View {
         .formStyle(.grouped)
         .scrollDisabled(true)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct PlaybackSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var skipped: Set<String> = []
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(TrackVariant.entries, id: \.name) { v in
+                    Toggle(v.label, isOn: Binding(
+                        get: { skipped.contains(v.name) },
+                        set: { on in
+                            model.core.setVariantSkipped(variant: v, skipped: on)
+                            load()
+                        }
+                    ))
+                }
+            } header: {
+                Text("Skip when shuffling and in autoplay")
+            } footer: {
+                Text("Recognised from the title, e.g. “Song (Live at Wembley)” or “Song - Acoustic”.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .scrollDisabled(true)
+        .fixedSize(horizontal: false, vertical: true)
+        .onAppear(perform: load)
+    }
+
+    private func load() { skipped = Set(model.core.skippedVariants.map(\.name)) }
+}
+
+private struct NetworkSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var url = ""
+    @State private var status: String?
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Local address", text: $url, prompt: Text("http://192.168.1.10:4533"))
+            } footer: {
+                Text("Used instead of the public address whenever it answers, e.g. at home. Checked again when the network changes.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                if let status {
+                    Text(status).font(.callout).foregroundStyle(.secondary)
+                } else if !model.localServer.isEmpty {
+                    Text(model.usingLocal ? "Connected through the local address" : "Using the public address")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Test") {
+                    status = "Testing…"
+                    Task { status = (try? await model.core.testLocalServer(url: url)) ?? "Failed" }
+                }
+                .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("Save") {
+                    model.core.saveLocalServer(url: url)
+                    status = nil
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(url.trimmingCharacters(in: .whitespaces) == model.localServer)
+            }
+        }
+        .formStyle(.grouped)
+        .scrollDisabled(true)
+        .fixedSize(horizontal: false, vertical: true)
+        .onAppear { url = model.localServer }
     }
 }
 

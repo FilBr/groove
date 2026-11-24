@@ -58,6 +58,7 @@ data class Album(
     val isCompilation: Boolean? = null,
     /** MusicBrainz release id. */
     val musicBrainzId: String? = null,
+    val userRating: Int? = null,
 )
 
 @Serializable
@@ -71,6 +72,7 @@ data class AlbumDetail(
     val song: List<Song> = emptyList(),
     /** MusicBrainz release id. */
     val musicBrainzId: String? = null,
+    val userRating: Int? = null,
 )
 
 @Serializable
@@ -99,6 +101,7 @@ data class Song(
     val bpm: Int? = null,
     /** OpenSubsonic: each credited artist with its id. */
     val artists: List<ArtistRef> = emptyList(),
+    val displayAlbumArtist: String? = null,
     /** MusicBrainz recording id. */
     val musicBrainzId: String? = null,
 )

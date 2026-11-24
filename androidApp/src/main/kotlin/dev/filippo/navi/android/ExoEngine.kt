@@ -9,24 +9,48 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
-import androidx.media3.datasource.DataSource
+import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import dev.filippo.navi.ui.StreamCache
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import dev.filippo.navi.player.AudioEngine
 import dev.filippo.navi.player.EngineListener
 import dev.filippo.navi.player.EngineItem
 import dev.filippo.navi.player.EngineState
+import dev.filippo.navi.player.RepeatMode
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** ExoPlayer-backed engine; the same player instance is exposed to the media session for the notification. */
 class ExoEngine(context: Context, headers: () -> Map<String, String>) : AudioEngine {
-    private val dataSourceFactory = DataSource.Factory {
-        DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(headers())
-            .createDataSource()
+    private val cache = SimpleCache(
+        File(context.cacheDir, "streams"),
+        LeastRecentlyUsedCacheEvictor(CACHE_BYTES),
+        StandaloneDatabaseProvider(context),
+    )
+
+    /** Recently streamed songs, keyed by song id so a changed server address still hits. */
+    val streamCache = object : StreamCache {
+        override val maxBytes = CACHE_BYTES
+        override fun usedBytes() = cache.cacheSpace
+        override suspend fun clear() = withContext(Dispatchers.IO) { cache.keys.toList().forEach(cache::removeResource) }
     }
+
+    private val dataSourceFactory = CacheDataSource.Factory()
+        .setCache(cache)
+        .setUpstreamDataSourceFactory {
+            DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setDefaultRequestProperties(headers())
+                .createDataSource()
+        }
+        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setAudioAttributes(
@@ -97,6 +121,7 @@ class ExoEngine(context: Context, headers: () -> Map<String, String>) : AudioEng
     private fun mediaItem(item: EngineItem) = MediaItem.Builder()
         .setMediaId(item.id)
         .setUri(item.url)
+        .setCustomCacheKey(item.id)
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(item.title)
@@ -106,6 +131,24 @@ class ExoEngine(context: Context, headers: () -> Map<String, String>) : AudioEng
                 .build(),
         )
         .build()
+
+    override fun replaceQueue(items: List<EngineItem>, index: Int) {
+        val current = player.currentMediaItemIndex
+        if (player.mediaItemCount == 0 || index !in items.indices) return
+        if (current + 1 < player.mediaItemCount) player.removeMediaItems(current + 1, player.mediaItemCount)
+        if (current > 0) player.removeMediaItems(0, current)
+        player.addMediaItems(0, items.subList(0, index).map(::mediaItem))
+        player.addMediaItems(items.subList(index + 1, items.size).map(::mediaItem))
+        update()
+    }
+
+    override fun setRepeat(mode: Int) {
+        player.repeatMode = when (mode) {
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
 
     override fun play() {
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(player.currentMediaItemIndex, 0)
@@ -122,3 +165,5 @@ class ExoEngine(context: Context, headers: () -> Map<String, String>) : AudioEng
         player.play()
     }
 }
+
+private const val CACHE_BYTES = 2L * 1024 * 1024 * 1024

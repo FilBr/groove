@@ -37,6 +37,9 @@ import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
@@ -61,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.filippo.navi.NowPlaying
+import dev.filippo.navi.player.RepeatMode
 import kotlinx.coroutines.delay
 import kotlin.time.TimeSource
 
@@ -193,22 +197,44 @@ fun NowPlayingScreen(modifier: Modifier = Modifier) {
         )
         SeekBar(now, Modifier.padding(top = 20.dp))
         Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            var autoplay by remember { mutableStateOf(app.core.autoplay) }
-            BarIcon(Icons.Default.AllInclusive, "Autoplay similar", on = autoplay, accent = p.accent) { autoplay = !autoplay; app.core.autoplay = autoplay }
+            ShuffleButton(now, p.accent)
             CircleIconButton(Icons.Default.SkipPrevious, "Previous", size = 52.dp) { app.core.previous() }
             PlayCircle(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", size = 72.dp, glow = p.accent) { app.core.toggle() }
             CircleIconButton(Icons.Default.SkipNext, "Next", size = 52.dp) { app.core.next() }
-            BarIcon(Icons.Default.Lyrics, "Lyrics", on = app.playerPage == PlayerPage.Lyrics, accent = p.accent) {
-                app.playerPage = if (app.playerPage == PlayerPage.Lyrics) PlayerPage.Cover else PlayerPage.Lyrics
-            }
+            RepeatButton(now, p.accent)
         }
-        Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 16.dp), horizontalArrangement = Arrangement.Center) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            var autoplay by remember { mutableStateOf(app.core.autoplay) }
+            BarIcon(Icons.Default.AllInclusive, "Autoplay similar", on = autoplay, accent = p.accent) { autoplay = !autoplay; app.core.autoplay = autoplay }
             PillButton(
                 if (app.playerPage == PlayerPage.Queue) "Back to cover" else "Up next",
                 Icons.AutoMirrored.Filled.QueueMusic,
             ) { app.playerPage = if (app.playerPage == PlayerPage.Queue) PlayerPage.Cover else PlayerPage.Queue }
+            BarIcon(Icons.Default.Lyrics, "Lyrics", on = app.playerPage == PlayerPage.Lyrics, accent = p.accent) {
+                app.playerPage = if (app.playerPage == PlayerPage.Lyrics) PlayerPage.Cover else PlayerPage.Lyrics
+            }
         }
     }
+}
+
+@Composable
+private fun ShuffleButton(now: NowPlaying, accent: Color) {
+    val app = LocalApp.current
+    BarIcon(Icons.Default.Shuffle, if (now.shuffle) "Shuffle on" else "Shuffle off", on = now.shuffle, accent = accent, enabled = now.current != null) {
+        app.core.toggleShuffle()
+    }
+}
+
+@Composable
+private fun RepeatButton(now: NowPlaying, accent: Color) {
+    val app = LocalApp.current
+    val icon = if (now.repeat == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat
+    val label = when (now.repeat) { RepeatMode.ALL -> "Repeat all"; RepeatMode.ONE -> "Repeat one"; else -> "Repeat off" }
+    BarIcon(icon, label, on = now.repeat != RepeatMode.OFF, accent = accent, enabled = now.current != null) { app.core.cycleRepeat() }
 }
 
 @Composable
@@ -406,9 +432,11 @@ fun DesktopPlayerBar(modifier: Modifier = Modifier) {
         }
         Column(Modifier.weight(1.4f), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ShuffleButton(now, p.accent)
                 CircleIconButton(Icons.Default.SkipPrevious, "Previous") { app.core.previous() }
                 PlayCircle(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", glow = p.accent) { app.core.toggle() }
                 CircleIconButton(Icons.Default.SkipNext, "Next") { app.core.next() }
+                RepeatButton(now, p.accent)
             }
             SeekBar(now)
         }

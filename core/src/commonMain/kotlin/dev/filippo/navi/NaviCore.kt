@@ -14,6 +14,9 @@ import dev.filippo.navi.player.AudioEngine
 import dev.filippo.navi.player.AutoRadio
 import dev.filippo.navi.player.PlayerController
 import dev.filippo.navi.player.QueueMemory
+import dev.filippo.navi.player.RepeatMode
+import dev.filippo.navi.player.TrackVariant
+import dev.filippo.navi.player.withoutVariants
 import dev.filippo.navi.subsonic.Credentials
 import dev.filippo.navi.subsonic.Song
 import dev.filippo.navi.subsonic.SubsonicClient
@@ -22,12 +25,19 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.websocket.WebSockets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -51,6 +61,8 @@ data class NowPlaying(
     val playing: Boolean,
     val remoteDeviceName: String?,
     val remote: RemoteSession?,
+    val shuffle: Boolean = false,
+    val repeat: Int = RepeatMode.OFF,
 ) {
     val current: Song? get() = queue.getOrNull(index)
 }
@@ -77,21 +89,89 @@ class NaviCore(
 
     private var lastClient: SubsonicClient? = null
 
-    // Reuses the client for unchanged credentials so screens don't reload twice at startup.
-    private fun clientFor(c: Credentials?): SubsonicClient? =
-        if (c == null) null
-        else lastClient?.takeIf { it.credentials == c } ?: SubsonicClient(http, c, cache).also { lastClient = it }
+    private val _localServer = MutableStateFlow(store.read("localServer").orEmpty())
+    /** Optional LAN address of the same server, used instead of the public one whenever it answers. */
+    val localServer: StateFlow<String> = _localServer.asStateFlow()
 
-    val client: StateFlow<SubsonicClient?> = _credentials
-        .map { clientFor(it) }
-        .stateIn(scope, SharingStarted.Eagerly, clientFor(_credentials.value))
+    private val _usingLocal = MutableStateFlow(store.read("usingLocal") == "1" && _localServer.value.isNotBlank())
+    val usingLocal: StateFlow<Boolean> = _usingLocal.asStateFlow()
+
+    private fun baseUrl(c: Credentials, local: Boolean) = _localServer.value.takeIf { local && it.isNotBlank() } ?: c.serverUrl
+
+    // Reuses the client for unchanged credentials so screens don't reload twice at startup.
+    private fun clientFor(c: Credentials?, local: Boolean): SubsonicClient? {
+        if (c == null) return null
+        val base = baseUrl(c, local)
+        return lastClient?.takeIf { it.credentials == c && it.baseUrl == base } ?: SubsonicClient(http, c, cache, base).also { lastClient = it }
+    }
+
+    val client: StateFlow<SubsonicClient?> = combine(_credentials, _usingLocal, _localServer) { c, local, _ -> clientFor(c, local) }
+        .stateIn(scope, SharingStarted.Eagerly, clientFor(_credentials.value, _usingLocal.value))
+
+    private var probeJob: Job? = null
+
+    /** Call when the network changes: re-checks whether the local address is reachable. */
+    fun networkChanged() {
+        probeJob?.cancel()
+        probeJob = scope.launch {
+            delay(800)
+            val c = _credentials.value ?: return@launch
+            val local = _localServer.value.trim().takeIf { it.isNotBlank() }
+            val reachable = local != null && withTimeoutOrNull(2_500) {
+                runCatching { SubsonicClient(http, c, null, local).ping() }.isSuccess
+            } == true
+            if (reachable == _usingLocal.value) return@launch
+            val leavingLocal = _usingLocal.value
+            _usingLocal.value = reachable
+            store.write("usingLocal", if (reachable) "1" else null)
+            val base = baseUrl(c, reachable)
+            client.first { it?.baseUrl == base }
+            // Leaving home breaks the local stream, so the playing song moves over too.
+            player.refreshUrls(restartCurrent = leavingLocal && player.state.value.current != null)
+        }
+    }
+
+    @Throws(Exception::class)
+    suspend fun testLocalServer(url: String): String {
+        val c = _credentials.value ?: return "Sign in first"
+        val base = url.trim().trimEnd('/').let { if ("://" in it) it else "http://$it" }
+        return runCatching { withTimeout(4_000) { SubsonicClient(http, c, null, base).ping() }; "Reachable" }
+            .getOrElse { "Not reachable: ${it.message ?: it::class.simpleName}" }
+    }
+
+    fun saveLocalServer(url: String) {
+        val value = url.trim().trimEnd('/').let { if (it.isNotBlank() && "://" !in it) "http://$it" else it }
+        store.write("localServer", value.ifEmpty { null })
+        _localServer.value = value
+        if (value.isEmpty()) {
+            val wasLocal = _usingLocal.value
+            _usingLocal.value = false
+            store.write("usingLocal", null)
+            val c = _credentials.value ?: return
+            if (wasLocal) scope.launch {
+                client.first { it?.baseUrl == c.serverUrl }
+                player.refreshUrls(restartCurrent = player.state.value.playing)
+            }
+        } else {
+            networkChanged()
+        }
+    }
 
     val player = PlayerController(engine, { client.value }, scope)
 
     private val queueMemory = QueueMemory(store, player, { client.value }, scope)
     private var resuming = false
 
-    private val radio = AutoRadio(store, player, { client.value }, scope)
+    private val radio = AutoRadio(store, player, { client.value }, scope, { skippedVariants })
+
+    /** Track versions left out when shuffling and from autoplay picks. */
+    var skippedVariants: Set<TrackVariant>
+        get() = TrackVariant.parse(store.read("skippedVariants"))
+        set(value) { store.write("skippedVariants", TrackVariant.format(value)) }
+
+    fun setVariantSkipped(variant: TrackVariant, skipped: Boolean) {
+        skippedVariants = if (skipped) skippedVariants + variant else skippedVariants - variant
+    }
 
     /** When on, similar songs (AudioMuse-AI via getSimilarSongs) are queued as the queue runs out. */
     var autoplay: Boolean
@@ -174,15 +254,25 @@ class NaviCore(
             val (name, session) = remote
             val song = session.state.queue.getOrNull(session.state.index)
             NowPlaying(session.state.queue, session.state.index, session.positionNow(), (song?.duration ?: 0) * 1000L,
-                session.state.playing, name, session)
+                session.state.playing, name, session, session.state.shuffle, session.state.repeat)
         } else {
-            NowPlaying(local.queue, local.index, local.positionMs, local.durationMs, local.playing, null, null)
+            NowPlaying(local.queue, local.index, local.positionMs, local.durationMs, local.playing, null, null, local.shuffle, local.repeat)
         }
     }.stateIn(scope, SharingStarted.Eagerly, NowPlaying(emptyList(), -1, 0, 0, false, null, null))
 
     init {
+        store.read("playerModes")?.split(",")?.let { (shuffle, repeat) -> player.adoptModes(shuffle == "1", repeat.toIntOrNull() ?: 0) }
+        scope.launch {
+            player.state.map { "${if (it.shuffle) 1 else 0},${it.repeat}" }.distinctUntilChanged().drop(1).collect { store.write("playerModes", it) }
+        }
         restartContinuity()
         watchScrobbles()
+        scope.launch {
+            while (true) {
+                if (_localServer.value.isNotBlank()) networkChanged()
+                delay(120_000)
+            }
+        }
     }
 
     /** The last instance signed in to, kept after signing out so the login form can be pre-filled. */
@@ -203,6 +293,7 @@ class NaviCore(
         store.write("salt", creds.salt)
         store.write("headers", headers.entries.joinToString("\n") { "${it.key}: ${it.value}" }.ifEmpty { null })
         _credentials.value = creds
+        client.first { it?.credentials == creds }
         restartContinuity()
         if (resuming) queueMemory.restore()
     }
@@ -247,8 +338,26 @@ class NaviCore(
 
     fun playSongs(songs: List<Song>, startIndex: Int = 0, shuffle: Boolean = false) {
         if (songs.isEmpty()) return
-        val (list, index) = if (shuffle) songs.shuffled() to 0 else songs to startIndex
-        control(RemoteCommand("load", index.toLong(), list)) { player.load(list, index) }
+        // Like Spotify: with shuffle on, the chosen song plays first and the rest follow in random order.
+        if (!shuffle && !nowPlaying.value.shuffle) {
+            control(RemoteCommand("load", startIndex.toLong(), songs)) { player.load(songs, startIndex) }
+            return
+        }
+        val pool = if (shuffle) songs.withoutVariants(skippedVariants) else songs
+        val first = if (shuffle) pool.indices.random() else startIndex.coerceIn(songs.indices)
+        val list = listOf(pool[first]) + pool.filterIndexed { i, _ -> i != first }.withoutVariants(skippedVariants).shuffled()
+        control(RemoteCommand("load", 0, list)) { player.load(list, 0, original = songs) }
+    }
+
+    fun toggleShuffle() {
+        val on = !nowPlaying.value.shuffle
+        control(RemoteCommand("shuffle", if (on) 1 else 0)) { player.setShuffle(on) }
+    }
+
+    /** Off → all → one → off. */
+    fun cycleRepeat() {
+        val mode = (nowPlaying.value.repeat + 1) % 3
+        control(RemoteCommand("repeat", mode.toLong())) { player.setRepeat(mode) }
     }
 
     fun toggle() = control(RemoteCommand("toggle")) { player.toggle() }

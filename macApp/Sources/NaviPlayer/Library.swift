@@ -148,11 +148,28 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 44) {
                 PageHeader(kicker: Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)), title: greeting) {
-                    AccentButton(title: "Shuffle all", icon: "shuffle") {
-                        Task { if let songs = try? await client.randomSongs(size: 100) { model.play(songs) } }
+                    HStack(spacing: 10) {
+                        Button(action: model.refreshLibrary) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 12, weight: .semibold))
+                                .frame(width: 30, height: 30)
+                                .background(Circle().fill(.white.opacity(0.1)))
+                                .overlay(Circle().strokeBorder(.white.opacity(0.15)))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Refresh library (⌘R)")
+                        AccentButton(title: "Shuffle all", icon: "shuffle") {
+                            Task { if let songs = try? await client.randomSongs(size: 100) { model.play(songs) } }
+                        }
                     }
                 }
                 .padding(.horizontal, Metrics.pagePadding)
+
+                if model.now.remote != nil, let song = model.current {
+                    ContinueCard(song: song, device: model.now.remoteDeviceName ?? "another device", playing: model.now.playing)
+                        .padding(.horizontal, Metrics.pagePadding)
+                }
 
                 Group {
                     if let featured { FeaturedAlbum(album: featured) } else { FeaturedSkeleton() }
@@ -202,6 +219,36 @@ private struct FeaturedSkeleton: View {
 }
 
 /// Hero card for the newest album, tinted with its own cover colours.
+/// Another device is playing: what it plays, with a button to continue on this Mac.
+private struct ContinueCard: View {
+    @Environment(AppModel.self) private var model
+    let song: Song
+    let device: String
+    let playing: Bool
+    @State private var palette: Palette?
+
+    var body: some View {
+        let p = palette ?? .fallback
+        HStack(spacing: 18) {
+            CoverView(coverArt: song.coverArt, size: 160, corner: 8)
+                .frame(width: 60)
+            VStack(alignment: .leading, spacing: 4) {
+                Kicker(text: playing ? "Playing on \(device)" : "Paused on \(device)").foregroundStyle(p.accentColor)
+                Text(song.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                Text(song.artist ?? "").font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            AccentButton(title: "Play on this Mac", icon: "laptopcomputer", palette: p) {
+                if let me = model.devices.first(where: { $0.id == model.deviceId }) { model.playOn(me) }
+            }
+        }
+        .padding(14)
+        .background(LinearGradient(colors: [p.accentColor.opacity(0.22), .clear], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 22))
+        .glassCard()
+        .coverPalette(song.coverArt, into: $palette)
+    }
+}
+
 private struct FeaturedAlbum: View {
     @Environment(AppModel.self) private var model
     let album: Album
@@ -258,7 +305,7 @@ private struct AlbumShelf: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SectionHeader(title: title) {
+            SectionHeader(title: title, route: .shelf(type: type, title: title)) {
                 HStack(spacing: 6) {
                     ShelfArrow(icon: "chevron.left") { page(-1) }
                     ShelfArrow(icon: "chevron.right") { page(1) }
@@ -328,10 +375,14 @@ private struct ShelfArrow: View {
 struct AlbumsView: View {
     @Environment(AppModel.self) private var model
     let client: SubsonicClient
+    var type = "alphabeticalByName"
+    var kicker = "Library"
+    var title = "Albums"
     @State private var albums: [Album] = []
     @State private var done = false
     @State private var loading = false
-    private let pageSize: Int32 = 500
+    // Random picks come as one page, so the grid doesn't grow with repeats.
+    private var pageSize: Int32 { type == "random" ? 60 : 500 }
 
     // Starts fetching the next page well before the end comes into view.
     private var prefetchId: String? { albums.count > 120 ? albums[albums.count - 120].id : albums.last?.id }
@@ -339,7 +390,7 @@ struct AlbumsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                PageHeader(kicker: "Library", title: "Albums")
+                PageHeader(kicker: kicker, title: title)
                 LazyVGrid(columns: albumGrid, spacing: 32) {
                     ForEach(albums, id: \.id) { album in
                         AlbumTile(album: album).onAppear { if album.id == prefetchId { loadMore() } }
@@ -350,9 +401,14 @@ struct AlbumsView: View {
         }
         .task(id: model.libraryVersion) {
             let reload = !albums.isEmpty
-            if !reload { albums = client.cachedAlbumList(type: "alphabeticalByName", size: pageSize, offset: 0) ?? [] }
-            guard let fresh = try? await client.albumList(type: "alphabeticalByName", size: pageSize, offset: 0) else { return }
-            if reload, albums.count > fresh.count, fresh.count == pageSize {
+            if !reload { albums = client.cachedAlbumList(type: type, size: pageSize, offset: 0) ?? [] }
+            guard let fresh = try? await client.albumList(type: type, size: pageSize, offset: 0) else { return }
+            if type == "random" {
+                if albums.isEmpty || reload { albums = fresh }
+                done = true
+                return
+            }
+            if reload, type == "alphabeticalByName", albums.count > fresh.count, fresh.count == pageSize {
                 let ids = Set(fresh.map(\.id))
                 let merged = fresh + albums.filter { !ids.contains($0.id) && $0.name > (fresh.last?.name ?? "") }
                 if merged != albums { albums = merged }
@@ -367,8 +423,9 @@ struct AlbumsView: View {
         guard !loading, !done else { return }
         loading = true
         Task {
-            let page = (try? await client.albumList(type: "alphabeticalByName", size: pageSize, offset: Int32(albums.count))) ?? []
-            albums += page
+            let page = (try? await client.albumList(type: type, size: pageSize, offset: Int32(albums.count))) ?? []
+            let ids = Set(albums.map(\.id))
+            albums += page.filter { !ids.contains($0.id) }
             done = page.count < pageSize
             loading = false
         }

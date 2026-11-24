@@ -14,6 +14,7 @@ internal class AutoRadio(
     private val player: PlayerController,
     private val client: () -> SubsonicClient?,
     private val scope: CoroutineScope,
+    private val excluded: () -> Set<TrackVariant>,
 ) {
     private var fetch: Job? = null
     private var seededFrom: String? = null
@@ -34,14 +35,14 @@ internal class AutoRadio(
     private fun extendIfNeeded() {
         val s = player.state.value
         val song = s.current ?: return
-        if (!enabled || s.index < s.queue.size - 2 || song.id == seededFrom || fetch?.isActive == true) return
+        if (!enabled || s.repeat != RepeatMode.OFF || s.index < s.queue.size - 2 || song.id == seededFrom || fetch?.isActive == true) return
         val c = client() ?: return
         seededFrom = song.id
         fetch = scope.launch {
             val queued = s.queue.mapTo(HashSet()) { it.id }
             val similar = runCatching { c.similarSongs(song.id, 25) }.getOrDefault(emptyList())
                 .ifEmpty { song.artistId?.let { runCatching { c.similarArtistSongs(it, 25) }.getOrNull() }.orEmpty() }
-            val picks = similar.filter { it.id !in queued }.distinctBy { it.id }.take(10)
+            val picks = similar.filter { it.id !in queued }.distinctBy { it.id }.withoutVariants(excluded()).take(10)
             if (picks.isNotEmpty() && player.state.value.queue == s.queue) player.append(picks)
         }
     }

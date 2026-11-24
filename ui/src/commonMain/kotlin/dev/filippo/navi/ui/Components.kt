@@ -5,7 +5,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,20 +27,37 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -179,21 +198,32 @@ enum class RowStyle { Numbered, Artwork }
 
 /** A track in a list: number or artwork, title and artist, duration; long-press for more later. */
 @Composable
-fun TrackRow(song: Song, index: Int, style: RowStyle, accent: Color, onClick: () -> Unit, showArtist: Boolean = true) {
+fun TrackRow(song: Song, index: Int, style: RowStyle, accent: Color, onClick: () -> Unit, showArtist: Boolean = true, onRemove: (() -> Unit)? = null) {
     val app = LocalApp.current
     val now by app.core.nowPlaying.collectAsState()
     val current = now.current?.id == song.id
+    var menu by remember { mutableStateOf(false) }
+    val selecting = app.selection.isNotEmpty()
+    val selected = selecting && app.selection.any { it.id == song.id }
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .combinedClickable(onClick = onClick)
+            .background(if (selected) accent.copy(alpha = 0.18f) else Color.Transparent)
+            .combinedClickable(
+                onLongClick = { if (selecting) app.toggleSelected(song) else menu = true },
+                onClick = { if (selecting) app.toggleSelected(song) else onClick() },
+            )
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(Modifier.width(if (style == RowStyle.Artwork) 44.dp else 26.dp), contentAlignment = Alignment.Center) {
             when {
+                selecting -> Icon(
+                    if (selected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, if (selected) "Selected" else "Not selected",
+                    Modifier.size(24.dp), tint = if (selected) accent else Ink.tertiary,
+                )
                 style == RowStyle.Artwork -> {
                     Cover(song.coverArt, Modifier.size(44.dp), size = 120, corner = 6.dp)
                     if (current) {
@@ -214,17 +244,65 @@ fun TrackRow(song: Song, index: Int, style: RowStyle, accent: Color, onClick: ()
             val sub = listOfNotNull(song.artist.takeIf { showArtist }, song.album.takeIf { style == RowStyle.Artwork }).joinToString(" · ")
             if (sub.isNotEmpty()) Text(sub, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (app.isStarred(song)) Icon(Icons.Default.Favorite, "Favourite", Modifier.size(14.dp), tint = accent)
         Text(formatTime(song.duration * 1000L), style = body(12.sp, color = Ink.secondary))
+        Box { TrackMenu(song, accent, menu, onPlay = onClick, onRemove = onRemove) { menu = false } }
+    }
+}
+
+/** Long-press menu of a track: rating, favourite and where it comes from. */
+@Composable
+private fun TrackMenu(song: Song, accent: Color, open: Boolean, onPlay: () -> Unit, onRemove: (() -> Unit)?, onDismiss: () -> Unit) {
+    val app = LocalApp.current
+    DropdownMenu(open, onDismiss, shape = RoundedCornerShape(16.dp), containerColor = Color(0xFF1C1C21), border = BorderStroke(1.dp, Ink.stroke)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Text(song.title, style = body(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            RatingStars(app.rating(song.id, song.userRating), accent, Modifier.padding(top = 4.dp)) { app.setRating(song.id, song.userRating, it) }
+        }
+        MenuItem("Play", Icons.Default.PlayArrow) { onPlay(); onDismiss() }
+        MenuItem("Add to playlist", Icons.AutoMirrored.Filled.PlaylistAdd) { app.playlistTarget = listOf(song); onDismiss() }
+        onRemove?.let { remove -> MenuItem("Remove from playlist", Icons.Default.RemoveCircleOutline) { remove(); onDismiss() } }
+        MenuItem("Select", Icons.Default.Checklist) { app.toggleSelected(song); onDismiss() }
+        val starred = app.isStarred(song)
+        MenuItem(if (starred) "Remove from favourites" else "Add to favourites", if (starred) Icons.Default.Favorite else Icons.Default.FavoriteBorder) {
+            app.toggleStar(song); onDismiss()
+        }
+        song.albumId?.let { id -> MenuItem("Go to album", Icons.Default.Album) { app.navigate(Screen.Album(id)); onDismiss() } }
+        song.artistId?.let { id -> MenuItem("Go to artist", Icons.Default.Person) { app.navigate(Screen.Artist(id)); onDismiss() } }
+    }
+}
+
+@Composable
+private fun MenuItem(text: String, icon: ImageVector, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(text, style = body(14.sp)) },
+        onClick = onClick,
+        leadingIcon = { Icon(icon, null, Modifier.size(18.dp), tint = Ink.secondary) },
+    )
+}
+
+/** Five tappable stars; tapping the current rating clears it. */
+@Composable
+fun RatingStars(rating: Int, accent: Color, modifier: Modifier = Modifier, onSet: (Int) -> Unit) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        for (n in 1..5) {
+            Icon(
+                if (n <= rating) Icons.Default.Star else Icons.Default.StarBorder,
+                if (n == 1) "Rating: $rating of 5" else null,
+                Modifier.size(30.dp).clip(CircleShape).clickable { onSet(n) }.padding(5.dp),
+                tint = if (n <= rating) accent else Ink.tertiary,
+            )
+        }
     }
 }
 
 /** Glass card holding a list of tracks separated by hairlines. */
 @Composable
-fun TrackCard(songs: List<Song>, style: RowStyle, accent: Color, modifier: Modifier = Modifier, albumArtist: String? = null, onPlay: (Int) -> Unit) {
+fun TrackCard(songs: List<Song>, style: RowStyle, accent: Color, modifier: Modifier = Modifier, albumArtist: String? = null, onRemove: ((Int) -> Unit)? = null, onPlay: (Int) -> Unit) {
     Column(modifier.fillMaxWidth().glassCard(radius = 20.dp).padding(6.dp)) {
         songs.forEachIndexed { i, song ->
             if (i > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Ink.hairline))
-            TrackRow(song, i, style, accent, { onPlay(i) }, showArtist = albumArtist == null || song.artist != albumArtist)
+            TrackRow(song, i, style, accent, { onPlay(i) }, showArtist = albumArtist == null || song.artist != albumArtist, onRemove = onRemove?.let { { it(i) } })
         }
     }
 }

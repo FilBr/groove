@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import MediaPlayer
+import Network
 import NaviCore
 import Observation
 
@@ -49,6 +50,9 @@ final class AppModel {
     private(set) var acquire: SoulSyncState?
     /// Bumped to make visible pages reload from the server (Cmd+R, or new downloads arriving).
     private(set) var libraryVersion = 0
+    var playlists: [Playlist] = []
+    /// Bumped after editing playlists so the sidebar reloads them.
+    private(set) var playlistsVersion = 0
     @ObservationIgnored private var completedDownloads: Set<String>?
     @ObservationIgnored private var arrivalRefresh: Task<Void, Never>?
     /** Albums and tracks currently being added to the wishlist. */
@@ -63,6 +67,9 @@ final class AppModel {
     @ObservationIgnored private var toastTask: Task<Void, Never>?
 
     @ObservationIgnored private var watches: [Watch] = []
+    @ObservationIgnored private let pathMonitor = NWPathMonitor()
+    private(set) var localServer = ""
+    private(set) var usingLocal = false
     @ObservationIgnored private var hubWatches: [Watch] = []
     @ObservationIgnored private var ticker: Timer?
     @ObservationIgnored private var artworkURL: String?
@@ -102,6 +109,15 @@ final class AppModel {
         hub = core.hub.value as! HubSettings
         showMissing = core.showMissing
 
+        var firstPath = true
+        pathMonitor.pathUpdateHandler = { [weak core] _ in
+            DispatchQueue.main.async {
+                // The monitor reports the current path right away; startup already checks it.
+                if firstPath { firstPath = false } else { core?.networkChanged() }
+            }
+        }
+        pathMonitor.start(queue: .main)
+
         for (name, active) in [(NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false)] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak core] _ in
                 core?.focused = active
@@ -127,6 +143,8 @@ final class AppModel {
                 }
             },
             watch(core.hub) { [unowned self] (h: HubSettings?) in if let h { hub = h } },
+            watch(core.localServer) { [unowned self] (s: String?) in localServer = s ?? "" },
+            watch(core.usingLocal) { [unowned self] (b: KotlinBoolean?) in usingLocal = b?.boolValue ?? false },
             watch(core.continuity) { [unowned self] (c: Continuity?) in bindHub(c) },
             watch(core.soulSync) { [unowned self] (c: SoulSyncClient?) in
                 soulSync = c
@@ -153,7 +171,7 @@ final class AppModel {
 
     /// Position ticks every half second; only other changes should re-render views that read `now`.
     private static func sameExceptPosition(_ a: NowPlaying, _ b: NowPlaying) -> Bool {
-        a.index == b.index && a.playing == b.playing && a.durationMs == b.durationMs &&
+        a.index == b.index && a.playing == b.playing && a.durationMs == b.durationMs && a.shuffle == b.shuffle && a.repeat == b.repeat &&
             a.remoteDeviceName == b.remoteDeviceName && a.remote == b.remote &&
             (a.queue as NSArray === b.queue as NSArray || a.queue == b.queue)
     }
@@ -245,6 +263,8 @@ final class AppModel {
     func toggle() { core.toggle() }
     func next() { core.next() }
     func previous() { core.previous() }
+    func toggleShuffle() { core.toggleShuffle() }
+    func cycleRepeat() { core.cycleRepeat() }
     func seek(to ms: Int64) {
         position = ms
         positionStamp = Date()
@@ -257,14 +277,19 @@ final class AppModel {
     private var ratingOverrides: [String: Int] = [:]
     private var starOverrides: [String: Bool] = [:]
 
-    func rating(_ song: Song) -> Int { ratingOverrides[song.id] ?? Int(song.userRating?.int32Value ?? 0) }
+    func rating(_ song: Song) -> Int { rating(id: song.id, fallback: Int(song.userRating?.int32Value ?? 0)) }
+    func rating(id: String, fallback: Int) -> Int { ratingOverrides[id] ?? fallback }
     func isStarred(_ song: Song) -> Bool { starOverrides[song.id] ?? (song.starred != nil) }
 
     /// Clicking the current rating again clears it.
     func setRating(_ song: Song, _ value: Int) {
-        let new = rating(song) == value ? 0 : value
-        ratingOverrides[song.id] = new
-        Task { _ = try? await client?.setRating(id: song.id, rating: Int32(new)) }
+        setRating(id: song.id, current: rating(song), value)
+    }
+
+    func setRating(id: String, current: Int, _ value: Int) {
+        let new = current == value ? 0 : value
+        ratingOverrides[id] = new
+        Task { _ = try? await client?.setRating(id: id, rating: Int32(new)) }
     }
 
     func toggleStar(_ song: Song) {
@@ -434,6 +459,53 @@ extension AppModel {
         run(album.id) {
             try await soulSync.removeAlbum(album: album)
             return "Removed \(album.title) from the wishlist"
+        }
+    }
+
+    func addToPlaylist(_ songs: [Song], playlist: Playlist) {
+        guard let client, !songs.isEmpty else { return }
+        Task {
+            do {
+                try await client.addToPlaylist(playlistId: playlist.id, songIds: songs.map(\.id))
+                showToast("Added \(Self.tracks(songs.count)) to \(playlist.name)")
+                playlistsVersion += 1
+                libraryVersion += 1
+            } catch { showToast(error.localizedDescription) }
+        }
+    }
+
+    func removeFromPlaylist(_ playlist: PlaylistDetail, indices: [Int]) {
+        guard let client, !indices.isEmpty else { return }
+        Task {
+            do {
+                try await client.removeFromPlaylist(playlistId: playlist.id, indices: indices.map { KotlinInt(int: Int32($0)) })
+                showToast("Removed \(Self.tracks(indices.count)) from \(playlist.name)")
+                playlistsVersion += 1
+                libraryVersion += 1
+            } catch { showToast(error.localizedDescription) }
+        }
+    }
+
+    func newPlaylist(_ songs: [Song]) {
+        guard let client else { return }
+        let alert = NSAlert()
+        alert.messageText = "New Playlist"
+        alert.informativeText = songs.count == 1 ? "With “\(songs[0].title)”." : "With \(Self.tracks(songs.count))."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = "Playlist name"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Create")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        Task {
+            do {
+                _ = try await client.makePlaylist(name: name, songIds: songs.map(\.id))
+                showToast("Created \(name) with \(Self.tracks(songs.count))")
+                playlistsVersion += 1
+            } catch { showToast(error.localizedDescription) }
         }
     }
 

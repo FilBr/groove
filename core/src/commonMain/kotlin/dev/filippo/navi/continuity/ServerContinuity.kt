@@ -55,6 +55,8 @@ internal data class DeviceStatus(
     val queueRev: Long = 0,
     /** The user has the app on screen and may send commands any moment. */
     val focus: Boolean = false,
+    val shuffle: Boolean = false,
+    val repeat: Int = 0,
     val cmds: List<ServerCommand> = emptyList(),
 )
 
@@ -76,6 +78,8 @@ internal data class ServerCommand(
     val value: Long? = null,
     val songId: String? = null,
     val target: String? = null,
+    val shuffle: Boolean? = null,
+    val repeat: Int? = null,
 )
 
 /**
@@ -184,6 +188,8 @@ class ServerContinuity internal constructor(
             val optimistic = when (command.action) {
                 "toggle" -> st.copy(playing = !st.playing, positionMs = session.positionNow())
                 "seek" -> st.copy(positionMs = command.value ?: st.positionMs)
+                "shuffle" -> st.copy(shuffle = command.value == 1L)
+                "repeat" -> st.copy(repeat = command.value?.toInt() ?: st.repeat)
                 else -> null
             }
             if (optimistic != null) _remote.value = RemoteSession(optimistic, TimeSource.Monotonic.markNow())
@@ -197,7 +203,8 @@ class ServerContinuity internal constructor(
             player.pause()
             val pos = player.positionNow()
             trace("handOff to ${target.take(4)} at $pos (engine ${player.state.value.positionMs}, playing ${player.state.value.playing})")
-            send(ServerCommand(newId(), target, "takeover", now(), pos, song.id))
+            val s = player.state.value
+            send(ServerCommand(newId(), target, "takeover", now(), pos, song.id, shuffle = s.shuffle, repeat = s.repeat))
         }
     }
 
@@ -211,6 +218,7 @@ class ServerContinuity internal constructor(
             claim = now()
             trace("pull from ${from.name}: playing=${from.playing} pos=${from.pos} age=${now() - from.at}ms -> ${livePosition(from)}")
             player.load(songs, index, livePosition(from), play = true)
+            player.adoptModes(from.shuffle, from.repeat)
             send(ServerCommand(newId(), from.id, "release", now()))
             if (from.playing) catchUp { livePosition(from) }
         }
@@ -243,9 +251,12 @@ class ServerContinuity internal constructor(
         restoreCache()
         while (true) {
             // Keeps following a playing remote device in the background, so the notification stays current.
-            combine(foreground, player.state.map { it.playing }, _remote.map { it?.state?.playing == true }) { fg, local, remote ->
+            val awake = combine(foreground, player.state.map { it.playing }, _remote.map { it != null }) { fg, local, remote ->
                 fg || local || remote
-            }.first { it }
+            }
+            // A device that just stopped (e.g. handed off) keeps following for a while, like Spotify.
+            // Idle devices still look now and then, so one that starts playing elsewhere shows up.
+            if (!awake.first() && now() - pausedAt > PAUSED_ACTIVE_MS) withTimeoutOrNull(IDLE_POLL_MS) { awake.first { it } }
             try {
                 poll()
                 _connected.value = true
@@ -354,7 +365,7 @@ class ServerContinuity internal constructor(
         remoteKey = key
         val index = queueSongs.indexOfFirst { it.id == song.id }
         val (queue, i) = if (index >= 0) queueSongs to index else listOf(song) to 0
-        _remote.value = RemoteSession(SessionState(active.id, queue, i, livePosition(active), active.playing), TimeSource.Monotonic.markNow())
+        _remote.value = RemoteSession(SessionState(active.id, queue, i, livePosition(active), active.playing, active.shuffle, active.repeat), TimeSource.Monotonic.markNow())
     }
 
     private fun execute(command: ServerCommand) {
@@ -373,6 +384,8 @@ class ServerContinuity internal constructor(
                 if (index in queue.indices) player.skipTo(index)
             }
             "transfer" -> command.target?.let(::transferTo)
+            "shuffle" -> player.setShuffle(command.value == 1L)
+            "repeat" -> command.value?.let { player.setRepeat(it.toInt()) }
             "load", "takeover" -> scope.launch {
                 val queue = runCatching { client()?.playQueue()?.songs }.getOrNull() ?: return@launch
                 val index = queue.indexOfFirst { it.id == command.songId }
@@ -380,6 +393,7 @@ class ServerContinuity internal constructor(
                 claim = now()
                 val position = if (command.action == "takeover") command.value ?: 0 else 0
                 player.load(queue, index, position, play = true)
+                if (command.shuffle != null && command.repeat != null) player.adoptModes(command.shuffle, command.repeat)
                 if (position > 0) catchUp { position }
             }
         }
@@ -392,7 +406,7 @@ class ServerContinuity internal constructor(
                 if (foreground.value || player.state.value.playing) emit(Unit)
             }
         }
-        val changes = player.state.map { listOf(it.current?.id, it.playing, it.index, it.buffering) }.distinctUntilChanged().drop(1).map { }
+        val changes = player.state.map { listOf(it.current?.id, it.playing, it.index, it.buffering, it.shuffle, it.repeat) }.distinctUntilChanged().drop(1).map { }
         val focusChanges = combine(focused, foreground) { f, fg -> f && fg }.distinctUntilChanged().drop(1).map { }
         merge(flow { emit(Unit) }, changes, focusChanges, player.userActions, queueMemory.queueRev.drop(1).map { }, publishRequests, heartbeat)
             .debounce(300)
@@ -405,7 +419,7 @@ class ServerContinuity internal constructor(
         withTimeoutOrNull(2_000) { runCatching { publish(offline = true) } }
     }
 
-    private suspend fun publish(offline: Boolean = false) = writeLock.withLock {
+    private suspend fun publish(offline: Boolean = false): Unit = writeLock.withLock {
         val c = client() ?: return
         val s = player.state.value
         val now = now()
@@ -423,6 +437,8 @@ class ServerContinuity internal constructor(
             song = s.current?.slim(),
             queueRev = queueMemory.queueRev.value,
             focus = focused.value && foreground.value && !offline,
+            shuffle = s.shuffle,
+            repeat = s.repeat,
             cmds = outbox,
         )
         val comment = CONTINUITY_MARKER + json.encodeToString(DeviceStatus.serializer(), status)
@@ -455,6 +471,7 @@ class ServerContinuity internal constructor(
         const val FAST_POLL_MS = 1_000L
         const val POLL_MS = 3_000L
         const val BACKGROUND_POLL_MS = 5_000L
+        const val IDLE_POLL_MS = 60_000L
         const val HEARTBEAT_MS = 30_000L
         const val ONLINE_MS = 75_000L
         const val COMMAND_TTL_MS = 20_000L

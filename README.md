@@ -1,0 +1,62 @@
+# Navi Player
+
+A personal music player for [Navidrome](https://www.navidrome.org) (or any OpenSubsonic server), for macOS, Android and Windows.
+
+- **macOS**: native SwiftUI app with an AVPlayer engine.
+- **Android**: Compose app with a media3/ExoPlayer engine and a media session (notification, lock screen, Bluetooth controls).
+- **Windows / desktop**: Compose Desktop app using VLC (vlcj) for playback.
+
+All three share a Kotlin Multiplatform core that holds the Subsonic client, the player queue, Continuity, autoplay and SoulSync.
+
+## Features
+
+- Home shelves, albums, artists, playlists and search, using colours taken from the album art.
+- Album and song ratings, favourites, and multi-select to add tracks to playlists.
+- Shuffle, repeat and autoplay. Autoplay queues similar songs through `getSimilarSongs` (AudioMuse-AI).
+- Synced lyrics.
+- **Continuity** (works like Spotify Connect): every device publishes its state to a hidden playlist on the server. You can see and control what plays on another device, pull playback over, or send it to another device. No extra server is needed.
+- Optional local server address, used automatically whenever it answers (for example at home).
+- Optional SoulSync integration: see what's missing from albums and discographies, request it, and follow the wishlist and downloads.
+
+## Layout
+
+| Module       | What it is                                                                             |
+|--------------|----------------------------------------------------------------------------------------|
+| `core`       | Kotlin Multiplatform: Subsonic client, player controller, Continuity, caches. Exported to Swift as the `NaviCore` XCFramework |
+| `ui`         | Compose Multiplatform screens shared by Android and desktop                            |
+| `androidApp` | Android app: ExoPlayer engine, media session service                                   |
+| `desktopApp` | Desktop (Windows) app: VLC engine                                                      |
+| `macApp`     | SwiftUI app (SwiftPM) on top of `NaviCore`                                             |
+| `hub`        | Optional Ktor relay for instant Continuity (not deployed; polling is used instead)     |
+
+## Building
+
+You need JDK 21, for example `export JAVA_HOME=/opt/homebrew/opt/openjdk@21`.
+
+```sh
+# macOS app -> macApp/build/Navi Player.app
+./macApp/build.sh
+
+# Android debug APK, then install over adb
+./gradlew :androidApp:assembleDebug
+adb install -r androidApp/build/outputs/apk/debug/*.apk
+
+# Desktop: run, or package an MSI (on Windows)
+./gradlew :desktopApp:run
+gradlew.bat :desktopApp:packageMsi
+```
+
+The desktop app needs VLC installed.
+
+## Tests
+
+The Continuity integration test runs two simulated devices against a real Navidrome:
+
+```sh
+docker run -d --name navi-nd-test -p 4533:4533 deluan/navidrome   # create user test/test
+NAVI_IT_SERVER=http://localhost:4533 ./gradlew :core:desktopTest --tests '*ServerContinuityIT*'
+```
+
+## Status
+
+This is a personal project: it isn't distributed, signed or published to any store. See `ROADMAP.md` for what's done and what's next.

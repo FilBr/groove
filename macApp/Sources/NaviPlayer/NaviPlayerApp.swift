@@ -1,4 +1,5 @@
 import AppKit
+import NaviCore
 import SwiftUI
 
 @main
@@ -32,6 +33,21 @@ struct NaviPlayerApp: App {
                     .disabled(model.current == nil)
                 Button("Next") { model.next() }.keyboardShortcut(.rightArrow, modifiers: .command)
                 Button("Previous") { model.previous() }.keyboardShortcut(.leftArrow, modifiers: .command)
+                Divider()
+                Toggle("Shuffle", isOn: Binding(get: { model.now.shuffle }, set: { _ in model.toggleShuffle() }))
+                    .keyboardShortcut("s", modifiers: [.command, .control])
+                Button(model.now.repeat == RepeatMode.shared.OFF ? "Repeat All" : model.now.repeat == RepeatMode.shared.ALL ? "Repeat One" : "Repeat Off") { model.cycleRepeat() }
+                    .keyboardShortcut("r", modifiers: [.command, .control])
+                Divider()
+                Menu("Play On") {
+                    ForEach(model.devices.sorted { a, _ in a.id == model.deviceId }, id: \.id) { device in
+                        Toggle(device.id == model.deviceId ? "This Mac" : device.name, isOn: Binding(
+                            get: { device.id == model.activeDeviceId },
+                            set: { _ in model.playOn(device) }
+                        ))
+                    }
+                }
+                .disabled(model.devices.count <= 1)
             }
         }
 

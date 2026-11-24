@@ -6,6 +6,7 @@ final class AVEngine: NSObject, AudioEngine {
     private let player = AVPlayer()
     private var items: [EngineItem] = []
     private var index: Int32 = -1
+    private var repeatMode: Int32 = 0
     private var listener: EngineListener?
     private var buffering = false
     /// Reported as the position until AVPlayer finishes seeking, so a pending seek never reads as 0.
@@ -102,6 +103,16 @@ final class AVEngine: NSObject, AudioEngine {
         }
     }
 
+    func replaceQueue(items new: [EngineItem], index newIndex: Int32) {
+        items = new
+        index = newIndex
+        report()
+    }
+
+    func setRepeat(mode: Int32) {
+        repeatMode = mode
+    }
+
     func skipTo(index: Int32) {
         start(index, positionMs: 0, play: true)
     }
@@ -149,8 +160,12 @@ final class AVEngine: NSObject, AudioEngine {
     }
 
     private func advance() {
-        if Int(index) + 1 < items.count {
+        if repeatMode == RepeatMode.shared.ONE {
+            start(index, positionMs: 0, play: true)
+        } else if Int(index) + 1 < items.count {
             start(index + 1, positionMs: 0, play: true)
+        } else if repeatMode == RepeatMode.shared.ALL, !items.isEmpty {
+            start(0, positionMs: 0, play: true)
         } else {
             player.pause()
             report()

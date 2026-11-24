@@ -1,5 +1,6 @@
 package dev.filippo.navi.ui
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +43,7 @@ fun AlbumScreen(id: String) {
             coverArt = a.coverArt,
             songs = a.song,
             style = RowStyle.Numbered,
+            rating = a.id to (a.userRating ?: 0),
         )
     }
 }
@@ -52,13 +54,20 @@ fun PlaylistScreen(id: String) {
     val client = LocalClient.current
     val playlist by load(client, id, app.libraryVersion, cached = { client.cachedPlaylist(id) }) { client.playlist(id) }
     Loaded(playlist) { p ->
-        CollectionPage(kicker = "Playlist", title = p.name, artist = null, onArtist = null, coverArt = p.coverArt, songs = p.entry, style = RowStyle.Artwork)
+        CollectionPage(
+            kicker = "Playlist", title = p.name, artist = null, onArtist = null, coverArt = p.coverArt, songs = p.entry, style = RowStyle.Artwork,
+            onRemove = { i -> app.removeFromPlaylist(p.id, p.name, i) },
+        )
     }
 }
 
 /** Album/playlist page: cover hero tinted with its palette, play and shuffle, then the tracks on glass. */
 @Composable
-private fun CollectionPage(kicker: String, title: String, artist: String?, onArtist: (() -> Unit)?, coverArt: String?, songs: List<Song>, style: RowStyle) {
+private fun CollectionPage(
+    kicker: String, title: String, artist: String?, onArtist: (() -> Unit)?, coverArt: String?, songs: List<Song>, style: RowStyle,
+    rating: Pair<String, Int>? = null,
+    onRemove: ((Int) -> Unit)? = null,
+) {
     val app = LocalApp.current
     val palette = rememberCoverPalette(coverArt)
     PagePalette(app, palette)
@@ -84,6 +93,10 @@ private fun CollectionPage(kicker: String, title: String, artist: String?, onArt
                             )
                         }
                         Text(meta, Modifier.padding(top = 4.dp), style = body(13.sp, color = Ink.secondary))
+                        if (rating != null) {
+                            val app = LocalApp.current
+                            RatingStars(app.rating(rating.first, rating.second), p.accent, Modifier.padding(top = 6.dp)) { app.setRating(rating.first, rating.second, it) }
+                        }
                         Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             AccentButton("Play", Icons.Default.PlayArrow, enabled = songs.isNotEmpty()) { app.core.playSongs(songs) }
                             OutlineButton("Shuffle", Icons.Default.Shuffle, enabled = songs.isNotEmpty()) { app.core.playSongs(songs, shuffle = true) }
@@ -108,7 +121,7 @@ private fun CollectionPage(kicker: String, title: String, artist: String?, onArt
         }
         item {
             if (songs.isEmpty()) EmptyState("Nothing here yet")
-            else TrackCard(songs, style, p.accent, Modifier.padding(horizontal = Metrics.page - 6.dp), albumArtist = artist) { i ->
+            else TrackCard(songs, style, p.accent, Modifier.padding(horizontal = Metrics.page - 6.dp), albumArtist = artist, onRemove = onRemove) { i ->
                 app.core.playSongs(songs, i)
             }
         }

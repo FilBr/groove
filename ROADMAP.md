@@ -38,7 +38,8 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 ### Casting & home network (high priority)
 
-- [ ] Per-network server address: local URL on a given SSID (like Home Assistant/Immich), public URL elsewhere; switch automatically on network change
+- [x] Per-network server address: optional local URL (Settings → Home network / Mac Settings → Network), used whenever it answers a ping; re-checked on network change and every 2 min; queue stream URLs swap over (playing song restarts in place when leaving home). Reachability instead of SSID, so no location permission
+- [ ] Try the local address at home: set it in Settings on each device and confirm the status line says "Connected through the local address"
 - [ ] Casting to the Yamaha RX-V4A — must work reliably (investigate MusicCast API, DLNA/UPnP AVTransport, AirPlay 2 from Mac; compare with what Symfonium uses)
 - [ ] Device picker integration: cast targets alongside Continuity devices
 
@@ -59,9 +60,12 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Spotify Connect: Android notification / lock screen / headset buttons show and control the session on whichever device is playing (`ConnectPlayer`, a media3 `SimpleBasePlayer` over `NowPlaying`)
 - [x] Spotify Connect: keep following a playing remote device in the background (Android), so the notification stays current
 - [x] Spotify Connect: last known device statuses + session queue cached, so the active device shows instantly at launch (~0.1 s, was ~2 s) and "play" routes there right away
-- [ ] Verify the Connect notification on the phone while the Mac plays
+- [x] Verified on the phone: notification shows "Song · Artist · On Filippo's MacBook Pro"; pause/next from it control the Mac (~2–3 s with the screen off)
+- [x] Mac: Playback › Play On menu (device switching from the menu bar)
+- [x] A device that just handed off or follows a paused remote keeps polling (background too) so its notification stays current
 - [ ] Remove the temporary `NaviContinuity` debug logging once Connect is verified
-- [ ] "Continue on this device" card on Home when another device is playing
+- [x] "Continue on this device" card on Home when another device is playing (Mac + Android/desktop; "Play here" pulls the session)
+- [x] Idle devices in the background used to stop polling entirely; they now look every 60 s, so one that starts playing elsewhere shows up (Android may still freeze a cached app; then it shows on open)
 - [ ] Mac: find why AVPlayer misses the end of some streamed FLACs (watchdog covers it for now)
 - [ ] Optional hub as a sidecar next to Navidrome for instant control (only if polling feels too slow)
 - [ ] Hub: deploy Dockerfile + compose behind Pangolin (needs approval before deploy)
@@ -69,7 +73,9 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 ### Offline
 
 - [ ] Download albums / playlists for offline listening
-- [ ] Rolling cache of recently streamed tracks (size limit, LRU)
+- [x] Rolling cache of recently streamed tracks (size limit, LRU) — Android: media3 SimpleCache, 2 GB LRU keyed by song id, Settings → Storage shows usage + Clear
+- [ ] Check by hand that a replayed song comes from the Android cache (airplane mode)
+- [ ] Rolling cache on Mac (AVAssetResourceLoader or a local caching proxy) and desktop/VLC
 - [ ] Offline indicators and offline-only mode
 
 ### Discovery (lean on SoulSync)
@@ -79,12 +85,20 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 ### Library features
 
-- [ ] Multi-select tracks → batch add to playlist
-- [ ] Album ratings (OpenSubsonic `setRating`)
-- [ ] Discography filters like SoulSync: albums, EPs, singles, live, compilations, featured
-- [ ] Track-variant filters: include/exclude instrumentals, live, remixes, acoustic, etc.
-- [ ] Shuffle / repeat
-- [ ] Home shelves (Recently Added, Recently Played, Most Played, Discover): tapping the section title opens a dedicated page with all items as a paged grid — [x] Android/desktop Compose, [ ] Mac
+- [x] Multi-select tracks → batch add to playlist. Mac: click / ⌘-click / ⇧-click rows, right-click → Add to Playlist (existing or New Playlist…). Android/desktop: long-press → Select, then a floating bar with Play / Add to playlist; picker dialog with existing playlists or a new name
+- [x] Remove songs from a playlist (Mac: right-click, works on the selection; Android/desktop: long-press → Remove from playlist)
+- [ ] Reorder playlist tracks (drag)
+- [x] Album ratings (OpenSubsonic `setRating`): stars under the album header on Mac and Android/desktop; tap the current rating to clear
+- [x] Song ratings in the Android/desktop track list: long-press menu with stars, favourite, go to album/artist; favourites show a small heart in the row
+- [ ] Visually check tonight's UI changes (screens were locked): album rating stars, shuffle/repeat buttons, home refresh icon, Mac shelf "see all" pages, Home "Playing on …" card, Compose track long-press menu, multi-select + playlist picker (both apps)
+- [x] Discography filters like SoulSync: albums, EPs, singles, live, compilations, featured ("Appears on": search3 songs crediting the artist on other artists' albums)
+- [ ] Check "Appears on" against the real library (test server has no features); search3 caps at 500 songs, so very prolific artists may miss some
+- [x] Track-variant filters: skip live / instrumental / remix / acoustic / demo / karaoke versions (title patterns) when shuffling and in autoplay; Settings → Playback on both apps; never empties a queue
+- [ ] Variant filters on artist/album pages too (hide or dim versions), if wanted
+- [x] Shuffle / repeat (Spotify-style: current song stays, the rest is shuffled; turning it off restores the order; repeat off/all/one; saved across launches; follows the session across devices and works as a remote control; Mac menu ⌃⌘S / ⌃⌘R)
+- [x] Shuffle / repeat buttons in the Android notification (media button preferences + player shuffle/repeat state; icons follow the mode)
+- [ ] Check the notification shuffle/repeat buttons by hand (phone was dozing; custom actions confirmed in `dumpsys media_session`)
+- [x] Home shelves (Recently Added, Recently Played, Most Played, Discover): tapping the section title opens a dedicated page with all items as a paged grid — [x] Android/desktop Compose, [x] Mac (title + chevron opens the grid; random = one page of 60)
 
 ### SoulSync
 
@@ -96,6 +110,6 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 ### Other
 
 - [ ] Windows build on the PC (`gradlew.bat :desktopApp:packageMsi`)
-- [ ] Refresh library button on the home page (top right, small icon)
+- [x] Refresh library button on the home page (small icon next to Shuffle all; Mac also ⌘R)
 - [ ] App icon
-- [ ] README
+- [x] README

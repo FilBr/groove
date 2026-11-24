@@ -20,6 +20,8 @@ data class PlaybackState(
     val durationMs: Long = 0,
     val playing: Boolean = false,
     val buffering: Boolean = false,
+    val shuffle: Boolean = false,
+    val repeat: Int = RepeatMode.OFF,
 ) {
     val current: Song? get() = queue.getOrNull(index)
 }
@@ -32,12 +34,15 @@ class PlayerController(
 ) {
     private val engineState = MutableStateFlow(EngineState())
     private val queue = MutableStateFlow<List<Song>>(emptyList())
+    private val modes = MutableStateFlow(false to RepeatMode.OFF)
+    /** The queue's order before shuffling, restored when shuffle is turned off. */
+    private var unshuffled: List<Song>? = null
     private val _userActions = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
 
     /** Emits on explicit user/remote actions (load, seek, skip) so continuity can publish promptly. */
     val userActions = _userActions.asSharedFlow()
 
-    val state: StateFlow<PlaybackState> = combine(queue, engineState) { q, e ->
+    val state: StateFlow<PlaybackState> = combine(queue, engineState, modes) { q, e, m ->
         PlaybackState(
             queue = q,
             index = e.index,
@@ -45,6 +50,8 @@ class PlayerController(
             durationMs = if (e.durationMs > 0) e.durationMs else (q.getOrNull(e.index)?.duration ?: 0) * 1000L,
             playing = e.playing,
             buffering = e.buffering,
+            shuffle = m.first,
+            repeat = m.second,
         )
     }.stateIn(scope, SharingStarted.Eagerly, PlaybackState())
 
@@ -68,11 +75,14 @@ class PlayerController(
         })
     }
 
-    fun load(songs: List<Song>, startIndex: Int = 0, positionMs: Long = 0, play: Boolean = true) {
+    /** [original] is the unshuffled order when [songs] was already shuffled; it turns shuffle on. */
+    fun load(songs: List<Song>, startIndex: Int = 0, positionMs: Long = 0, play: Boolean = true, original: List<Song>? = null) {
         println("NaviContinuity load index=$startIndex pos=$positionMs play=$play")
         val c = client() ?: return
         if (songs.isEmpty()) return
         queue.value = songs
+        unshuffled = original
+        if (original != null) modes.value = true to modes.value.second
         engine.setQueue(
             songs.map { item(c, it) },
             startIndex.coerceIn(songs.indices),
@@ -86,6 +96,7 @@ class PlayerController(
         val c = client() ?: return
         if (songs.isEmpty()) return
         queue.value = queue.value + songs
+        unshuffled = unshuffled?.plus(songs)
         engine.addItems(songs.map { item(c, it) })
     }
 
@@ -98,6 +109,48 @@ class PlayerController(
         artworkUrl = c.coverUrl(song.coverArt, 600),
         durationMs = song.duration * 1000L,
     )
+
+    /** Rebuilds stream URLs after the server address changed; [restartCurrent] also reloads the playing song in place. */
+    fun refreshUrls(restartCurrent: Boolean) {
+        val c = client() ?: return
+        val s = state.value
+        if (s.index !in s.queue.indices) return
+        val items = s.queue.map { item(c, it) }
+        if (restartCurrent) engine.setQueue(items, s.index, positionNow(), s.playing) else engine.replaceQueue(items, s.index)
+    }
+
+    fun setShuffle(on: Boolean) {
+        if (on == modes.value.first) return
+        modes.value = on to modes.value.second
+        val s = state.value
+        val current = s.current
+        val c = client()
+        if (current == null || c == null) return
+        val (songs, index) = if (on) {
+            unshuffled = s.queue
+            (listOf(current) + s.queue.filterIndexed { i, _ -> i != s.index }.shuffled()) to 0
+        } else {
+            val original = unshuffled?.takeIf { o -> o.any { it.id == current.id } } ?: return
+            unshuffled = null
+            original to original.indexOfFirst { it.id == current.id }
+        }
+        queue.value = songs
+        engine.replaceQueue(songs.map { item(c, it) }, index)
+        _userActions.tryEmit(Unit)
+    }
+
+    /** Applies a mode without reordering, e.g. adopting another device's session. */
+    fun adoptModes(shuffle: Boolean, repeat: Int) {
+        if (!shuffle) unshuffled = null
+        modes.value = shuffle to modes.value.second
+        setRepeat(repeat)
+    }
+
+    fun setRepeat(mode: Int) {
+        modes.value = modes.value.first to mode
+        engine.setRepeat(mode)
+        _userActions.tryEmit(Unit)
+    }
 
     fun play() = engine.play().also { _userActions.tryEmit(Unit) }
     fun pause() = engine.pause().also { _userActions.tryEmit(Unit) }
@@ -112,6 +165,7 @@ class PlayerController(
     fun next() {
         val s = state.value
         if (s.index + 1 < s.queue.size) skipTo(s.index + 1)
+        else if (s.repeat == RepeatMode.ALL && s.queue.isNotEmpty()) skipTo(0)
     }
 
     fun previous() {

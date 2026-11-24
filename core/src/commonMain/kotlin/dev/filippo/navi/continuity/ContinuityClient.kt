@@ -145,6 +145,8 @@ class ContinuityClient(
             "seek" -> command.value?.let(player::seekTo)
             "skipTo" -> command.value?.let { player.skipTo(it.toInt()) }
             "load" -> command.queue?.let { player.load(it, command.value?.toInt() ?: 0) }
+            "shuffle" -> player.setShuffle(command.value == 1L)
+            "repeat" -> command.value?.let { player.setRepeat(it.toInt()) }
         }
     }
 
@@ -166,7 +168,7 @@ class ContinuityClient(
     private fun currentState(): SessionState? {
         val s = player.state.value
         if (s.current == null) return null
-        return SessionState(deviceId, s.queue, s.index, s.positionMs, s.playing)
+        return SessionState(deviceId, s.queue, s.index, s.positionMs, s.playing, s.shuffle, s.repeat)
     }
 
     private fun encode(m: Message): String = protocolJson.encodeToString(Message.serializer(), m)

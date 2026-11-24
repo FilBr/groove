@@ -236,6 +236,11 @@ private struct TransportControls: View {
 
     var body: some View {
         HStack(spacing: 26) {
+            Button(action: model.toggleShuffle) {
+                Image(systemName: "shuffle").font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(model.now.shuffle ? model.palette.accentColor : .secondary)
+            }
+            .help(model.now.shuffle ? "Shuffle on" : "Shuffle off")
             Button(action: model.previous) { Image(systemName: "backward.fill").font(.system(size: 15)) }
                 .help("Previous")
             Button(action: model.toggle) {
@@ -250,6 +255,12 @@ private struct TransportControls: View {
             .help(model.now.playing ? "Pause" : "Play")
             Button(action: model.next) { Image(systemName: "forward.fill").font(.system(size: 15)) }
                 .help("Next")
+            Button(action: model.cycleRepeat) {
+                Image(systemName: model.now.repeat == RepeatMode.shared.ONE ? "repeat.1" : "repeat")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(model.now.repeat != RepeatMode.shared.OFF ? model.palette.accentColor : .secondary)
+            }
+            .help(model.now.repeat == RepeatMode.shared.ALL ? "Repeat all" : model.now.repeat == RepeatMode.shared.ONE ? "Repeat one" : "Repeat off")
         }
         .buttonStyle(.plain)
         .disabled(model.current == nil)

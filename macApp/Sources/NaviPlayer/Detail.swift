@@ -15,7 +15,11 @@ struct TrackList: View {
     var details = true
     var sources = true
     var showsArtist = true
+    /// Set on playlist pages: removes the entries at the given positions.
+    var remove: (([Int]) -> Void)?
     @State private var width: CGFloat = 0
+    @State private var selection: Set<Int> = []
+    @State private var anchor: Int?
 
     private var columns: TrackColumns {
         guard details else { return .none }
@@ -36,10 +40,34 @@ struct TrackList: View {
             if columns != .none { TrackHeader(style: style, columns: columns, sourceWidth: sources) }
             ForEach(Array(songs.enumerated()), id: \.offset) { i, song in
                 if i > 0 { Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.horizontal, 10) }
-                TrackRow(song: song, index: i, style: style, columns: columns, sourceWidth: sources, showsArtist: showsArtist) { model.play(songs, at: i) }
+                TrackRow(
+                    song: song, index: i, style: style, columns: columns, sourceWidth: sources, showsArtist: showsArtist,
+                    selected: selection.contains(i),
+                    targets: selection.contains(i) && selection.count > 1 ? selection.sorted().map { songs[$0] } : [song],
+                    select: { select(i) },
+                    remove: remove.map { remove in
+                        { remove(selection.contains(i) && selection.count > 1 ? selection.sorted() : [i]); selection = [] }
+                    }
+                ) { model.play(songs, at: i) }
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onExitCommand { selection = [] }
+        .onChange(of: songs.map(\.id)) { selection = []; anchor = nil }
+    }
+
+    /// Finder-style: click selects one, ⌘ toggles, ⇧ extends from the last click.
+    private func select(_ i: Int) {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.shift), let anchor {
+            selection.formUnion(min(anchor, i)...max(anchor, i))
+        } else if flags.contains(.command) {
+            if selection.contains(i) { selection.remove(i) } else { selection.insert(i) }
+            anchor = i
+        } else {
+            selection = [i]
+            anchor = i
+        }
     }
 }
 
@@ -91,6 +119,11 @@ private struct TrackRow: View {
     let columns: TrackColumns
     var sourceWidth: CGFloat? = nil
     var showsArtist = true
+    var selected = false
+    /// Songs the context menu acts on: the selection when this row is part of it.
+    var targets: [Song] = []
+    var select: () -> Void = {}
+    var remove: (() -> Void)?
     let play: () -> Void
     @State private var hover = false
 
@@ -134,13 +167,25 @@ private struct TrackRow: View {
         }
         .padding(.horizontal, 10)
         .frame(height: style.isArtwork ? 56 : 46)
-        .background(RoundedRectangle(cornerRadius: 10).fill(hover ? Color.white.opacity(0.08) : .clear))
+        .background(RoundedRectangle(cornerRadius: 10).fill(selected ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(Color.white.opacity(hover ? 0.08 : 0))))
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture(count: 2).onEnded(play))
+        .simultaneousGesture(TapGesture(count: 1).onEnded(select))
         .onHover { hover = $0 }
         .help(info)
         .contextMenu {
-            Button("Play", action: play)
+            let songs = targets.isEmpty ? [song] : targets
+            if songs.count > 1 {
+                Button("Play \(songs.count) Songs") { model.play(songs) }
+                AddToPlaylistMenu(songs: songs)
+            } else {
+                Button("Play", action: play)
+                AddToPlaylistMenu(songs: songs)
+            }
+            if let remove {
+                Button(songs.count > 1 ? "Remove \(songs.count) Songs from Playlist" : "Remove from Playlist", role: .destructive, action: remove)
+            }
+            Divider()
             Button(model.isStarred(song) ? "Remove from Favourites" : "Add to Favourites") { model.toggleStar(song) }
             Menu("Rate") {
                 ForEach(1...5, id: \.self) { n in
@@ -286,6 +331,7 @@ private struct FavouriteButton: View {
 private struct RatingStars: View {
     let rating: Int
     let rowHover: Bool
+    var size: CGFloat = 10
     let set: (Int) -> Void
     @State private var preview: Int?
 
@@ -295,9 +341,9 @@ private struct RatingStars: View {
             ForEach(1...5, id: \.self) { n in
                 Button { set(n) } label: {
                     Image(systemName: n <= shown ? "star.fill" : "star")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: size, weight: .semibold))
                         .foregroundStyle(n <= shown ? AnyShapeStyle(preview != nil ? AnyShapeStyle(.white) : AnyShapeStyle(.tint)) : AnyShapeStyle(.white.opacity(0.3)))
-                        .frame(width: 13, height: 22)
+                        .frame(width: size + 3, height: max(22, size + 8))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -352,6 +398,8 @@ private struct CollectionHeader: View {
     let meta: String
     let coverArt: String?
     let songs: [Song]
+    /// Album id and its server rating, when the collection can be rated.
+    var rating: (id: String, value: Int)?
     @State private var palette: Palette?
 
     var body: some View {
@@ -383,6 +431,11 @@ private struct CollectionHeader: View {
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .padding(.top, 6)
+                if let rating {
+                    let current = model.rating(id: rating.id, fallback: rating.value)
+                    RatingStars(rating: current, rowHover: true, size: 15) { model.setRating(id: rating.id, current: current, $0) }
+                        .padding(.top, 6)
+                }
                 HStack(spacing: 10) {
                     AccentButton(title: "Play", icon: "play.fill", palette: p) { model.play(songs) }
                     OutlineButton(title: "Shuffle", icon: "shuffle") { model.play(songs, shuffle: true) }
@@ -416,7 +469,8 @@ struct AlbumView: View {
                         artistRoute: album.artistId.map { Route.artist($0) },
                         meta: formatTotal(album.song),
                         coverArt: album.coverArt,
-                        songs: album.song
+                        songs: album.song,
+                        rating: (album.id, Int(album.userRating?.int32Value ?? 0))
                     )
                     TrackList(songs: album.song, style: .numbered(albumArtist: album.artist))
                         .padding(10)
@@ -434,6 +488,7 @@ struct AlbumView: View {
 }
 
 struct PlaylistView: View {
+    @Environment(AppModel.self) private var model
     let client: SubsonicClient
     let id: String
 
@@ -443,7 +498,7 @@ struct PlaylistView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     CollectionHeader(kicker: "Playlist", title: playlist.name, artist: nil, meta: formatTotal(playlist.entry),
                                      coverArt: playlist.coverArt, songs: playlist.entry)
-                    TrackList(songs: playlist.entry, style: .withArtwork)
+                    TrackList(songs: playlist.entry, style: .withArtwork, remove: { model.removeFromPlaylist(playlist, indices: $0) })
                         .padding(10)
                         .glassCard()
                         .padding(.horizontal, Metrics.pagePadding)
@@ -524,5 +579,21 @@ private struct QueueRow: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2, perform: play)
         .onHover { hover = $0 }
+    }
+}
+
+/// "Add to Playlist" submenu: existing playlists, or a new one.
+struct AddToPlaylistMenu: View {
+    @Environment(AppModel.self) private var model
+    let songs: [Song]
+
+    var body: some View {
+        Menu(songs.count > 1 ? "Add \(songs.count) Songs to Playlist" : "Add to Playlist") {
+            Button("New Playlist…") { model.newPlaylist(songs) }
+            if !model.playlists.isEmpty { Divider() }
+            ForEach(model.playlists, id: \.id) { p in
+                Button(p.name) { model.addToPlaylist(songs, playlist: p) }
+            }
+        }
     }
 }

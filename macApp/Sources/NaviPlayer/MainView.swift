@@ -12,6 +12,7 @@ enum Route: Hashable {
     case playlist(String)
     case remoteArtist(RemoteArtist)
     case remoteAlbum(RemoteAlbum)
+    case shelf(type: String, title: String)
 }
 
 struct RootView: View {
@@ -32,7 +33,7 @@ struct MainView: View {
     @State private var selection: SidebarItem = .home
     @State private var path = NavigationPath()
     @State private var query = ""
-    @State private var playlists: [Playlist] = []
+    private var playlists: [Playlist] { model.playlists }
     @State private var showQueue = false
     @State private var showLyrics = false
     @AppStorage("sidebarCompact") private var storedCompact = false
@@ -61,6 +62,7 @@ struct MainView: View {
                                 case .playlist(let id): PlaylistView(client: client, id: id)
                                 case .remoteArtist(let artist): RemoteArtistView(client: client, artist: artist)
                                 case .remoteAlbum(let album): RemoteAlbumView(client: client, album: album)
+                                case .shelf(let type, let title): AlbumsView(client: client, type: type, kicker: "Home", title: title)
                                 }
                             }
                             .navigationBarBackButtonHidden(true)
@@ -132,9 +134,9 @@ struct MainView: View {
             path = NavigationPath()
             if !query.isEmpty { setLyrics(false) }
         }
-        .task(id: client.credentials.serverUrl) {
-            if playlists.isEmpty { playlists = client.cachedPlaylists() ?? [] }
-            if let fresh = try? await client.playlists() { playlists = fresh }
+        .task(id: "\(client.credentials.serverUrl)|\(model.playlistsVersion)") {
+            if model.playlists.isEmpty { model.playlists = client.cachedPlaylists() ?? [] }
+            if let fresh = try? await client.playlists() { model.playlists = fresh }
         }
         #if DEBUG
         .task { await debugOpen() }

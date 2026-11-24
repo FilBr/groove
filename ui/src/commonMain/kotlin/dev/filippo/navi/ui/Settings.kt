@@ -32,12 +32,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.Composable
+import dev.filippo.navi.player.TrackVariant
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -183,6 +186,11 @@ fun SettingsScreen() {
     val ssKey = remember { TextFieldState(ss.apiKey) }
     var ssStatus by remember { mutableStateOf<String?>(null) }
     var showMissing by remember { mutableStateOf(core.showMissing) }
+    var skipped by remember { mutableStateOf(core.skippedVariants) }
+    val localSaved by core.localServer.collectAsState()
+    val usingLocal by core.usingLocal.collectAsState()
+    val local = remember(localSaved) { TextFieldState(localSaved) }
+    var localStatus by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val pad = LocalPagePadding.current
 
@@ -194,6 +202,51 @@ fun SettingsScreen() {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlineButton("Refresh library", Icons.Default.Refresh) { app.refresh() }
                         OutlineButton("Sign out", Icons.AutoMirrored.Filled.Logout) { app.logout() }
+                    }
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = Metrics.page)) {
+                SettingsCard("Home network", "Local address", "Used instead of the public address whenever it answers, e.g. at home on Wi-Fi. Checked again when the network changes.") {
+                    GlassField("Local address", local, placeholder = "http://192.168.1.10:4533", keyboard = KeyboardType.Uri)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AccentButton("Save", Icons.Default.Check, enabled = local.text.toString().trim() != localSaved) {
+                            core.saveLocalServer(local.text.toString()); localStatus = null
+                        }
+                        OutlineButton("Test", null, enabled = local.text.isNotBlank()) {
+                            localStatus = "Testing…"
+                            scope.launch { localStatus = core.testLocalServer(local.text.toString()) }
+                        }
+                    }
+                    if (localSaved.isNotBlank()) StatusLine(true, if (usingLocal) "Connected through the local address" else "Using the public address")
+                    localStatus?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = Metrics.page)) {
+                SettingsCard("Playback", "Shuffle & autoplay", "Leave these versions out when shuffling and when autoplay picks similar songs. Recognised from the title, e.g. \"(Live)\".") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TrackVariant.entries.forEach { v ->
+                            FilterChip(v.label, v in skipped) {
+                                core.setVariantSkipped(v, v !in skipped)
+                                skipped = core.skippedVariants
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        app.streamCache?.let { cache ->
+            item {
+                Box(Modifier.padding(horizontal = Metrics.page)) {
+                    var used by remember { mutableStateOf(cache.usedBytes()) }
+                    SettingsCard("Storage", "Song cache", "Recently played songs are kept on the device (up to ${cache.maxBytes / GB} GB), so replays don't use data and still play offline.") {
+                        StatusLine(true, "${formatBytes(used)} used")
+                        OutlineButton("Clear cache", Icons.Default.Delete, enabled = used > 0) {
+                            scope.launch { cache.clear(); used = cache.usedBytes() }
+                        }
                     }
                 }
             }
@@ -236,4 +289,11 @@ fun SettingsScreen() {
             }
         }
     }
+}
+
+private const val GB = 1024L * 1024 * 1024
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= GB -> "${(bytes * 10 / GB) / 10.0} GB"
+    else -> "${bytes / (1024 * 1024)} MB"
 }

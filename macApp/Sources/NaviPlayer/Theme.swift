@@ -37,11 +37,30 @@ struct TitleRule: View {
 /// Section heading with optional trailing controls.
 struct SectionHeader<Trailing: View>: View {
     let title: String
+    /// Makes the title open a page with everything in the section.
+    var route: Route?
     @ViewBuilder var trailing: () -> Trailing
+    @State private var hover = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text(title).font(.display(28))
+            if let route {
+                NavigationLink(value: route) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(title).font(.display(28))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .offset(x: hover ? 3 : 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hover = inside } }
+                .help("See all")
+            } else {
+                Text(title).font(.display(28))
+            }
             Spacer()
             trailing()
         }

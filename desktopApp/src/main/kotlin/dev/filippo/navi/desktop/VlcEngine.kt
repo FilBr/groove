@@ -4,6 +4,7 @@ import dev.filippo.navi.player.AudioEngine
 import dev.filippo.navi.player.EngineListener
 import dev.filippo.navi.player.EngineItem
 import dev.filippo.navi.player.EngineState
+import dev.filippo.navi.player.RepeatMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -26,6 +27,7 @@ class VlcEngine : AudioEngine {
     private val mp: MediaPlayer
 
     private var items: List<EngineItem> = emptyList()
+    private var repeat = RepeatMode.OFF
     private val _state = MutableStateFlow(EngineState())
     override fun setListener(listener: EngineListener) {
         scope.launch { _state.collect { listener.onStateChanged(it) } }
@@ -65,7 +67,9 @@ class VlcEngine : AudioEngine {
 
     private fun advance() {
         val next = _state.value.index + 1
-        if (next < items.size) start(next, 0, play = true)
+        if (repeat == RepeatMode.ONE) start(_state.value.index, 0, play = true)
+        else if (next < items.size) start(next, 0, play = true)
+        else if (repeat == RepeatMode.ALL && items.isNotEmpty()) start(0, 0, play = true)
         else _state.update { it.copy(playing = false, positionMs = it.durationMs) }
     }
 
@@ -107,6 +111,15 @@ class VlcEngine : AudioEngine {
             if (ended) start(s.index + 1, 0, play = true)
         }
     }
+
+    override fun replaceQueue(items: List<EngineItem>, index: Int) {
+        scope.launch {
+            this@VlcEngine.items = items
+            _state.update { it.copy(index = index) }
+        }
+    }
+
+    override fun setRepeat(mode: Int) { scope.launch { repeat = mode } }
 
     fun release() {
         runCatching { mp.controls().stop(); mp.release(); factory.release() }

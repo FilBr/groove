@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,7 +89,9 @@ fun App(app: AppState) {
                         AmbientBackground(app.pagePalette ?: nowPalette ?: Palette.Fallback, Modifier.hazeSource(haze))
                         BoxWithConstraints(Modifier.fillMaxSize()) {
                             if (maxWidth >= 840.dp) WideLayout(app) else PhoneLayout(app, haze)
+                            MessageToast(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
                         }
+                        PlaylistPicker()
                     }
                 }
             }
@@ -141,6 +144,7 @@ private fun PhoneLayout(app: AppState, haze: HazeState) {
             }
         }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+            SelectionBar(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp))
             MiniPlayer(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp))
             Box(
                 Modifier.fillMaxWidth()
@@ -205,6 +209,7 @@ private fun WideLayout(app: AppState) {
                 CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = if (app.stack.size > 1) 40.dp else 0.dp, bottom = 24.dp)) {
                     ScreenContent(app)
                 }
+                SelectionBar(Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).padding(16.dp))
                 if (app.stack.size > 1) {
                     Box(Modifier.padding(start = 8.dp, top = 4.dp).clip(RoundedCornerShape(50)).border(1.dp, Ink.stroke, RoundedCornerShape(50))) {
                         CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { app.back() }

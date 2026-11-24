@@ -2,7 +2,11 @@ package dev.filippo.navi.android
 
 import android.app.Application
 import android.content.ComponentName
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -30,7 +34,11 @@ class NaviApplication : Application() {
             scope = MainScope(),
         )
         core.resumeLastSession()
-        app = AppState(core)
+        val main = Handler(Looper.getMainLooper())
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { main.post { core.networkChanged() } }
+        })
+        app = AppState(core, engine.streamCache)
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
     }
 }

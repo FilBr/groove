@@ -11,6 +11,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.filippo.navi.NaviCore
 import dev.filippo.navi.NowPlaying
+import dev.filippo.navi.player.RepeatMode
 import dev.filippo.navi.subsonic.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -27,7 +28,7 @@ class ConnectPlayer(private val core: NaviCore, scope: CoroutineScope) : SimpleB
     private var lastAt = 0L
     private val job: Job = scope.launch {
         core.nowPlaying.collect { n ->
-            val key = listOf(n.queue, n.index, n.playing, n.remoteDeviceName, n.durationMs)
+            val key = listOf(n.queue, n.index, n.playing, n.remoteDeviceName, n.durationMs, n.shuffle, n.repeat)
             val expected = if (n.playing) lastPosition + System.currentTimeMillis() - lastAt else lastPosition
             if (key != lastKey || abs(n.positionMs - expected) > 1_500) {
                 lastKey = key
@@ -44,6 +45,7 @@ class ConnectPlayer(private val core: NaviCore, scope: CoroutineScope) : SimpleB
         COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
         COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
         COMMAND_GET_CURRENT_MEDIA_ITEM, COMMAND_GET_TIMELINE, COMMAND_GET_METADATA,
+        COMMAND_SET_SHUFFLE_MODE, COMMAND_SET_REPEAT_MODE,
     ).build()
 
     override fun getState(): State {
@@ -58,6 +60,14 @@ class ConnectPlayer(private val core: NaviCore, scope: CoroutineScope) : SimpleB
             )
             .setPlayWhenReady(n.playing, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackState(STATE_READY)
+            .setShuffleModeEnabled(n.shuffle)
+            .setRepeatMode(
+                when (n.repeat) {
+                    RepeatMode.ALL -> REPEAT_MODE_ALL
+                    RepeatMode.ONE -> REPEAT_MODE_ONE
+                    else -> REPEAT_MODE_OFF
+                },
+            )
             .build()
     }
 
@@ -90,6 +100,22 @@ class ConnectPlayer(private val core: NaviCore, scope: CoroutineScope) : SimpleB
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         if (playWhenReady != core.nowPlaying.value.playing) core.toggle()
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
+        if (shuffleModeEnabled != core.nowPlaying.value.shuffle) core.toggleShuffle()
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> {
+        val target = when (repeatMode) {
+            REPEAT_MODE_ALL -> RepeatMode.ALL
+            REPEAT_MODE_ONE -> RepeatMode.ONE
+            else -> RepeatMode.OFF
+        }
+        // Repeat only cycles, so step until the target mode is reached.
+        repeat(3) { if (core.nowPlaying.value.repeat != target) core.cycleRepeat() }
         return Futures.immediateVoidFuture()
     }
 
