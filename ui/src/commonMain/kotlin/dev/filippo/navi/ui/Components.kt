@@ -1,10 +1,5 @@
 package dev.filippo.navi.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,6 +40,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -75,6 +72,8 @@ import dev.filippo.navi.subsonic.Artist
 import dev.filippo.navi.subsonic.Playlist
 import dev.filippo.navi.subsonic.Song
 import dev.filippo.navi.subsonic.SubsonicClient
+import kotlin.time.TimeSource
+import kotlinx.coroutines.delay
 
 val LocalApp = compositionLocalOf<AppState> { error("No AppState") }
 val LocalClient = compositionLocalOf<SubsonicClient> { error("No client") }
@@ -175,16 +174,26 @@ fun PageHeader(kicker: String?, title: String, modifier: Modifier = Modifier, tr
 /** Three bouncing bars for the playing track. */
 @Composable
 fun Equalizer(playing: Boolean, color: Color, modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "eq")
     val durations = listOf(450, 600, 380)
     val rest = listOf(0.45f, 0.8f, 0.6f)
+    // Stepped at ~15 fps rather than every frame, since each frame also re-blurs any frosted bar above the list.
+    var ms by remember { mutableLongStateOf(0L) }
+    if (playing) {
+        LaunchedEffect(Unit) {
+            val start = TimeSource.Monotonic.markNow()
+            while (true) {
+                ms = start.elapsedNow().inWholeMilliseconds
+                delay(66)
+            }
+        }
+    }
     Row(modifier.size(14.dp, 13.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
         durations.forEachIndexed { i, d ->
-            val h by transition.animateFloat(0.25f, 1f, infiniteRepeatable(tween(d), RepeatMode.Reverse), label = "bar$i")
             Box(
                 Modifier.weight(1f).fillMaxHeight()
                     .graphicsLayer {
-                        scaleY = if (playing) h else rest[i]
+                        val phase = (ms % (2L * d)).toFloat() / d
+                        scaleY = if (playing) 0.25f + 0.75f * (if (phase < 1f) phase else 2f - phase) else rest[i]
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
                     }
                     .clip(RoundedCornerShape(1.dp))

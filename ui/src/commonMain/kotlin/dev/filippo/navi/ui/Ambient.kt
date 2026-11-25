@@ -1,16 +1,15 @@
 package dev.filippo.navi.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -20,6 +19,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.sin
+import kotlin.time.TimeSource
+import kotlinx.coroutines.delay
 
 /** Mesh points (x, y in 0..1) for the 3x3 colours, slightly off-grid so the glow sits off-centre. */
 private val meshPoints = listOf(
@@ -28,16 +29,20 @@ private val meshPoints = listOf(
     0f to 1f, 0.4f to 1f, 1f to 1f,
 )
 
-/**
- * Drifting colour wash built from a palette, approximating the Mac mesh with radial glows.
- * Colours cross-fade on palette changes; the drift only transforms the cached layer, so frames stay cheap.
- */
+/** Drifting colour wash built from a palette, approximating the Mac mesh with radial glows. */
 @Composable
 fun AmbientBackground(palette: Palette, modifier: Modifier = Modifier) {
     val target = palette.meshColors
     val colors = target.map { animateColorAsState(it, tween(1200), label = "mesh").value }
-    val drift = rememberInfiniteTransition(label = "drift")
-    val t by drift.animateFloat(0f, 1f, infiniteRepeatable(tween(47_000, easing = LinearEasing), RepeatMode.Restart), label = "t")
+    // Stepped a few times a second: the drift moves under a pixel per step, and each step re-blurs the frosted bars above it.
+    var t by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val start = TimeSource.Monotonic.markNow()
+        while (true) {
+            t = (start.elapsedNow().inWholeMilliseconds % 47_000) / 47_000f
+            delay(160)
+        }
+    }
 
     Box(Modifier.fillMaxSize().then(modifier).drawWithCache { onDrawBehind { drawRect(colors[0]) } }) {
         Box(
