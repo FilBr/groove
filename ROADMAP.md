@@ -126,7 +126,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Spotify-style download progress: header toggle (outline arrow → filling ring → solid accent circle), "Downloading 34 of 208" under the header, per-track badge (faint arrow waiting, mini ring receiving, filled arrow saved). Core reports per-song progress in ~2% steps
 - [x] Download progress UI checked on the phone; downloads work on Wi-Fi and mobile data
 - [x] Pause / resume downloads per album or playlist (tap the progress button), plus Pause all / Resume all in Settings → Storage. Paused state survives restarts; the song in flight stops and its partial file is deleted, finished songs stay. Covered by `DownloadsIT`
-- [ ] **Check:** pause and resume a big download on the phone
+- [x] Pause and resume checked on the phone
 - [ ] Downloads: Wi-Fi-only download option
 - [x] Rolling cache of recently streamed tracks (size limit, LRU) — Android: media3 SimpleCache, 2 GB LRU keyed by song id, Settings → Storage shows usage + Clear
 - [ ] Check by hand that a replayed song comes from the Android cache (airplane mode)
