@@ -130,12 +130,14 @@ private fun CollectionPage(
                                 OutlineButton("Shuffle", Icons.Default.Shuffle, enabled = songs.isNotEmpty()) { app.core.playSongs(songs, shuffle = true) }
                                 download?.invoke()
                                 if (onReorder != null && songs.size > 1) {
-                                    OutlineButton("Edit", Icons.Default.SwapVert) {
+                                    val startEditing = {
                                         app.selection.clear()
                                         entries.clear()
                                         entries.addAll(songs.mapIndexed { i, s -> OrderEntry(i, s) })
                                         editing = true
                                     }
+                                    if (wide) OutlineButton("Edit", Icons.Default.SwapVert, onClick = startEditing)
+                                    else CircleIconButton(Icons.Default.SwapVert, "Edit order", onClick = startEditing)
                                 }
                             }
                         }

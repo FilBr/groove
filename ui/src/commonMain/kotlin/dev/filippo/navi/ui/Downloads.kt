@@ -1,6 +1,14 @@
 package dev.filippo.navi.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,7 +50,14 @@ fun DownloadButton(id: String, save: () -> Unit) {
     val progress = state.progress[id]
     when {
         progress != null && progress.failed > 0 -> CircleIconButton(Icons.Default.Refresh, "Retry download") { downloads.retry() }
-        progress != null -> CircleIconButton(Icons.Default.Downloading, "Downloading ${progress.done} of ${progress.total}") { confirm = true }
+        progress != null -> Box(contentAlignment = Alignment.Center) {
+            CircleIconButton(Icons.Default.Downloading, "Downloading ${progress.done} of ${progress.total}") { confirm = true }
+            val fraction = progress.done.toFloat() / progress.total.coerceAtLeast(1)
+            Canvas(Modifier.size(40.dp)) {
+                val w = 2.5.dp.toPx()
+                drawArc(Color.White, -90f, 360f * fraction, false, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = Stroke(w, cap = StrokeCap.Round))
+            }
+        }
         state.isSaved(id) -> CircleIconButton(Icons.Default.DownloadDone, "Downloaded") { confirm = true }
         else -> CircleIconButton(Icons.Default.Download, "Download") { save() }
     }
