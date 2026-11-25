@@ -1,0 +1,290 @@
+package dev.filippo.groove.subsonic
+
+import dev.filippo.groove.platform.ResponseCache
+import dev.filippo.groove.player.SavedQueue
+import dev.filippo.groove.platform.md5Hex
+import io.ktor.client.HttpClient
+import io.ktor.client.request.forms.submitForm
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.Parameters
+import io.ktor.http.ParametersBuilder
+import io.ktor.http.URLBuilder
+import io.ktor.http.appendPathSegments
+import io.ktor.http.takeFrom
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
+import kotlin.random.Random
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
+
+/** Saved login: the token is md5(password + salt), so the password itself is never stored. */
+data class Credentials(
+    val serverUrl: String,
+    val username: String,
+    val token: String,
+    val salt: String,
+    val headers: Map<String, String> = emptyMap(),
+) {
+    companion object {
+        fun fromPassword(serverUrl: String, username: String, password: String, headers: Map<String, String> = emptyMap()): Credentials {
+            val salt = (1..12).map { "abcdefghijklmnopqrstuvwxyz0123456789"[Random.nextInt(36)] }.joinToString("")
+            return Credentials(serverUrl.trimEnd('/'), username, md5Hex(password + salt), salt, headers)
+        }
+    }
+}
+
+@OptIn(ExperimentalTime::class)
+class SubsonicClient(
+    private val http: HttpClient,
+    val credentials: Credentials,
+    private val cache: ResponseCache? = null,
+    /** Where requests go; differs from the saved server URL when a local address is in use. */
+    val baseUrl: String = credentials.serverUrl,
+    private val status: ServerStatus? = null,
+) {
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+
+    fun url(endpoint: String, params: Map<String, Any?> = emptyMap()): String = URLBuilder().apply {
+        takeFrom(baseUrl)
+        appendPathSegments("rest", endpoint)
+        parameters.append("u", credentials.username)
+        parameters.append("t", credentials.token)
+        parameters.append("s", credentials.salt)
+        parameters.append("v", "1.16.1")
+        parameters.append("c", "groove")
+        parameters.append("f", "json")
+        appendParams(parameters, params)
+    }.buildString()
+
+    private fun appendParams(target: ParametersBuilder, params: Map<String, Any?>) = params.forEach { (k, v) ->
+        when (v) {
+            null -> {}
+            is List<*> -> v.forEach { target.append(k, it.toString()) }
+            else -> target.append(k, v.toString())
+        }
+    }
+
+    fun streamUrl(songId: String): String = url("stream", mapOf("id" to songId))
+
+    /** The original file, never transcoded, for offline copies. */
+    fun downloadUrl(songId: String): String = url("stream", mapOf("id" to songId, "format" to "raw"))
+
+    /** A stream starting [offsetSeconds] in; servers only apply the offset when transcoding (OpenSubsonic transcodeOffset). */
+    fun streamUrlFrom(songId: String, offsetSeconds: Int, format: String = "mp3", maxBitRate: Int = 320): String =
+        url("stream", mapOf("id" to songId, "format" to format, "maxBitRate" to maxBitRate, "timeOffset" to offsetSeconds))
+
+    fun coverUrl(coverArt: String?, size: Int = 300): String? =
+        coverArt?.let { url("getCoverArt", mapOf("id" to it, "size" to size)) }
+
+    private fun cacheKey(endpoint: String, params: Map<String, Any?>): String =
+        md5Hex("${credentials.serverUrl}|${credentials.username}|$endpoint|" + params.entries.sortedBy { it.key }.joinToString("&"))
+
+    // POST sends parameters as a form (OpenSubsonic formPost) so long queues and comments fit.
+    private suspend fun call(endpoint: String, params: Map<String, Any?> = emptyMap(), cached: Boolean = false, post: Boolean = false): Response {
+        if (status?.offlineOnly?.value == true) throw OfflineException()
+        val text: String
+        val response: Response
+        try {
+            text = if (post) {
+                http.submitForm(url(endpoint), Parameters.build { appendParams(this, params) }) {
+                    credentials.headers.forEach { (k, v) -> header(k, v) }
+                }.bodyAsText()
+            } else {
+                http.get(url(endpoint, params)) {
+                    credentials.headers.forEach { (k, v) -> header(k, v) }
+                }.bodyAsText()
+            }
+            // A proxy's login page instead of JSON counts as unreachable too.
+            response = json.decodeFromString<Envelope>(text).response
+        } catch (e: Exception) {
+            if (e !is CancellationException) status?.onFailure?.invoke()
+            throw e
+        }
+        status?.reached(true)
+        if (response.status != "ok") throw SubsonicException(response.error?.message ?: "Server returned an error")
+        if (cached) runCatching { cache?.write(cacheKey(endpoint, params), text) }
+        return response
+    }
+
+    /** Last stored response for a cached call, or null when nothing has been saved yet. */
+    private fun peek(endpoint: String, params: Map<String, Any?> = emptyMap()): Response? = runCatching {
+        cache?.read(cacheKey(endpoint, params))?.let { json.decodeFromString<Envelope>(it).response }
+    }.getOrNull()?.takeIf { it.status == "ok" }
+
+    fun cachedAlbumList(type: String, size: Int = 30, offset: Int = 0): List<Album>? =
+        peek("getAlbumList2", mapOf("type" to type, "size" to size, "offset" to offset))?.albumList2?.album
+
+    fun cachedAlbum(id: String): AlbumDetail? = peek("getAlbum", mapOf("id" to id))?.album
+
+    fun cachedArtists(): List<Artist>? = peek("getArtists")?.artists?.index?.flatMap { it.artist }
+
+    fun cachedArtist(id: String): ArtistDetail? = peek("getArtist", mapOf("id" to id))?.artist
+
+    fun cachedPlaylists(): List<Playlist>? = peek("getPlaylists")?.playlists?.playlist?.filterNot { it.isContinuity }
+
+    fun cachedPlaylist(id: String): PlaylistDetail? = peek("getPlaylist", mapOf("id" to id))?.playlist
+
+    @Throws(Exception::class)
+    suspend fun ping() { call("ping") }
+
+    @Throws(Exception::class)
+    suspend fun albumList(type: String, size: Int = 30, offset: Int = 0): List<Album> =
+        call("getAlbumList2", mapOf("type" to type, "size" to size, "offset" to offset), cached = true).albumList2?.album.orEmpty()
+
+    @Throws(Exception::class)
+    suspend fun album(id: String): AlbumDetail =
+        call("getAlbum", mapOf("id" to id), cached = true).album ?: throw SubsonicException("Album not found")
+
+    @Throws(Exception::class)
+    suspend fun artists(): List<Artist> =
+        call("getArtists", cached = true).artists?.index.orEmpty().flatMap { it.artist }
+
+    @Throws(Exception::class)
+    suspend fun artist(id: String): ArtistDetail =
+        call("getArtist", mapOf("id" to id), cached = true).artist ?: throw SubsonicException("Artist not found")
+
+    @Throws(Exception::class)
+    suspend fun search(query: String): SearchResult =
+        call("search3", mapOf("query" to query, "artistCount" to 10, "albumCount" to 20, "songCount" to 50))
+            .searchResult3 ?: SearchResult()
+
+    /** Other artists' albums with tracks crediting [artistId] (features, guest spots), newest first. */
+    @Throws(Exception::class)
+    suspend fun appearsOn(artistId: String, artistName: String, owned: Set<String>): List<Album> =
+        call("search3", mapOf("query" to artistName, "artistCount" to 0, "albumCount" to 0, "songCount" to 500), cached = true)
+            .searchResult3?.song.orEmpty()
+            .filter { s -> s.albumId != null && s.albumId !in owned && (s.artistId == artistId || s.artists.any { it.id == artistId }) }
+            .groupBy { it.albumId!! }
+            .map { (id, songs) ->
+                val first = songs.first()
+                Album(id, first.album.orEmpty(), artist = first.displayAlbumArtist ?: first.artist, coverArt = first.coverArt, songCount = songs.size, year = first.year)
+            }
+            .sortedByDescending { it.year ?: 0 }
+
+    @Throws(Exception::class)
+    suspend fun playlists(): List<Playlist> = call("getPlaylists", cached = true).playlists?.playlist.orEmpty().filterNot { it.isContinuity }
+
+    /** Every playlist including Continuity mailboxes, never cached. */
+    internal suspend fun allPlaylists(): List<Playlist> = call("getPlaylists").playlists?.playlist.orEmpty()
+
+    /** Creates an empty playlist and returns its id. */
+    internal suspend fun createPlaylist(name: String): String =
+        call("createPlaylist", mapOf("name" to name)).playlist?.id
+            ?: allPlaylists().lastOrNull { it.name == name }?.id
+            ?: throw SubsonicException("Playlist was not created")
+
+    internal suspend fun updatePlaylist(id: String, name: String? = null, comment: String? = null) {
+        call("updatePlaylist", mapOf("playlistId" to id, "name" to name, "comment" to comment, "public" to false), post = true)
+    }
+
+    @Throws(Exception::class)
+    suspend fun addToPlaylist(playlistId: String, songIds: List<String>) {
+        call("updatePlaylist", mapOf("playlistId" to playlistId, "songIdToAdd" to songIds), post = true)
+    }
+
+    /** Removes the entries at [indices] (positions in the playlist, not song ids). */
+    @Throws(Exception::class)
+    suspend fun removeFromPlaylist(playlistId: String, indices: List<Int>) {
+        call("updatePlaylist", mapOf("playlistId" to playlistId, "songIndexToRemove" to indices), post = true)
+    }
+
+    /** Replaces a playlist's entries with [songIds] in that order (createPlaylist with playlistId overwrites). */
+    @Throws(Exception::class)
+    suspend fun setPlaylistSongs(playlistId: String, songIds: List<String>) {
+        call("createPlaylist", mapOf("playlistId" to playlistId, "songId" to songIds), post = true)
+    }
+
+    /** Creates a playlist holding [songIds] and returns its id. */
+    @Throws(Exception::class)
+    suspend fun makePlaylist(name: String, songIds: List<String>): String {
+        val id = createPlaylist(name)
+        if (songIds.isNotEmpty()) addToPlaylist(id, songIds)
+        return id
+    }
+
+    internal suspend fun deletePlaylist(id: String) {
+        call("deletePlaylist", mapOf("id" to id))
+    }
+
+    @Throws(Exception::class)
+    suspend fun playlist(id: String): PlaylistDetail =
+        call("getPlaylist", mapOf("id" to id), cached = true).playlist ?: throw SubsonicException("Playlist not found")
+
+    @Throws(Exception::class)
+    suspend fun randomSongs(size: Int = 50): List<Song> =
+        call("getRandomSongs", mapOf("size" to size)).randomSongs?.song.orEmpty()
+
+    /** OpenSubsonic structured lyrics (synced preferred), falling back to the legacy plain-text endpoint. */
+    @Throws(Exception::class)
+    suspend fun lyrics(song: Song): Lyrics? {
+        val structured = try {
+            call("getLyricsBySongId", mapOf("id" to song.id)).lyricsList?.structuredLyrics.orEmpty()
+        } catch (e: SubsonicException) {
+            emptyList()
+        }
+        val best = structured.firstOrNull { it.synced && it.line.isNotEmpty() } ?: structured.firstOrNull { it.line.isNotEmpty() }
+        if (best != null) {
+            return Lyrics(best.synced, best.line.map { it.copy(start = maxOf(0, it.start - best.offset)) })
+        }
+        val artist = song.artist ?: return null
+        val text = try {
+            call("getLyrics", mapOf("artist" to artist, "title" to song.title)).lyrics?.value
+        } catch (e: SubsonicException) {
+            null
+        }
+        val lines = text?.lines()?.map { it.trim() }?.dropWhile { it.isEmpty() }?.dropLastWhile { it.isEmpty() }
+        return if (lines.isNullOrEmpty()) null else Lyrics(false, lines.map { LyricLine(0, it) })
+    }
+
+    /** Queue saved on the server by any client, with the time it was saved. */
+    internal suspend fun playQueue(): SavedQueue? {
+        val q = call("getPlayQueue").playQueue ?: return null
+        if (q.entry.isEmpty()) return null
+        val changed = q.changed?.let { runCatching { Instant.parse(it).toEpochMilliseconds() }.getOrNull() } ?: 0
+        return SavedQueue(q.entry, q.entry.indexOfFirst { it.id == q.current }.coerceAtLeast(0), q.position, changed)
+    }
+
+    /** Biography, links and similar artists (AudioMuse-AI answers these when installed). */
+    @Throws(Exception::class)
+    suspend fun artistInfo(id: String): ArtistInfo =
+        call("getArtistInfo2", mapOf("id" to id, "count" to 12), cached = true).artistInfo2 ?: ArtistInfo()
+
+    fun cachedArtistInfo(id: String): ArtistInfo? = peek("getArtistInfo2", mapOf("id" to id, "count" to 12))?.artistInfo2
+
+    @Throws(Exception::class)
+    suspend fun topSongs(artist: String, count: Int = 10): List<Song> =
+        call("getTopSongs", mapOf("artist" to artist, "count" to count)).topSongs?.song.orEmpty()
+
+    /** A queue of songs similar to this artist's. */
+    @Throws(Exception::class)
+    suspend fun artistRadio(artistId: String, count: Int = 50): List<Song> = similarArtistSongs(artistId, count)
+
+    /** Songs similar to [id]; with AudioMuse-AI installed, Navidrome answers from its sonic analysis. */
+    internal suspend fun similarSongs(id: String, count: Int): List<Song> =
+        call("getSimilarSongs", mapOf("id" to id, "count" to count)).similarSongs?.song.orEmpty()
+
+    internal suspend fun similarArtistSongs(artistId: String, count: Int): List<Song> =
+        call("getSimilarSongs2", mapOf("id" to artistId, "count" to count)).similarSongs2?.song.orEmpty()
+
+    internal suspend fun savePlayQueue(ids: List<String>, current: String, positionMs: Long) {
+        call("savePlayQueue", mapOf("id" to ids, "current" to current, "position" to positionMs), post = true)
+    }
+
+    /** 1–5 stars, or 0 to clear the rating. */
+    @Throws(Exception::class)
+    suspend fun setRating(id: String, rating: Int) {
+        call("setRating", mapOf("id" to id, "rating" to rating))
+    }
+
+    @Throws(Exception::class)
+    suspend fun setStarred(id: String, starred: Boolean) {
+        call(if (starred) "star" else "unstar", mapOf("id" to id))
+    }
+
+    @Throws(Exception::class)
+    suspend fun scrobble(songId: String, submission: Boolean, timeMs: Long? = null) {
+        call("scrobble", buildMap { put("id", songId); put("submission", submission); timeMs?.let { put("time", it) } })
+    }
+}

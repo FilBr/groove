@@ -10,16 +10,16 @@ kotlin {
     jvmToolchain(21)
 
     android {
-        namespace = "dev.filippo.navi.core"
+        namespace = "dev.filippo.groove.core"
         compileSdk = 37
         minSdk = 26
     }
     jvm("desktop")
 
-    val xcf = XCFramework("NaviCore")
+    val xcf = XCFramework("GrooveCore")
     macosArm64 {
         binaries.framework {
-            baseName = "NaviCore"
+            baseName = "GrooveCore"
             isStatic = true
             xcf.add(this)
         }

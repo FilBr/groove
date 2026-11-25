@@ -1,4 +1,4 @@
-rootProject.name = "navi-player"
+rootProject.name = "groove"
 
 pluginManagement {
     repositories {

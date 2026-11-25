@@ -3,19 +3,19 @@
 <plist version="1.0">
 <dict>
 	<key>NSLocationUsageDescription</key>
-	<string>Navi Player reads your Wi-Fi name to switch to your server's home address on your home network.</string>
+	<string>Groove reads your Wi-Fi name to switch to your server's home address on your home network.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Navi Player reads your Wi-Fi name to switch to your server's home address on your home network.</string>
+	<string>Groove reads your Wi-Fi name to switch to your server's home address on your home network.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Navi Player finds speakers on your network and streams music to them.</string>
+	<string>Groove finds speakers on your network and streams music to them.</string>
     <key>CFBundleName</key>
-    <string>Navi Player</string>
+    <string>Groove</string>
     <key>CFBundleDisplayName</key>
-    <string>Navi Player</string>
+    <string>Groove</string>
     <key>CFBundleExecutable</key>
-    <string>NaviPlayer</string>
+    <string>Groove</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.filippo.naviplayer</string>
+    <string>dev.filippo.groove</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

@@ -12,9 +12,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
-        android:name=".NaviApplication"
-        android:label="Navi Player"
-        android:icon="@android:drawable/ic_media_play"
+        android:name=".GrooveApplication"
+        android:label="Groove"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
 

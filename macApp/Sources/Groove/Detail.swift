@@ -1,0 +1,759 @@
+import GrooveCore
+import SwiftUI
+
+enum TrackStyle {
+    case numbered(albumArtist: String?)
+    case withArtwork
+}
+
+/// Track rows separated by hairlines: double-click to play, the hover play button needs one click.
+/// With details on, rows also show favourite, plays, rating and audio format when there's room.
+struct TrackList: View {
+    @Environment(AppModel.self) private var model
+    let songs: [Song]
+    let style: TrackStyle
+    var details = true
+    var sources = true
+    var showsArtist = true
+    /// Set on playlist pages: removes the entries at the given positions.
+    var remove: (([Int]) -> Void)?
+    /// Set on playlist pages: moves the entries at the given positions to an insertion point (0...count).
+    var move: (([Int], Int) -> Void)?
+    @State private var width: CGFloat = 0
+    @State private var dragFrom: Int?
+    @State private var dropAt: Int?
+    @State private var selection: Set<Int> = []
+    @State private var anchor: Int?
+    @State private var hovered: Int?
+    @State private var pointer = PointerWatch()
+
+    private var columns: TrackColumns {
+        guard details else { return .none }
+        return width > (style.isArtwork ? 1040 : 760) ? .full : .compact
+    }
+
+    /// Width of each of the Artist and Album columns; only mixed lists (playlists, search) get them.
+    private var sourceWidth: CGFloat? {
+        guard details, sources, style.isArtwork, width > 720 else { return nil }
+        var fixed: CGFloat = 20 + 40 + TrackMetrics.heart + TrackMetrics.rating + TrackMetrics.time + 16 * 7
+        if columns == .full { fixed += TrackMetrics.plays + TrackMetrics.format + 32 }
+        return max(100, (width - fixed) * 0.27)
+    }
+
+    var body: some View {
+        let sources = sourceWidth
+        LazyVStack(spacing: 0) {
+            if columns != .none { TrackHeader(style: style, columns: columns, sourceWidth: sources) }
+            ForEach(Array(songs.enumerated()), id: \.offset) { i, song in
+                if i > 0 { Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.horizontal, 10) }
+                TrackRow(
+                    song: song, index: i, style: style, columns: columns, sourceWidth: sources, showsArtist: showsArtist,
+                    hover: hovered == i, selected: selection.contains(i),
+                    targets: selection.contains(i) && selection.count > 1 ? selection.sorted().map { songs[$0] } : [song],
+                    select: { select(i) },
+                    remove: remove.map { remove in
+                        { remove(moving(i)); selection = [] }
+                    },
+                    move: move.map { move in
+                        { to in move(moving(i), to); selection = [] }
+                    },
+                    count: songs.count
+                ) { model.play(songs, at: i) }
+                .opacity(dragFrom.map { moving($0).contains(i) } == true || (model.offline && !model.downloads.playable(id: song.id)) ? 0.4 : 1)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if let dropAt {
+                Capsule().fill(.tint).frame(height: 2).padding(.horizontal, 10)
+                    .offset(y: rowTop(dropAt) - 1)
+                    .allowsHitTesting(false)
+            }
+        }
+        .gesture(reorder, isEnabled: move != nil)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onContinuousHover { phase in
+            var index: Int?
+            if case .active(let point) = phase, pointer.moved() {
+                let y = point.y - (columns != .none ? TrackMetrics.header : 0)
+                let i = Int(floor(y / (style.rowHeight + 1)))
+                if y >= 0, i < songs.count { index = i }
+            }
+            if index != hovered { hovered = index }
+        }
+        .task(id: songs.count) {
+            guard style.isArtwork else { return }
+            var seen = Set<String>()
+            let covers = songs.compactMap { song -> (key: String, url: URL)? in
+                guard let art = song.coverArt, seen.insert(art).inserted, ImageLoader.shared.cached(key: "\(art)@120") == nil,
+                      let url = model.coverURL(art, size: 120) else { return nil }
+                return ("\(art)@120", url)
+            }
+            await ImageLoader.shared.prefetch(covers, headers: model.imageHeaders)
+        }
+        .onExitCommand { selection = [] }
+        .onChange(of: songs.map(\.id)) { selection = []; anchor = nil }
+    }
+
+    /// The selection when the row is part of it, otherwise just the row.
+    private func moving(_ i: Int) -> [Int] {
+        selection.contains(i) && selection.count > 1 ? selection.sorted() : [i]
+    }
+
+    private func rowTop(_ i: Int) -> CGFloat {
+        (columns != .none ? TrackMetrics.header : 0) + CGFloat(i) * (style.rowHeight + 1)
+    }
+
+    private func row(at y: CGFloat, rounded: Bool) -> Int {
+        let r = (y - (columns != .none ? TrackMetrics.header : 0)) / (style.rowHeight + 1)
+        return Int(rounded ? r.rounded() : floor(r))
+    }
+
+    /// Drag rows (or the selection) to a new position; a line shows where they'll land.
+    private var reorder: some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { value in
+                if dragFrom == nil {
+                    let from = row(at: value.startLocation.y, rounded: false)
+                    guard (0..<songs.count).contains(from) else { return }
+                    dragFrom = from
+                    hovered = nil
+                }
+                dropAt = min(max(row(at: value.location.y, rounded: true), 0), songs.count)
+            }
+            .onEnded { _ in
+                if let from = dragFrom, let to = dropAt, let move {
+                    let rows = moving(from)
+                    // Dropping inside or right next to a contiguous block changes nothing.
+                    let block = rows.last! - rows.first! + 1 == rows.count
+                    if !(block && to >= rows.first! && to <= rows.last! + 1) { move(rows, to) }
+                    selection = []
+                }
+                dragFrom = nil
+                dropAt = nil
+            }
+    }
+
+    /// Finder-style: click selects one, ⌘ toggles, ⇧ extends from the last click.
+    private func select(_ i: Int) {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.shift), let anchor {
+            selection.formUnion(min(anchor, i)...max(anchor, i))
+        } else if flags.contains(.command) {
+            if selection.contains(i) { selection.remove(i) } else { selection.insert(i) }
+            anchor = i
+        } else {
+            selection = [i]
+            anchor = i
+        }
+    }
+}
+
+enum TrackColumns { case none, compact, full }
+
+private enum TrackMetrics {
+    static let heart: CGFloat = 22
+    static let plays: CGFloat = 64
+    static let rating: CGFloat = 76
+    static let format: CGFloat = 96
+    static let time: CGFloat = 44
+    static let header: CGFloat = 30
+}
+
+private extension TrackStyle {
+    var rowHeight: CGFloat { isArtwork ? 56 : 46 }
+}
+
+private struct TrackHeader: View {
+    let style: TrackStyle
+    let columns: TrackColumns
+    let sourceWidth: CGFloat?
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Text(style.isArtwork ? "" : "#").frame(width: style.isArtwork ? 40 : 30)
+            Text("Title")
+            Spacer(minLength: 12)
+            if let sourceWidth {
+                Text("Artist").frame(width: sourceWidth, alignment: .leading)
+                Text("Album").frame(width: sourceWidth, alignment: .leading)
+            }
+            Color.clear.frame(width: TrackMetrics.heart, height: 1)
+            if columns == .full { Text("Plays").frame(width: TrackMetrics.plays, alignment: .trailing) }
+            Text("Rating").frame(width: TrackMetrics.rating, alignment: .leading)
+            if columns == .full { Text("Format").frame(width: TrackMetrics.format, alignment: .trailing) }
+            Image(systemName: "clock").frame(width: TrackMetrics.time, alignment: .trailing)
+        }
+        .font(.kicker(8))
+        .tracking(1.4)
+        .textCase(.uppercase)
+        .foregroundStyle(.white.opacity(0.4))
+        .padding(.horizontal, 10)
+        .frame(height: TrackMetrics.header)
+        .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.08)).frame(height: 1).padding(.horizontal, 10) }
+    }
+}
+
+private struct TrackRow: View {
+    @Environment(AppModel.self) private var model
+    let song: Song
+    let index: Int
+    let style: TrackStyle
+    let columns: TrackColumns
+    var sourceWidth: CGFloat? = nil
+    var showsArtist = true
+    /// Set by TrackList, which tracks the pointer once for all rows.
+    var hover = false
+    var selected = false
+    /// Songs the context menu acts on: the selection when this row is part of it.
+    var targets: [Song] = []
+    var select: () -> Void = {}
+    var remove: (() -> Void)?
+    var move: ((Int) -> Void)?
+    var count = 0
+    let play: () -> Void
+
+    var body: some View {
+        let isCurrent = model.current?.id == song.id
+        HStack(spacing: 16) {
+            leading(isCurrent: isCurrent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(song.title)
+                    .font(.system(size: 14, weight: isCurrent ? .semibold : .regular))
+                    .foregroundStyle(isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                let mark = downloadMark
+                if subtitle != nil || mark != nil {
+                    HStack(spacing: 5) {
+                        if let mark { SongDownloadBadge(mark: mark) }
+                        if let subtitle { Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary) }
+                    }
+                }
+            }
+            .lineLimit(1)
+            Spacer(minLength: 12)
+            if let sourceWidth {
+                ArtistLinks(song: song, live: hover).frame(width: sourceWidth, alignment: .leading)
+                TrackLink(text: song.album, route: song.albumId.map { .album($0) }, live: hover).frame(width: sourceWidth, alignment: .leading)
+            }
+            if columns != .none {
+                FavouriteButton(starred: model.isStarred(song), rowHover: hover) { model.toggleStar(song) }
+                    .frame(width: TrackMetrics.heart)
+                if columns == .full {
+                    Text(plays)
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(.white.opacity((song.playCount?.int32Value ?? 0) > 0 ? 0.6 : 0.25))
+                        .frame(width: TrackMetrics.plays, alignment: .trailing)
+                }
+                RatingStars(rating: model.rating(song), rowHover: hover) { model.setRating(song, $0) }
+                    .frame(width: TrackMetrics.rating, alignment: .leading)
+                if columns == .full {
+                    FormatBadge(song: song).frame(width: TrackMetrics.format, alignment: .trailing)
+                }
+            }
+            Text(formatTime(Int64(song.duration) * 1000))
+                .font(.system(size: 12).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: TrackMetrics.time, alignment: .trailing)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: style.isArtwork ? 56 : 46)
+        .background(RoundedRectangle(cornerRadius: 10).fill(selected ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(Color.white.opacity(hover ? 0.08 : 0))))
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture(count: 2).onEnded(play))
+        .simultaneousGesture(TapGesture(count: 1).onEnded(select))
+        .help(hover ? info : "")
+        .contextMenu {
+            let songs = targets.isEmpty ? [song] : targets
+            if songs.count > 1 {
+                Button("Play \(songs.count) Songs") { model.play(songs) }
+                AddToPlaylistMenu(songs: songs)
+            } else {
+                Button("Play", action: play)
+                AddToPlaylistMenu(songs: songs)
+            }
+            if let remove {
+                Button(songs.count > 1 ? "Remove \(songs.count) Songs from Playlist" : "Remove from Playlist", role: .destructive, action: remove)
+            }
+            if let move {
+                Button("Move to Top") { move(0) }
+                Button("Move to Bottom") { move(count) }
+            }
+            Divider()
+            Button(model.isStarred(song) ? "Remove from Favourites" : "Add to Favourites") { model.toggleStar(song) }
+            Menu("Rate") {
+                ForEach(1...5, id: \.self) { n in
+                    Button(String(repeating: "★", count: n)) { model.setRating(song, n) }
+                }
+                Button("Clear Rating") { model.setRating(song, 0) }
+            }
+        }
+    }
+
+    @ViewBuilder private func leading(isCurrent: Bool) -> some View {
+        ZStack {
+            if case .withArtwork = style {
+                CoverView(coverArt: song.coverArt, size: 120, corner: 6)
+                    .opacity(isCurrent || hover ? 0.3 : 1)
+            } else if !isCurrent && !hover {
+                Text(song.track.map { String(format: "%02d", $0.int32Value) } ?? String(format: "%02d", index + 1))
+                    .font(.display(17, weight: .regular).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            if hover {
+                Button(action: play) {
+                    Image(systemName: "play.fill")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Play")
+            } else if isCurrent {
+                EqualizerIcon(playing: model.now.playing, color: model.palette.accent)
+                    .frame(width: 14, height: 13)
+            }
+        }
+        .font(.system(size: 13, weight: .semibold))
+        .frame(width: style.isArtwork ? 40 : 30, height: 40)
+    }
+
+    private var downloadMark: SongDownloadMark? {
+        let d = model.downloads
+        if d.hasSong(id: song.id) { return .saved }
+        guard d.isPending(id: song.id) else { return nil }
+        return model.downloadActive[song.id].map { .receiving($0) } ?? .waiting
+    }
+
+    private var subtitle: String? {
+        if sourceWidth != nil { return nil }
+        switch style {
+        case .numbered(let albumArtist):
+            return song.artist != nil && song.artist != albumArtist ? song.artist : nil
+        case .withArtwork:
+            return [showsArtist ? song.artist : nil, song.album].compactMap { $0 }.joined(separator: " · ")
+        }
+    }
+
+    private var plays: String {
+        let n = Int(song.playCount?.int32Value ?? 0)
+        return n == 0 ? "—" : n == 1 ? "1 play" : "\(n) plays"
+    }
+
+    /// Hover tooltip with the less common metadata.
+    private var info: String {
+        var parts: [String] = []
+        if let genre = song.genre, !genre.isEmpty { parts.append(genre) }
+        if let year = song.year { parts.append("\(year.int32Value)") }
+        if let bpm = song.bpm?.int32Value, bpm > 0 { parts.append("\(bpm) BPM") }
+        if let bitRate = song.bitRate?.int32Value, bitRate > 0 { parts.append("\(bitRate) kbps") }
+        if let size = song.size?.int64Value, size > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+        }
+        if let played = song.played.flatMap({ try? Date($0, strategy: .iso8601) }) {
+            parts.append("Last played " + played.formatted(.relative(presentation: .named)))
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Each credited artist as its own link, falling back to the plain artist field.
+private struct ArtistLinks: View {
+    let song: Song
+    var live = false
+
+    var body: some View {
+        let refs = song.artists.reduce(into: [ArtistRef]()) { list, ref in
+            if !list.contains(where: { $0.id == ref.id }) { list.append(ref) }
+        }
+        if refs.isEmpty {
+            TrackLink(text: song.artist, route: song.artistId.map { .artist($0) }, live: live)
+        } else {
+            HStack(spacing: 0) {
+                ForEach(Array(refs.enumerated()), id: \.element.id) { i, ref in
+                    if i > 0 { Text(", ").font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).fixedSize() }
+                    TrackLink(text: ref.name, route: .artist(ref.id), live: live).layoutPriority(Double(refs.count - i))
+                }
+            }
+            .clipped()
+        }
+    }
+}
+
+/// Artist or album name in a track row; underlines on hover and opens its page.
+private struct TrackLink: View {
+    @Environment(\.router) private var router
+    let text: String?
+    let route: Route?
+    /// Only the hovered row gets the interactive version.
+    var live = false
+    @State private var hover = false
+
+    var body: some View {
+        if let text, !text.isEmpty {
+            if let route, live {
+                Text(text)
+                    .foregroundStyle(.white.opacity(hover ? 1 : 0.6))
+                    .underline(hover, color: .white.opacity(0.5))
+                    .contentShape(Rectangle())
+                    .onTapGesture { router.open(route) }
+                    .onHover { hover = $0 }
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+                    .help(text)
+            } else {
+                Text(text).font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+            }
+        }
+    }
+}
+
+private struct FavouriteButton: View {
+    let starred: Bool
+    let rowHover: Bool
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        if rowHover { button } else if starred {
+            Image(systemName: "heart.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(.tint).frame(width: 22, height: 22)
+        } else {
+            Color.clear.frame(width: 22, height: 22)
+        }
+    }
+
+    private var button: some View {
+        Button(action: action) {
+            Image(systemName: starred ? "heart.fill" : "heart")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(starred ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(hover ? 0.9 : 0.5)))
+                .scaleEffect(hover ? 1.15 : 1)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(starred || rowHover ? 1 : 0)
+        .onHover { hover = $0 }
+        .animation(.spring(duration: 0.25, bounce: 0.4), value: starred)
+        .help(starred ? "Remove from Favourites" : "Add to Favourites")
+    }
+}
+
+/// Five small stars; hovering previews a rating and clicking sets it (click the same star to clear).
+private struct RatingStars: View {
+    let rating: Int
+    let rowHover: Bool
+    var size: CGFloat = 10
+    let set: (Int) -> Void
+    @State private var preview: Int?
+
+    var body: some View {
+        if rowHover { stars } else if rating > 0 {
+            HStack(spacing: 2) {
+                ForEach(1...5, id: \.self) { n in
+                    Image(systemName: n <= rating ? "star.fill" : "star")
+                        .font(.system(size: size, weight: .semibold))
+                        .foregroundStyle(n <= rating ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.3)))
+                        .frame(width: size + 3, height: max(22, size + 8))
+                }
+            }
+        } else {
+            Color.clear.frame(height: max(22, size + 8))
+        }
+    }
+
+    private var stars: some View {
+        let shown = preview ?? rating
+        return HStack(spacing: 2) {
+            ForEach(1...5, id: \.self) { n in
+                Button { set(n) } label: {
+                    Image(systemName: n <= shown ? "star.fill" : "star")
+                        .font(.system(size: size, weight: .semibold))
+                        .foregroundStyle(n <= shown ? AnyShapeStyle(preview != nil ? AnyShapeStyle(.white) : AnyShapeStyle(.tint)) : AnyShapeStyle(.white.opacity(0.3)))
+                        .frame(width: size + 3, height: max(22, size + 8))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { preview = n } else if preview == n { preview = nil }
+                }
+            }
+        }
+        .opacity(rating > 0 || rowHover ? 1 : 0)
+        .help(rating > 0 ? "Rated \(rating) of 5" : "Rate")
+    }
+}
+
+/// Codec plus resolution, e.g. "FLAC 24/96" or "MP3 320"; lossless formats are tinted.
+private struct FormatBadge: View {
+    let song: Song
+
+    var body: some View {
+        if let suffix = song.suffix?.uppercased(), !suffix.isEmpty {
+            let lossless = ["FLAC", "ALAC", "WAV", "AIFF", "APE", "WV"].contains(suffix)
+            Text([suffix, detail].compactMap { $0 }.joined(separator: " "))
+                .font(.kicker(8))
+                .tracking(0.6)
+                .lineLimit(1)
+                .foregroundStyle(lossless ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.55)))
+                .padding(.horizontal, 7)
+                .frame(height: 18)
+                .overlay(Capsule().strokeBorder(lossless ? AnyShapeStyle(.tint.opacity(0.5)) : AnyShapeStyle(.white.opacity(0.18))))
+        }
+    }
+
+    private var detail: String? {
+        if let depth = song.bitDepth?.int32Value, let rate = song.samplingRate?.int32Value, depth > 0, rate > 0 {
+            let khz = Double(rate) / 1000
+            return "\(depth)/" + (khz.rounded() == khz ? "\(Int(khz))" : String(format: "%.1f", khz))
+        }
+        if let bitRate = song.bitRate?.int32Value, bitRate > 0 { return "\(bitRate)" }
+        return nil
+    }
+}
+
+private extension TrackStyle {
+    var isArtwork: Bool { if case .withArtwork = self { true } else { false } }
+}
+
+private struct CollectionHeader: View {
+    @Environment(AppModel.self) private var model
+    let kicker: String
+    let title: String
+    let artist: String?
+    var artistRoute: Route?
+    let meta: String
+    let coverArt: String?
+    let songs: [Song]
+    /// Album id and its server rating, when the collection can be rated.
+    var rating: (id: String, value: Int)?
+    var download: DownloadTarget?
+    @State private var palette: Palette?
+
+    var body: some View {
+        let p = palette ?? .fallback
+        HStack(alignment: .bottom, spacing: 36) {
+            CoverView(coverArt: coverArt, size: 600, corner: 14)
+                .frame(width: 270)
+                .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+            VStack(alignment: .leading, spacing: 0) {
+                Kicker(text: kicker).foregroundStyle(p.accentColor)
+                Text(title)
+                    .font(.display(48, weight: .black))
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.6)
+                    .padding(.top, 10)
+                TitleRule().padding(.top, 14)
+                if let artist {
+                    Group {
+                        if let artistRoute {
+                            NavigationLink(value: artistRoute) { Text(artist) }.buttonStyle(.plain)
+                        } else {
+                            Text(artist)
+                        }
+                    }
+                    .font(.system(size: 18, weight: .semibold))
+                    .padding(.top, 14)
+                }
+                Text(meta)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 6)
+                if let download { DownloadStatus(id: download.id).padding(.top, 4) }
+                if let rating {
+                    let current = model.rating(id: rating.id, fallback: rating.value)
+                    RatingStars(rating: current, rowHover: true, size: 15) { model.setRating(id: rating.id, current: current, $0) }
+                        .padding(.top, 6)
+                }
+                HStack(spacing: 10) {
+                    AccentButton(title: "Play", icon: "play.fill", palette: p) { model.play(songs) }
+                    OutlineButton(title: "Shuffle", icon: "shuffle") { model.play(songs, shuffle: true) }
+                    if let download { DownloadButton(target: download, accent: p.accentColor) }
+                }
+                .padding(.top, 22)
+            }
+            .padding(.bottom, 4)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+        .padding(.top, 30)
+        .padding(.bottom, 12)
+        .tint(p.accentColor)
+        .coverPalette(coverArt, into: $palette)
+        .pagePalette(palette)
+    }
+}
+
+struct AlbumView: View {
+    @Environment(AppModel.self) private var model
+    let client: SubsonicClient
+    let id: String
+
+    var body: some View {
+        Loading(id: id, cached: { client.cachedAlbum(id: id) ?? model.core.downloads.album(id: id) }, load: {
+            let album = try await client.album(id: id)
+            model.core.downloads.syncAlbum(album: album)
+            return album
+        }) { album in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    CollectionHeader(
+                        kicker: "Album" + (album.year.map { " · \($0)" } ?? ""),
+                        title: album.name,
+                        artist: album.artist,
+                        artistRoute: album.artistId.map { Route.artist($0) },
+                        meta: formatTotal(album.song),
+                        coverArt: album.coverArt,
+                        songs: album.song,
+                        rating: (album.id, Int(album.userRating?.int32Value ?? 0)),
+                        download: .album(album)
+                    )
+                    TrackList(songs: album.song, style: .numbered(albumArtist: album.artist))
+                        .padding(10)
+                        .glassCard()
+                        .padding(.horizontal, Metrics.pagePadding)
+                    MissingTracks(album: album)
+                        .padding(.horizontal, Metrics.pagePadding)
+                        .padding(.top, 20)
+                }
+                .padding(.bottom, Metrics.pagePadding)
+            }
+            .debugBottom()
+        }
+    }
+}
+
+struct PlaylistView: View {
+    @Environment(AppModel.self) private var model
+    let client: SubsonicClient
+    let id: String
+
+    var body: some View {
+        Loading(id: id, cached: { client.cachedPlaylist(id: id) ?? model.core.downloads.playlist(id: id) }, load: {
+            let playlist = try await client.playlist(id: id)
+            model.core.downloads.syncPlaylist(playlist: playlist)
+            return playlist
+        }) { playlist in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    CollectionHeader(kicker: "Playlist", title: playlist.name, artist: nil, meta: formatTotal(playlist.entry),
+                                     coverArt: playlist.coverArt, songs: playlist.entry, download: .playlist(playlist))
+                    PlaylistTracks(playlist: playlist)
+                        .padding(10)
+                        .glassCard()
+                        .padding(.horizontal, Metrics.pagePadding)
+                    .padding(.bottom, Metrics.pagePadding)
+                }
+            }
+        }
+    }
+}
+
+/// Playlist entries, reordered on screen straight away while the server catches up.
+private struct PlaylistTracks: View {
+    @Environment(AppModel.self) private var model
+    let playlist: PlaylistDetail
+    @State private var order: [Song]?
+
+    var body: some View {
+        let songs = order ?? playlist.entry
+        TrackList(songs: songs, style: .withArtwork,
+                  remove: { model.removeFromPlaylist(playlist, indices: $0) },
+                  move: { rows, to in
+                      var list = songs
+                      let moved = rows.map { list[$0] }
+                      let insert = to - rows.filter { $0 < to }.count
+                      for i in rows.reversed() { list.remove(at: i) }
+                      list.insert(contentsOf: moved, at: insert)
+                      order = list
+                      model.setPlaylistSongs(playlist, songs: list)
+                  })
+            .onChange(of: playlist.entry.map(\.id)) { order = nil }
+    }
+}
+
+struct QueueView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let queue = model.now.queue
+        let index = Int(model.now.index)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if let song = model.current {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Kicker(text: model.playingOn.map { "Playing on \($0)" } ?? "Now playing")
+                            .foregroundStyle(model.palette.accentColor)
+                        HStack(spacing: 12) {
+                            CoverView(coverArt: song.coverArt, size: 300, corner: 4).frame(width: 64)
+                                .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(song.title).font(.display(17))
+                                Text(song.artist ?? "").font(.system(size: 12)).foregroundStyle(.secondary)
+                            }
+                            .lineLimit(2)
+                        }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Up Next").font(.display(22))
+                    TitleRule(width: 32)
+                }
+                let upcoming = queue.indices.filter { $0 > index }
+                if upcoming.isEmpty {
+                    Text("Nothing queued.").font(.system(size: 13)).foregroundStyle(.secondary)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(upcoming, id: \.self) { i in
+                            QueueRow(song: queue[i], number: i - index) { model.skip(to: i) }
+                        }
+                    }
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+private struct QueueRow: View {
+    let song: Song
+    let number: Int
+    let play: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(String(format: "%02d", number))
+                .font(.display(13, weight: .regular).monospacedDigit())
+                .foregroundStyle(.tertiary)
+                .frame(width: 20, alignment: .leading)
+            CoverView(coverArt: song.coverArt, size: 120, corner: 6).frame(width: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(song.title).font(.system(size: 13))
+                Text(song.artist ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 4)
+        .background(RoundedRectangle(cornerRadius: 8).fill(hover ? Color.white.opacity(0.08) : .clear))
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2, perform: play)
+        .onHover { hover = $0 }
+    }
+}
+
+/// "Add to Playlist" submenu: existing playlists, or a new one.
+struct AddToPlaylistMenu: View {
+    @Environment(AppModel.self) private var model
+    let songs: [Song]
+
+    var body: some View {
+        Menu(songs.count > 1 ? "Add \(songs.count) Songs to Playlist" : "Add to Playlist") {
+            Button("New Playlist…") { model.newPlaylist(songs) }
+            if !model.playlists.isEmpty { Divider() }
+            ForEach(model.playlists, id: \.id) { p in
+                Button(p.name) { model.addToPlaylist(songs, playlist: p) }
+            }
+        }
+    }
+}

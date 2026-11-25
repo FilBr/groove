@@ -8,11 +8,11 @@ kotlin {
 }
 
 android {
-    namespace = "dev.filippo.navi.android"
+    namespace = "dev.filippo.groove.android"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "dev.filippo.naviplayer"
+        applicationId = "dev.filippo.groove"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

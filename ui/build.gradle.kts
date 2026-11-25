@@ -9,7 +9,7 @@ kotlin {
     jvmToolchain(21)
 
     android {
-        namespace = "dev.filippo.navi.ui"
+        namespace = "dev.filippo.groove.ui"
         compileSdk = 37
         minSdk = 26
         androidResources { enable = true }
@@ -34,5 +34,5 @@ kotlin {
 }
 
 compose.resources {
-    packageOfResClass = "dev.filippo.navi.ui.res"
+    packageOfResClass = "dev.filippo.groove.ui.res"
 }

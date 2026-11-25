@@ -2,14 +2,14 @@
 import PackageDescription
 
 let package = Package(
-    name: "NaviPlayer",
+    name: "Groove",
     platforms: [.macOS(.v15)],
     targets: [
-        .binaryTarget(name: "NaviCore", path: "../core/build/XCFrameworks/release/NaviCore.xcframework"),
+        .binaryTarget(name: "GrooveCore", path: "../core/build/XCFrameworks/release/GrooveCore.xcframework"),
         .executableTarget(
-            name: "NaviPlayer",
-            dependencies: ["NaviCore"],
-            path: "Sources/NaviPlayer",
+            name: "Groove",
+            dependencies: ["GrooveCore"],
+            path: "Sources/Groove",
             linkerSettings: [.linkedLibrary("c++"), .linkedFramework("Network"), .linkedFramework("Security")]
         ),
     ],

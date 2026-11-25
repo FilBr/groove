@@ -9,7 +9,7 @@ kotlin {
 }
 
 application {
-    mainClass.set("dev.filippo.navi.hub.MainKt")
+    mainClass.set("dev.filippo.groove.hub.MainKt")
 }
 
 dependencies {

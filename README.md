@@ -1,4 +1,4 @@
-# Navi Player
+# Groove
 
 A personal music player for [Navidrome](https://www.navidrome.org) (or any OpenSubsonic server), for macOS, Android and Windows.
 
@@ -22,11 +22,11 @@ All three share a Kotlin Multiplatform core that holds the Subsonic client, the 
 
 | Module       | What it is                                                                             |
 |--------------|----------------------------------------------------------------------------------------|
-| `core`       | Kotlin Multiplatform: Subsonic client, player controller, Continuity, caches. Exported to Swift as the `NaviCore` XCFramework |
+| `core`       | Kotlin Multiplatform: Subsonic client, player controller, Continuity, caches. Exported to Swift as the `GrooveCore` XCFramework |
 | `ui`         | Compose Multiplatform screens shared by Android and desktop                            |
 | `androidApp` | Android app: ExoPlayer engine, media session service                                   |
 | `desktopApp` | Desktop (Windows) app: VLC engine                                                      |
-| `macApp`     | SwiftUI app (SwiftPM) on top of `NaviCore`                                             |
+| `macApp`     | SwiftUI app (SwiftPM) on top of `GrooveCore`                                             |
 | `hub`        | Optional Ktor relay for instant Continuity (not deployed; polling is used instead)     |
 
 ## Building
@@ -34,7 +34,7 @@ All three share a Kotlin Multiplatform core that holds the Subsonic client, the 
 You need JDK 21, for example `export JAVA_HOME=/opt/homebrew/opt/openjdk@21`.
 
 ```sh
-# macOS app -> macApp/build/Navi Player.app
+# macOS app -> macApp/build/Groove.app
 ./macApp/build.sh
 
 # Android debug APK, then install over adb
@@ -54,7 +54,7 @@ The Continuity integration test runs two simulated devices against a real Navidr
 
 ```sh
 docker run -d --name navi-nd-test -p 4533:4533 deluan/navidrome   # create user test/test
-NAVI_IT_SERVER=http://localhost:4533 ./gradlew :core:desktopTest --tests '*ServerContinuityIT*'
+GROOVE_IT_SERVER=http://localhost:4533 ./gradlew :core:desktopTest --tests '*ServerContinuityIT*'
 ```
 
 ## Status

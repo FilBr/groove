@@ -1,4 +1,4 @@
-# Navi Player — work log & roadmap
+# Groove — work log & roadmap
 
 Personal Navidrome/OpenSubsonic client: native SwiftUI Mac app, Compose Android + Windows apps on a shared Kotlin core, Continuity hub (Ktor, Docker on the home server), optional SoulSync.
 
@@ -16,7 +16,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 - Rule of thumb: no `TimelineView`, `symbolEffect` or `repeatForever` SwiftUI animations in always-visible views; use Core Animation layers instead
 
-- [x] Scroll benchmark (`NAVI_BENCH=albums|artists|home|album|playlist`, `macApp/bench.sh`): scrolls the page at 2400 pt/s for 8 s and logs frames, hitches and CPU. Near full-screen at 120 Hz, before → after: albums 500 → 958/960 frames, playlist 236 → 957/960
+- [x] Scroll benchmark (`GROOVE_BENCH=albums|artists|home|album|playlist`, `macApp/bench.sh`): scrolls the page at 2400 pt/s for 8 s and logs frames, hitches and CPU. Near full-screen at 120 Hz, before → after: albums 500 → 958/960 frames, playlist 236 → 957/960
 - [x] Ambient drift and cross-fades capped at 12 fps: each frame recomposited the whole window (WindowServer idle 45% → 16%)
 - [x] Per-tile `.onHover` was the main grid cost, and hover churned while content scrolled under a still pointer. Grids now use `TileRows` (rows in a LazyVStack, lighter than LazyVGrid) and `TileShelf`, each with one hover tracker that ignores scroll-only hover changes
 - [x] Tiles open pages through a shared `Router` instead of a `NavigationLink` each; the hover shadow is only drawn while hovered
@@ -86,7 +86,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [ ] Bug (MA route): switching back to the Mac lands ~5 s behind the receiver (MA reported 62.0 s right after the pause); at home DLNA now avoids it
 - [x] Starting mid-track on a speaker briefly played 0:00 before the seek (MA can't start at an offset): the speaker is now muted until the seek lands, if it supports mute
 - [ ] MA route still blips 0:00 when casting mid-song even with the mute (receiver applies it late); at home DLNA now avoids it
-- [ ] **Check:** Mac position stays in sync with the receiver over a whole song, and switching back to the Mac resumes at the same spot; then remove the `NaviCast HA position` / `NaviCast reattach:` traces
+- [ ] **Check:** Mac position stays in sync with the receiver over a whole song, and switching back to the Mac resumes at the same spot; then remove the `GrooveCast HA position` / `GrooveCast reattach:` traces
 - [x] Home Assistant local address: used on the home Wi-Fi (same list as Navidrome) when it answers, public URL elsewhere; re-checked on Wi-Fi/network changes and followed mid-cast
 - [ ] **Check:** HA local `http://192.168.0.40:8123` at home ("Now: local address"), public on mobile data
 - [x] Settings reorganised: "Home network" holds the home Wi-Fi list plus one local-address block each for Navidrome and Home Assistant (own Save / Test / Remove and "Now: local/public address"); "Speakers" holds only Home Assistant's public URL + token and the speaker list. Android/desktop Settings is a menu of sections (Server, Home network, Speakers, Playback, Storage, Devices, SoulSync), each opening its own page with back navigation
@@ -97,10 +97,10 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 ### Device switching (Spotify Connect–style)
 
-- [x] Continuity through Navidrome only (no hub): each device keeps a hidden "Navi Player · " playlist whose comment holds its status + outgoing commands; the session queue is the server play queue; devices poll every 3 s (1 s while someone has the app on screen, 5 s in the background while playing, paused otherwise)
+- [x] Continuity through Navidrome only (no hub): each device keeps a hidden "Groove · " playlist whose comment holds its status + outgoing commands; the session queue is the server play queue; devices poll every 3 s (1 s while someone has the app on screen, 5 s in the background while playing, paused otherwise)
 - [x] Hand off, pull to this device ("This device" in the picker), remote play/pause/seek/skip/load with ~1 s latency; the device you leave pauses itself
 - [x] Mailbox playlists hidden from our library views; stale ones (30 days) cleaned up; device goes offline on quit (Mac/desktop)
-- [x] Integration test against a local Navidrome (`NAVI_IT_SERVER=http://localhost:4533 ./gradlew :core:desktopTest`)
+- [x] Integration test against a local Navidrome (`GROOVE_IT_SERVER=http://localhost:4533 ./gradlew :core:desktopTest`)
 - [x] Settings: hub fields removed, only the device name (hub code kept dormant; used when hubUrl/hubToken are set)
 - [x] Verified on real devices (phone ↔ Mac): hand-off, pull, remote pause/skip/seek
 - [x] Live positions (extrapolated, not the last 0.5 s engine report); re-sync once after buffering on pull/takeover; status republished when buffering ends
@@ -115,10 +115,11 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Verified on the phone: notification shows "Song · Artist · On Filippo's MacBook Pro"; pause/next from it control the Mac (~2–3 s with the screen off)
 - [x] Mac: Playback › Play On menu (device switching from the menu bar)
 - [x] A device that just handed off or follows a paused remote keeps polling (background too) so its notification stays current
-- [ ] Remove the temporary `NaviContinuity` debug logging once Connect is verified
+- [ ] Remove the temporary `GrooveContinuity` debug logging once Connect is verified
 - [x] "Continue on this device" card on Home when another device is playing (Mac + Android/desktop; "Play here" pulls the session)
 - [x] Idle devices in the background used to stop polling entirely; they now look every 60 s, so one that starts playing elsewhere shows up (Android may still freeze a cached app; then it shows on open)
-- [ ] Mac: find why AVPlayer misses the end of some streamed FLACs (watchdog covers it for now)
+- [x] Mac: found why AVPlayer missed the end of FLACs. Without `AVURLAssetPreferPreciseDurationAndTimingKey`, its FLAC seeks land seconds off while the clock shows the requested time, so after any seek (including resuming a session or a Continuity handoff) a song either ended early, cutting off its end, or seeked past the end and ran on in silence. Reproduced with local files and a local HTTP server, both before and after the fix. Assets now open with precise timing; durations are exact too, e.g. 218.0 s instead of 218.08 s. The watchdog stays as a safety net and logs when it fires
+- [x] **Check (Mac):** seek near the end of a FLAC (also one that isn't cached yet): it plays to the real end and moves on with no gap; long seeks in a song that's still streaming may buffer briefly
 - [ ] *(Optional, deferred — revisit in a few days)* Hub as a sidecar next to Navidrome for instant control (only if polling feels too slow)
 - [ ] *(Optional, deferred)* Hub: deploy Dockerfile + compose behind Pangolin (needs approval before deploy)
 
@@ -154,7 +155,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 ### Discovery (lean on SoulSync)
 
 - [x] Survey: SoulSync's web-app routes accept our admin key; `/api/player/discover-playlists` (+ `/<key>`, `/<key>/get`) lists its mixes in sections Made for you / New for you / Picks / ListenBrainz with owned/missing per song and a "get missing" call; plus `/api/discover/recent-releases`, `similar-artists`, `listening-recommendations`, `because-you-listen-to`, `seasonal/current`, `deezer/editorial` and `/api/deezer/playlist/<id>`
-- [x] Core `SoulSyncDiscovery` (`soulSync.discovery`): `page()` loads every section in parallel (kept 10 min, failing sections left out), `mix(key)`, `playlist()`, `request(tracks)` (mix songs via SoulSync's own get-missing, others like its download dialog), SoulSync-hosted images loaded with the key. `NaviCore.libraryMatches` finds owned songs in Navidrome by title/artist
+- [x] Core `SoulSyncDiscovery` (`soulSync.discovery`): `page()` loads every section in parallel (kept 10 min, failing sections left out), `mix(key)`, `playlist()`, `request(tracks)` (mix songs via SoulSync's own get-missing, others like its download dialog), SoulSync-hosted images loaded with the key. `GrooveCore.libraryMatches` finds owned songs in Navidrome by title/artist
 - [x] Mac: Discover in the sidebar (hidden when SoulSync isn't set up, Show missing is off, or offline) with Made for you, New releases, New for you, Artists for you (with why), Because you listen to, Picks, Based on what you play, Seasonal, ListenBrainz and Deezer editorial shelves; mix/playlist pages with Play/Shuffle of owned songs and Request missing; Home gets Made for you + New releases shelves after Recently Played
 - [x] Request straight from discovery shelves (per song, whole mix, album tiles)
 - [x] Bug: requesting a Daily Mix song said "Already in your library or wishlist". SoulSync's get-missing skips mix songs stored without a source id; skipped songs are now found via SoulSync search and requested from their album
@@ -194,5 +195,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 - [ ] Windows build on the PC (`gradlew.bat :desktopApp:packageMsi`)
 - [x] Refresh library button on the home page (small icon next to Shuffle all; Mac also ⌘R)
-- [ ] App icon
+- [x] Renamed to **Groove** everywhere: app names, Windows installer, bundle/package IDs (`dev.filippo.groove`), Kotlin packages, `GrooveCore` framework, Mac target, debug variables (`GROOVE_*`). Fresh data on every device (new IDs); the Windows MSI keeps its upgrade UUID, so it replaces the old install. `NAVI-CONTINUITY:` marker kept so server-side Continuity data still matches
+- [x] App icon: frosted-glass record on a "Deep night" navy/indigo gradient (`icons/groove.png`, `icons/make.sh` generates all sizes). Mac `.icns` (system applies the rounded shape), Android adaptive icon with a monochrome layer so it follows themed icons, Windows `.ico` and desktop window icon with rounded corners
+- [ ] **Check:** Groove icon on the Mac Dock, Android launcher with themed icons on and off, and Windows (build MSI on the PC; it should replace Navi Player); then uninstall the old Navi Player on Android and sign in to Groove
 - [x] README
