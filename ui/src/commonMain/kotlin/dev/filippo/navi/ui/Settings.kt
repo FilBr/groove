@@ -373,12 +373,16 @@ private fun HomeAssistantCard() {
 @Composable
 private fun SpeakersFoundCard() {
     val core = LocalApp.current.core
-    val speakers by core.cast.targets.collectAsState()
+    val speakers by core.cast.allTargets.collectAsState()
+    val hidden by core.cast.hidden.collectAsState()
     val searching by core.cast.searching.collectAsState()
-    SettingsCard("Found", "Speakers", null) {
+    SettingsCard("Found", "Speakers", if (speakers.isEmpty()) null else "Untick a speaker to leave it out of Play On.") {
         if (speakers.isEmpty()) StatusLine(false, if (searching) "Looking for speakers…" else "No speakers found")
         speakers.forEach { t ->
-            StatusLine(true, "${t.name} · ${t.detail}")
+            StatusLine(t.id !in hidden, "${t.name} · ${t.detail}")
+        }
+        if (speakers.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            speakers.forEach { t -> FilterChip(t.name, t.id !in hidden) { core.cast.setHidden(t, t.id !in hidden) } }
         }
         OutlineButton(if (searching) "Looking…" else "Look again", Icons.Default.Refresh, enabled = !searching) { core.cast.refresh() }
     }

@@ -88,7 +88,10 @@ class NaviApplication : Application() {
     private fun wifiName(caps: NetworkCapabilities, located: Boolean): String? {
         if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return ""
         if (!located || Build.VERSION.SDK_INT < 29) return null
+        // Behind a VPN the default network carries no WifiInfo, so ask the Wi-Fi itself.
+        @Suppress("DEPRECATION")
         return (caps.transportInfo as? WifiInfo)?.ssid?.let(::cleanSsid)
+            ?: getSystemService(WifiManager::class.java).connectionInfo?.ssid?.let(::cleanSsid)
     }
 
     /** "\"Home\"" → Home; Android redacts the name as "<unknown ssid>" without Location access. */

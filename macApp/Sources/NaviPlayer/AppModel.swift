@@ -27,6 +27,8 @@ final class AppModel {
     private(set) var hubEnabled = false
     /** Speakers found on the network, the one playing now, and the last casting problem. */
     private(set) var castTargets: [CastTarget] = []
+    private(set) var allSpeakers: [CastTarget] = []
+    private(set) var hiddenSpeakers: Set<String> = []
     private(set) var castTarget: CastTarget?
     private(set) var castSearching = false
     private(set) var castError: String?
@@ -186,6 +188,8 @@ final class AppModel {
             watch(core.usingLocal) { [unowned self] (b: KotlinBoolean?) in usingLocal = b?.boolValue ?? false },
             watch(core.continuity) { [unowned self] (c: Continuity?) in bindHub(c) },
             watch(core.cast.targets) { [unowned self] (t: [CastTarget]?) in castTargets = t ?? [] },
+            watch(core.cast.allTargets) { [unowned self] (t: [CastTarget]?) in allSpeakers = t ?? [] },
+            watch(core.cast.hidden) { [unowned self] (h: Set<String>?) in hiddenSpeakers = h ?? [] },
             watch(core.cast.active) { [unowned self] (t: CastTarget?) in castTarget = t },
             watch(core.cast.haUsingLocal) { [unowned self] (v: KotlinBoolean?) in haUsingLocal = v?.boolValue ?? false },
             watch(core.cast.volume) { [unowned self] (v: KotlinInt?) in castVolume = v?.intValue },
@@ -335,7 +339,20 @@ final class AppModel {
     func playOn(_ device: DeviceInfo) { core.playOn(targetDeviceId: device.id) }
     func castTo(_ target: CastTarget) { core.cast.castTo(target: target) }
     func stopCasting() { core.cast.stopCasting(then: {}) }
-    func findSpeakers() { core.cast.refresh() }
+    func findSpeakers() {
+        lastSpeakerSearch = .now
+        core.cast.refresh()
+    }
+
+    private var lastSpeakerSearch = Date.distantPast
+
+    /// Refreshes speakers as the picker is about to open, at most every 15 s.
+    func findSpeakersIfStale() {
+        if !castSearching, Date.now.timeIntervalSince(lastSpeakerSearch) > 15 { findSpeakers() }
+    }
+
+    var playingHere: Bool { castTarget == nil && (activeDeviceId == nil || activeDeviceId == deviceId) }
+    func playHere() { core.playOn(targetDeviceId: deviceId) }
 
     private var ratingOverrides: [String: Int] = [:]
     private var starOverrides: [String: Bool] = [:]

@@ -276,18 +276,34 @@ private struct SpeakerSettings: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                if model.castTargets.isEmpty {
+                if model.allSpeakers.isEmpty {
                     Text(model.castSearching ? "Looking for speakers…" : "No speakers found. DLNA speakers show up on the home network; others need Home Assistant.").foregroundStyle(.secondary)
                 }
-                ForEach(model.castTargets, id: \.id) { target in
-                    LabeledContent(target.name, value: target.detail)
-                }
-                HStack {
-                    Spacer()
-                    Button("Look Again") { model.findSpeakers() }.disabled(model.castSearching)
+                ForEach(model.allSpeakers, id: \.id) { target in
+                    Toggle(isOn: Binding(
+                        get: { !model.hiddenSpeakers.contains(target.id) },
+                        set: { model.core.cast.setHidden(target: target, hidden: !$0) }
+                    )) {
+                        Text(target.name)
+                        Text(target.detail)
+                    }
                 }
             } header: {
-                Text("Speakers")
+                HStack {
+                    Text("Speakers")
+                    Spacer()
+                    if model.castSearching {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button { model.findSpeakers() } label: { Image(systemName: "arrow.clockwise") }
+                            .buttonStyle(.borderless)
+                            .help("Look for speakers again")
+                    }
+                }
+            } footer: {
+                Text("Turn a speaker off to leave it out of Play On.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

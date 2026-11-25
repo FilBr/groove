@@ -421,32 +421,25 @@ struct DevicePicker: View {
 
     var body: some View {
         Menu {
-            if !model.hubEnabled {
-                Text("Sign in to play on other devices")
-            } else if !model.hubConnected {
-                Text("Can't reach your server")
-            } else if model.devices.count <= 1 {
-                Text("Open Navi Player on another device signed in to this server")
-            } else {
-                Section("Play On") {
-                    ForEach(model.devices.sorted { a, _ in a.id == model.deviceId }, id: \.id) { device in
-                        Toggle(isOn: Binding(get: { device.id == model.activeDeviceId && model.castTarget == nil }, set: { _ in model.playOn(device) })) {
-                            Label(device.id == model.deviceId ? "This Mac" : device.name, systemImage: icon(device.platform))
-                        }
+            Section("Play On") {
+                Toggle(isOn: Binding(get: { model.playingHere }, set: { _ in model.playHere() })) {
+                    Label("This Mac", systemImage: "laptopcomputer")
+                }
+                ForEach(model.devices.filter { $0.id != model.deviceId }, id: \.id) { device in
+                    Toggle(isOn: Binding(get: { device.id == model.activeDeviceId && model.castTarget == nil }, set: { _ in model.playOn(device) })) {
+                        Label(device.name, systemImage: icon(device.platform))
                     }
                 }
             }
             Section("Speakers") {
-                if model.castTarget != nil, model.devices.count <= 1 || !model.hubConnected {
-                    Button("Play on This Mac") { model.stopCasting() }
+                if model.castTargets.isEmpty {
+                    Text(model.castSearching ? "Looking for speakers…" : "No speakers found")
                 }
                 ForEach(model.castTargets, id: \.id) { target in
-                    Toggle(isOn: Binding(get: { target.id == model.castTarget?.id }, set: { on in on ? model.castTo(target) : model.stopCasting() })) {
-                        Label(target.detail.isEmpty ? target.name : "\(target.name) · \(target.detail)", systemImage: "hifispeaker")
+                    Toggle(isOn: Binding(get: { target.id == model.castTarget?.id }, set: { on in on ? model.castTo(target) : model.playHere() })) {
+                        Label(target.name, systemImage: target.kind == CastTarget.companion.KIND_DLNA ? "tv" : "hifispeaker")
                     }
                 }
-                Button(model.castSearching ? "Looking for Speakers…" : model.castTargets.isEmpty ? "Find Speakers" : "Look Again") { model.findSpeakers() }
-                    .disabled(model.castSearching)
             }
         } label: {
             Image(systemName: model.castTarget != nil ? "hifispeaker.fill" : "airplayaudio")
@@ -457,6 +450,7 @@ struct DevicePicker: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
+        .onHover { if $0 { model.findSpeakersIfStale() } }
         .help(model.castTarget.map { "Playing on \($0.name)" } ?? "Play on another device or speaker")
     }
 

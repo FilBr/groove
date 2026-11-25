@@ -66,6 +66,10 @@ class SubsonicClient(
 
     fun streamUrl(songId: String): String = url("stream", mapOf("id" to songId))
 
+    /** A stream starting [offsetSeconds] in; servers only apply the offset when transcoding (OpenSubsonic transcodeOffset). */
+    fun streamUrlFrom(songId: String, offsetSeconds: Int, format: String = "mp3", maxBitRate: Int = 320): String =
+        url("stream", mapOf("id" to songId, "format" to format, "maxBitRate" to maxBitRate, "timeOffset" to offsetSeconds))
+
     fun coverUrl(coverArt: String?, size: Int = 300): String? =
         coverArt?.let { url("getCoverArt", mapOf("id" to it, "size" to size)) }
 

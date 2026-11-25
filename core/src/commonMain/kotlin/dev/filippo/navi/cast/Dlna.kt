@@ -115,8 +115,8 @@ internal class DlnaControl(private val http: HttpClient, val renderer: DlnaRende
 
     val hasVolume get() = renderer.renderingControl != null
 
-    suspend fun setUri(item: EngineItem) { av("SetAVTransportURI", "CurrentURI" to item.url, "CurrentURIMetaData" to didl(item)) }
-    suspend fun setNext(item: EngineItem) { av("SetNextAVTransportURI", "NextURI" to item.url, "NextURIMetaData" to didl(item)) }
+    suspend fun setUri(item: EngineItem, url: String) { av("SetAVTransportURI", "CurrentURI" to url, "CurrentURIMetaData" to didl(item, url)) }
+    suspend fun setNext(item: EngineItem, url: String) { av("SetNextAVTransportURI", "NextURI" to url, "NextURIMetaData" to didl(item, url)) }
     suspend fun play() { av("Play", "Speed" to "1") }
     suspend fun pause() { av("Pause") }
     suspend fun seek(ms: Long) { av("Seek", "Unit" to "REL_TIME", "Target" to upnpTime(ms)) }
@@ -155,7 +155,7 @@ internal fun parseUpnpTime(value: String?): Long? {
 }
 
 /** The Subsonic song id in a stream URL. */
-internal fun songIdOf(url: String?): String? = url?.let { Regex("[?&]id=([^&]+)").find(unescapeXml(it))?.groupValues?.get(1) }
+internal fun songIdOf(url: String?): String? = url?.let { Regex("[?&]id=([^&]+)|/song/([^./?]+)").find(unescapeXml(it))?.groupValues?.drop(1)?.firstOrNull { g -> g.isNotEmpty() } }
 
 private fun mimeFor(suffix: String?) = when (suffix?.lowercase()) {
     "flac" -> "audio/flac"
@@ -174,7 +174,7 @@ internal fun protocolInfo(suffix: String?): String {
     return "http-get:*:$mime:${profile}DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
 }
 
-internal fun didl(item: EngineItem): String = buildString {
+internal fun didl(item: EngineItem, url: String = item.url): String = buildString {
     append("<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">")
     append("<item id=\"${escapeXml(item.id)}\" parentID=\"0\" restricted=\"1\">")
     append("<dc:title>${escapeXml(item.title)}</dc:title>")
@@ -183,6 +183,6 @@ internal fun didl(item: EngineItem): String = buildString {
     item.artworkUrl?.takeIf { it.startsWith("http://") }?.let { append("<upnp:albumArtURI>${escapeXml(it)}</upnp:albumArtURI>") }
     append("<upnp:class>object.item.audioItem.musicTrack</upnp:class>")
     val duration = item.durationMs.takeIf { it > 0 }?.let { " duration=\"${upnpTime(it)}.000\"" }.orEmpty()
-    append("<res protocolInfo=\"${protocolInfo(item.suffix)}\"$duration>${escapeXml(item.url)}</res>")
+    append("<res protocolInfo=\"${protocolInfo(item.suffix)}\"$duration>${escapeXml(url)}</res>")
     append("</item></DIDL-Lite>")
 }

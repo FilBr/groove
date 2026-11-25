@@ -7,23 +7,24 @@ import dev.filippo.navi.player.RepeatMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.time.Clock
 
 /**
- * Plays straight on a DLNA renderer, which streams from Navidrome's plain-http local address. The renderer holds one
- * song (plus the next one, for gapless); the queue stays here.
+ * Plays straight on a DLNA renderer through the in-app relay. The renderer holds one song (plus the next, for gapless);
+ * the queue stays here. Some renderers (e.g. Yamaha) can't seek in an HTTP stream, so seeking, resuming and starting
+ * mid-song load a stream that begins at that point.
  */
 internal class DlnaEngine(
     private val control: DlnaControl,
+    /** The link the renderer fetches an item from, starting at the given second. */
+    private val urlOf: suspend (EngineItem, Int) -> String,
     override val target: CastTarget,
     private val scope: CoroutineScope,
     private val onError: (String) -> Unit,
@@ -37,6 +38,8 @@ internal class DlnaEngine(
     private var pending: Pair<Int, Long>? = null
     /** Index of the song loaded on the renderer. */
     private var current = -1
+    /** Where in the song the renderer's stream starts; its own position counts from there. */
+    private var streamStartMs = 0L
     /** Index handed over with SetNextAVTransportURI. */
     private var nextQueued: Int? = null
     private var nextSupported = true
@@ -79,13 +82,14 @@ internal class DlnaEngine(
         val transport = control.transportState()
         val p = control.position()
         val next = nextQueued
-        if (next != null && songIdOf(p.trackUri) == items.getOrNull(next)?.id && next != current) {
+        if (next != null && next != current && songIdOf(p.trackUri) == items.getOrNull(next)?.id) {
             current = next
             nextQueued = null
             lastPosition = 0
             queueNext()
         }
-        val duration = p.durationMs?.takeIf { it > 0 } ?: items[current].durationMs
+        if (songIdOf(p.trackUri) == items[current].id) streamStartMs = streamStartOf(p.trackUri)
+        val duration = items[current].durationMs.takeIf { it > 0 } ?: p.durationMs?.let { it + streamStartMs } ?: 0
         when (transport) {
             "STOPPED", "NO_MEDIA_PRESENT" -> {
                 val ended = state.playing && duration > 0 && lastPosition > duration - 5_000
@@ -102,7 +106,7 @@ internal class DlnaEngine(
         }
         stoppedPolls = 0
         val playing = transport == "PLAYING" || transport == "TRANSITIONING"
-        val reported = p.positionMs ?: state.positionMs
+        val reported = p.positionMs?.let { it + streamStartMs } ?: state.positionMs
         lastPosition = reported
         // Some renderers report whole seconds: keep the running position unless it's clearly off.
         val running = state.positionMs + if (state.playing) now() - reportedAt else 0
@@ -110,6 +114,8 @@ internal class DlnaEngine(
         if (now() < quietUntil) return
         report(EngineState(current, position, duration, playing, buffering = transport == "TRANSITIONING"))
     }
+
+    private fun streamStartOf(url: String?) = url?.let { Regex("[?&]t=(\\d+)").find(it) }?.groupValues?.get(1)?.toLongOrNull()?.times(1000) ?: 0
 
     private fun nextIndex(index: Int): Int? = when {
         repeat == RepeatMode.ONE -> index
@@ -121,62 +127,29 @@ internal class DlnaEngine(
     private suspend fun queueNext() {
         if (!nextSupported || repeat == RepeatMode.ONE) return
         val n = nextIndex(current) ?: return
-        runCatching { control.setNext(items[n]) }
+        runCatching { control.setNext(items[n], urlOf(items[n], 0)) }
             .onSuccess { nextQueued = n }
             .onFailure { nextSupported = false }
     }
 
-    /** Starts [index] at [positionMs]. Seeks before Play where the renderer allows it, otherwise mutes until the seek lands. */
+    /** Plays [index] from [positionMs]; past the first seconds, from a stream that starts there. */
     private suspend fun load(index: Int, positionMs: Long) {
+        val item = items[index]
+        val offsetSeconds = if (positionMs > 1_500) (positionMs / 1000).toInt() else 0
         current = index
         nextQueued = null
         endedAtLast = false
-        lastPosition = positionMs
-        control.setUri(items[index])
-        val seekedFirst = positionMs > 1_500 && runCatching { control.seek(positionMs) }.isSuccess
-        if (positionMs <= 1_500 || seekedFirst) {
-            control.play()
-            if (seekedFirst && !landed(positionMs)) {
-                println("NaviCast ${target.name} ignored the seek before play; seeking again")
-                control.seek(positionMs)
-            }
-        } else {
-            val mute = control.hasVolume && runCatching { !control.muted() }.getOrDefault(false)
-            if (mute) runCatching { control.setMute(true) }
-            try {
-                control.play()
-                waitFor { control.transportState() == "PLAYING" }
-                control.seek(positionMs)
-                if (mute) landed(positionMs)
-            } finally {
-                if (mute) withContext(NonCancellable) { runCatching { control.setMute(false) } }
-            }
-            println("NaviCast ${target.name} started at ${positionMs}ms after play, muted=$mute")
-        }
+        streamStartMs = offsetSeconds * 1000L
+        lastPosition = streamStartMs
+        val url = urlOf(item, offsetSeconds)
+        val shown = if (offsetSeconds > 0) item.copy(suffix = "mp3", durationMs = (item.durationMs - streamStartMs).coerceAtLeast(0)) else item
+        control.setUri(shown, url)
+        control.play()
+        if (offsetSeconds > 0) println("NaviCast ${target.name} playing from ${offsetSeconds}s")
+        report(EngineState(index, streamStartMs, item.durationMs, playing = true, buffering = true))
         queueNext()
         quietUntil = now() + 1_000
     }
-
-    /** Some renderers restart the song instead of resuming or seeking; puts it back at [positionMs] if so. */
-    private suspend fun ensureAt(positionMs: Long, what: String) {
-        if (positionMs < 3_000) return
-        waitFor { control.transportState() == "PLAYING" }
-        delay(500)
-        val at = control.position().positionMs ?: return
-        if (abs(at - positionMs) < 3_000) return
-        println("NaviCast ${target.name} $what landed at ${at}ms instead of ${positionMs}ms; seeking again")
-        control.seek(positionMs)
-        landed(positionMs)
-    }
-
-    private suspend fun landed(positionMs: Long): Boolean =
-        waitFor { (control.position().positionMs ?: 0) >= positionMs - 1_500 }
-
-    private suspend fun waitFor(timeoutMs: Long = 4_000, check: suspend () -> Boolean): Boolean =
-        withTimeoutOrNull(timeoutMs) {
-            while (!runCatching { check() }.getOrDefault(false)) delay(200)
-            true
-        } == true
 
     override fun setListener(listener: EngineListener) {
         this.listener = listener
@@ -204,17 +177,11 @@ internal class DlnaEngine(
     }
 
     override fun play() {
-        val start = pending ?: if (endedAtLast) current to 0L else null
+        // The renderer restarts a paused HTTP stream from 0, so resuming reloads from where it stopped.
+        val start = pending ?: if (endedAtLast) current to 0L else current to state.positionMs
         pending = null
         report(state.copy(playing = true))
-        val resumeAt = state.positionMs
-        send {
-            if (start != null) load(start.first, start.second)
-            else {
-                runCatching { control.play() }.onFailure { load(current, resumeAt); return@send }
-                ensureAt(resumeAt, "resume")
-            }
-        }
+        send { load(start.first, start.second) }
     }
 
     override fun pause() {
@@ -226,10 +193,8 @@ internal class DlnaEngine(
     override fun seekTo(positionMs: Long) {
         report(state.copy(positionMs = positionMs))
         pending?.let { pending = it.first to positionMs; return }
-        send {
-            control.seek(positionMs)
-            ensureAt(positionMs, "seek")
-        }
+        if (!state.playing) { pending = current to positionMs; send { runCatching { control.pause() } }; return }
+        send { load(current, positionMs) }
     }
 
     override fun skipTo(index: Int) {
@@ -270,8 +235,9 @@ internal class DlnaEngine(
         val stoppedAt = CompletableDeferred<Long?>()
         send {
             try {
+                if (pending != null) stoppedAt.complete(pending?.second)
                 control.pause()
-                stoppedAt.complete(control.position().positionMs)
+                stoppedAt.complete(control.position().positionMs?.let { it + streamStartMs })
             } finally {
                 stoppedAt.complete(null)
             }

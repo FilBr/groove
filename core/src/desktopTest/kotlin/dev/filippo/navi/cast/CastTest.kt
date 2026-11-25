@@ -92,12 +92,13 @@ class CastTest {
         assertEquals(null, parseUpnpTime("NOT_IMPLEMENTED"))
         assertEquals("a&b", tag("<s:Body><u:X><Name attr=\"1\">a&amp;b</Name></u:X>", "Name"))
         assertEquals("abc", songIdOf("http://nd:4533/rest/stream?u=me&amp;id=abc&amp;v=1"))
+        assertEquals("abc", songIdOf("http://192.168.0.149:47870/song/abc.flac"))
         val meta = didl(EngineItem("1", "http://nd/rest/stream?id=1&u=me", "R&B <Live>", "A", null, null, 61_000, "flac"))
         assertTrue("R&amp;B &lt;Live&gt;" in meta && "audio/flac:DLNA.ORG_OP=01" in meta && "id=1&amp;u=me" in meta && "0:01:01.000" in meta)
     }
 
     @Test
-    fun dlnaStartsMidSongWithSeekBeforePlay() = runBlocking {
+    fun dlnaStartsMidSongFromAnOffsetStream() = runBlocking {
         val actions = mutableListOf<String>()
         var transport = "STOPPED"
         val http = HttpClient(MockEngine { request ->
@@ -109,7 +110,7 @@ class CastTest {
             }
             val body = when (action) {
                 "GetTransportInfo" -> "<CurrentTransportState>$transport</CurrentTransportState>"
-                "GetPositionInfo" -> "<RelTime>0:01:30</RelTime><TrackDuration>0:03:00</TrackDuration><TrackURI>http://nd/rest/stream?id=1</TrackURI>"
+                "GetPositionInfo" -> "<RelTime>0:00:05</RelTime><TrackDuration>0:01:30</TrackDuration><TrackURI>http://relay/song/1.mp3?t=90</TrackURI>"
                 "GetVolume" -> "<CurrentVolume>30</CurrentVolume>"
                 else -> ""
             }
@@ -117,13 +118,36 @@ class CastTest {
         })
         val renderer = DlnaRenderer("http://r/desc.xml", "uuid:1", "Living Room", "Yamaha", "http://r/av", "http://r/rc")
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val engine = DlnaEngine(DlnaControl(http, renderer), CastTarget("dlna:uuid:1", "Living Room", CastTarget.KIND_DLNA, ""), scope) { error(it) }
+        val engine = DlnaEngine(DlnaControl(http, renderer), { item, offset -> "http://relay/song/${item.id}.mp3?t=$offset" }, CastTarget("dlna:uuid:1", "Living Room", CastTarget.KIND_DLNA, ""), scope) { error(it) }
         val items = listOf("1", "2").map { EngineItem(it, "http://nd/rest/stream?id=$it", "Song $it", null, null, null, 180_000) }
         engine.setQueue(items, 0, 90_000, playWhenReady = true)
         delay(1_500)
-        assertEquals(listOf("SetAVTransportURI", "Seek", "Play", "GetPositionInfo", "SetNextAVTransportURI"), actions.take(5))
-        assertEquals(90_000L, engine.stop())
+        assertEquals(listOf("SetAVTransportURI", "Play", "SetNextAVTransportURI"), actions.take(3))
+        assertEquals(95_000L, engine.stop())
         engine.release()
+        scope.cancel()
+    }
+
+    @Test
+    fun relayPassesRangesAndAddsDlnaHeaders() = runBlocking {
+        val data = ByteArray(1000) { it.toByte() }
+        val navidrome = HttpClient(MockEngine { request ->
+            val from = request.headers[HttpHeaders.Range]?.removePrefix("bytes=")?.substringBefore('-')?.toIntOrNull()
+            if (from == null) respond(data, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType to listOf("audio/flac"), HttpHeaders.ContentLength to listOf("1000")))
+            else respond(data.copyOfRange(from, 1000), HttpStatusCode.PartialContent, headersOf(
+                HttpHeaders.ContentType to listOf("audio/flac"), HttpHeaders.ContentRange to listOf("bytes $from-999/1000"), HttpHeaders.ContentLength to listOf("${1000 - from}")))
+        })
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val relay = StreamRelay(navidrome, scope, upstream = { id, _ -> "http://nd/rest/stream?id=$id" to emptyMap() }, port = 0)
+        val url = relay.urlFor("song-1", "flac", "127.0.0.1")
+        assertTrue(url.endsWith("/song/song-1.flac"), url)
+        val conn = java.net.URI(url.replace(Regex("://[^:]+:"), "://127.0.0.1:")).toURL().openConnection() as java.net.HttpURLConnection
+        conn.setRequestProperty("Range", "bytes=600-")
+        assertEquals(206, conn.responseCode)
+        assertEquals("bytes 600-999/1000", conn.getHeaderField("Content-Range"))
+        assertTrue(conn.getHeaderField("contentFeatures.dlna.org").startsWith("DLNA.ORG_OP=01"))
+        assertContentEquals(data.copyOfRange(600, 1000), conn.inputStream.readBytes())
+        relay.stop()
         scope.cancel()
     }
 }

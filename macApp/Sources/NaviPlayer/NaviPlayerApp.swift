@@ -42,9 +42,10 @@ struct NaviPlayerApp: App {
                     .keyboardShortcut("r", modifiers: [.command, .control])
                 Divider()
                 Menu("Play On") {
-                    ForEach(model.devices.sorted { a, _ in a.id == model.deviceId }, id: \.id) { device in
-                        Toggle(device.id == model.deviceId ? "This Mac" : device.name, isOn: Binding(
-                            get: { device.id == model.activeDeviceId },
+                    Toggle("This Mac", isOn: Binding(get: { model.playingHere }, set: { _ in model.playHere() }))
+                    ForEach(model.devices.filter { $0.id != model.deviceId }, id: \.id) { device in
+                        Toggle(device.name, isOn: Binding(
+                            get: { device.id == model.activeDeviceId && model.castTarget == nil },
                             set: { _ in model.playOn(device) }
                         ))
                     }
@@ -52,11 +53,10 @@ struct NaviPlayerApp: App {
                     ForEach(model.castTargets, id: \.id) { target in
                         Toggle(target.name, isOn: Binding(
                             get: { target.id == model.castTarget?.id },
-                            set: { on in on ? model.castTo(target) : model.stopCasting() }
+                            set: { on in on ? model.castTo(target) : model.playHere() }
                         ))
                     }
                 }
-                .disabled(model.devices.count <= 1 && model.castTargets.isEmpty)
             }
         }
 

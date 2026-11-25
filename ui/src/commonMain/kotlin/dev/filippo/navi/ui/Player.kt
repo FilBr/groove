@@ -413,8 +413,7 @@ private fun DeviceSheet(onDismiss: () -> Unit) {
             }
             speakers.forEach { t ->
                 val on = t.id == casting?.id
-                val how = t.detail
-                DeviceRow(Icons.Default.Speaker, t.name, if (on) "Playing · $how" else how, on, playing = on && localPlaying) {
+                DeviceRow(Icons.Default.Speaker, t.name, if (on) "Playing" else "Speaker", on, playing = on && localPlaying) {
                     onDismiss()
                     if (on) app.core.cast.stopCasting() else app.core.cast.castTo(t)
                 }

@@ -36,6 +36,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         (application as NaviApplication).app.core.foreground = true
+        // The Wi-Fi name is only readable in the foreground, so read it again on return.
+        (application as NaviApplication).watchNetwork()
     }
 
     override fun onStop() {

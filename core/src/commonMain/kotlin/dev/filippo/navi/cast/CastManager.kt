@@ -11,6 +11,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
@@ -30,7 +31,38 @@ class CastManager internal constructor(
     private val atHome: () -> Boolean = { true },
 ) {
     private val _targets = MutableStateFlow<List<CastTarget>>(emptyList())
+    /** Speakers to offer under Play On: those found, minus hidden ones (unless playing). */
     val targets: StateFlow<List<CastTarget>> = _targets.asStateFlow()
+
+    private val discovered = MutableStateFlow<List<CastTarget>>(emptyList())
+    private val _hidden = MutableStateFlow(readHidden())
+    /** Ids of speakers left out of Play On. */
+    val hidden: StateFlow<Set<String>> = _hidden.asStateFlow()
+
+    private val _allTargets = MutableStateFlow<List<CastTarget>>(emptyList())
+    /** Every speaker for Settings: those found, plus hidden ones not found right now (so they can be shown again). */
+    val allTargets: StateFlow<List<CastTarget>> = _allTargets.asStateFlow()
+
+    /** Hidden speakers, saved as "id<TAB>name" lines so they're listed even when not found. */
+    private fun readHidden(): Set<String> = hiddenEntries().keys
+
+    private fun hiddenEntries(): Map<String, String> = store.read("castHidden").orEmpty().lines()
+        .filter { '\t' in it }.associate { it.substringBefore('\t') to it.substringAfter('\t') }
+
+    fun setHidden(target: CastTarget, hidden: Boolean) {
+        val entries = hiddenEntries().toMutableMap()
+        if (hidden) entries[target.id] = target.name else entries.remove(target.id)
+        store.write("castHidden", entries.entries.joinToString("\n") { "${it.key}\t${it.value}" }.ifEmpty { null })
+        _hidden.value = entries.keys
+    }
+
+    private fun publishTargets() {
+        val all = discovered.value
+        val active = _active.value?.id
+        _targets.value = all.filter { it.id !in _hidden.value || it.id == active }
+        _allTargets.value = all + hiddenEntries().filterKeys { id -> all.none { it.id == id } }
+            .map { (id, name) -> CastTarget(id, name, if (id.startsWith("dlna:")) CastTarget.KIND_DLNA else CastTarget.KIND_HOME_ASSISTANT, "Not found right now") }
+    }
 
     private val _active = MutableStateFlow<CastTarget?>(null)
     /** The speaker playing right now, or null when this device plays itself. */
@@ -57,6 +89,10 @@ class CastManager internal constructor(
     /** DLNA renderers by target id; a speaker also known to Music Assistant is listed once, under its MA id. */
     private val renderers = mutableMapOf<String, DlnaRenderer>()
 
+    private val relay = StreamRelay(http, scope) { id, offset ->
+        client()?.let { (if (offset != null) it.streamUrlFrom(id, offset) else it.streamUrl(id)) to it.credentials.headers }
+    }
+
     /** DLNA needs a plain-http stream the renderer can fetch itself: Navidrome's local address, at home. */
     private fun dlnaUsable() = client()?.streamUrl("x")?.startsWith("http://") == true
 
@@ -70,6 +106,7 @@ class CastManager internal constructor(
 
     init {
         listOf("maUrl", "maToken", "maProvider").forEach { if (store.read(it) != null) store.write(it, null) }
+        scope.launch { combine(discovered, _hidden, _active) { _, _, _ -> }.collect { publishTargets() } }
     }
 
     private val _haUsingLocal = MutableStateFlow(false)
@@ -149,9 +186,9 @@ class CastManager internal constructor(
                 val dlnaOnly = found.mapNotNull { r ->
                     val ma = maPlayers.firstOrNull { it.name.equals(r.name, ignoreCase = true) }
                     if (ma != null) { renderers[ma.id] = r; null }
-                    else CastTarget("dlna:${r.udn}", r.name, CastTarget.KIND_DLNA, r.model).also { renderers[it.id] = r }
+                    else CastTarget("dlna:${r.udn}", r.name, CastTarget.KIND_DLNA, "DLNA, at home only").also { renderers[it.id] = r }
                 }
-                _targets.value = maPlayers.map { if (it.id in renderers) it.copy(detail = "Music Assistant · DLNA at home") else it } + dlnaOnly
+                discovered.value = maPlayers.map { if (it.id in renderers) it.copy(detail = "DLNA at home, Music Assistant away") else it } + dlnaOnly
                 println("NaviCast found ${maPlayers.size} MA, ${found.size} DLNA (${found.map { it.name }})")
                 if (reattachPending) {
                     reattachPending = false
@@ -188,7 +225,8 @@ class CastManager internal constructor(
         val renderer = renderers[target.id]
         if (renderer != null && dlnaUsable()) {
             println("NaviCast ${target.name} via DLNA")
-            return DlnaEngine(DlnaControl(http, renderer), target, scope, ::fail)
+            val host = Regex("://([^:/]+)").find(renderer.avTransport)?.groupValues?.get(1).orEmpty()
+            return DlnaEngine(DlnaControl(http, renderer), { item, offset -> relay.urlFor(item.id, item.suffix, host, offset) }, target, scope, ::fail)
         }
         if (target.kind != CastTarget.KIND_HOME_ASSISTANT) error("${target.name} can only be played on the home network, with Navidrome's local address")
         println("NaviCast ${target.name} via Music Assistant")
@@ -208,7 +246,7 @@ class CastManager internal constructor(
     private suspend fun reattach() {
         val id = store.read("castActive") ?: return
         if (_active.value != null) return
-        val target = _targets.value.firstOrNull { it.id == id } ?: return println("NaviCast reattach: $id not among ${_targets.value.map { it.id }}")
+        val target = discovered.value.firstOrNull { it.id == id } ?: return println("NaviCast reattach: $id not among ${discovered.value.map { it.id }}")
         val queue = withTimeoutOrNull(20_000) { player.state.first { it.current != null } }?.queue ?: return println("NaviCast reattach: no queue")
         val renderer = renderers[target.id]
         val (songId, playing) = if (store.read("castRoute") == "dlna" && renderer != null && dlnaUsable()) {
@@ -235,6 +273,7 @@ class CastManager internal constructor(
         val index = queue.indexOfFirst { it.id == songId }.takeIf { it >= 0 } ?: return println("NaviCast reattach: song not in queue")
         if (_active.value != null || player.state.value.playing) return println("NaviCast reattach: busy")
         val engine = engineFor(target)
+        if (engine is DlnaEngine) relay.ensureStarted()
         engines.switchTo(engine, index, 0, playing, adopt = true)
         activate(target, engine)
         println("NaviCast reattached to ${target.name}")
