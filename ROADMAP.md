@@ -26,6 +26,9 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Shimmer skeletons: every use is replaced by content once it loads, so their `repeatForever` animation goes with them
 - [ ] Ask whether scrolling now feels smooth on real pages
 
+- [x] Mac rail magnification was laggy and pushed icons off the top: now only the hovered item grows and takes real space, so rows below shift down and nothing leaves the view; no per-pointer-move redraws
+- [ ] **Check:** the rail hover feels right
+
 ### Android redesign (match the Mac identity)
 
 - [x] New `ui/.../Theme.kt` (colours, type, glass cards, buttons, chips, skeletons, loaders)
@@ -118,9 +121,6 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [ ] Mac: find why AVPlayer misses the end of some streamed FLACs (watchdog covers it for now)
 - [ ] *(Optional, deferred — revisit in a few days)* Hub as a sidecar next to Navidrome for instant control (only if polling feels too slow)
 - [ ] *(Optional, deferred)* Hub: deploy Dockerfile + compose behind Pangolin (needs approval before deploy)
-
-- [x] Mac rail magnification was laggy and pushed icons off the top: now only the hovered item grows and takes real space, so rows below shift down and nothing leaves the view; no per-pointer-move redraws
-- [ ] **Check:** the rail hover feels right
 
 ### Offline
 
