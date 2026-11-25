@@ -17,6 +17,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -30,6 +31,16 @@ import kotlinx.io.writeString
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.time.Clock
+
+/** A file:// URI for an absolute path, with forward slashes and spaces and other specials percent-encoded. */
+internal fun fileUri(path: String): String {
+    val unix = path.replace('\\', '/').let { if (it.startsWith("/")) it else "/$it" }
+    val safe = "-._~/:"
+    return "file://" + unix.encodeToByteArray().joinToString("") { b ->
+        val c = (b.toInt() and 0xFF).toChar()
+        if (c.isLetterOrDigit() && c.code < 128 || c in safe) c.toString() else "%" + (b.toInt() and 0xFF).toString(16).uppercase().padStart(2, '0')
+    }
+}
 
 /** An album or playlist saved for offline listening. */
 @Serializable
@@ -68,6 +79,8 @@ data class DownloadsState(
     val wanted: Set<String> = emptySet(),
     /** Fraction received of each song being downloaded right now. */
     val active: Map<String, Float> = emptyMap(),
+    /** Downloads are held because the connection is metered and Wi-Fi only is on. */
+    val waitingForWifi: Boolean = false,
 ) {
     fun collection(id: String): DownloadedCollection? = collections.firstOrNull { it.id == id }
     fun isSaved(id: String): Boolean = collections.any { it.id == id }
@@ -111,6 +124,8 @@ class Downloads internal constructor(
     /** File sizes by song id, so publishing doesn't stat every file. */
     private val sizes = mutableMapOf<String, Long>()
 
+    private val allowed = MutableStateFlow(true)
+
     private val _state = MutableStateFlow(DownloadsState())
     val state: StateFlow<DownloadsState> = _state.asStateFlow()
 
@@ -137,7 +152,7 @@ class Downloads internal constructor(
     fun localUrl(songId: String): String? {
         val base = dir ?: return null
         val name = index.files[songId] ?: return null
-        return "file://" + Path(base, "tracks", name).toString()
+        return fileUri(Path(base, "tracks", name).toString())
     }
 
     /** Songs of a saved collection in order, from the stored copy (works offline). */
@@ -224,11 +239,22 @@ class Downloads internal constructor(
         publish()
     }
 
+    /** False holds new and in-flight songs (Wi-Fi only on a metered connection); true picks them up again. */
+    fun setAllowed(value: Boolean) {
+        if (allowed.value == value) return
+        allowed.value = value
+        _state.update { it.copy(waitingForWifi = !value) }
+        if (value) index.collections.forEach { enqueueMissing(it) }
+    }
+
     private suspend fun work() {
         for (songId in queue) {
+            allowed.first { it }
             val result = runCatching { fetch(songId) }
             val ok = result.isSuccess || result.exceptionOrNull() is Paused
             queued.remove(songId)
+            // Allowed again before this one noticed it had stopped.
+            if (result.exceptionOrNull() is Paused && allowed.value && wantedNow(songId) && songId !in index.files && queued.add(songId)) queue.trySend(songId)
             setActive(songId, null)
             if (!ok) failed += songId
             publish()
@@ -257,7 +283,7 @@ class Downloads internal constructor(
                     SystemFileSystem.sink(part).buffered().use { sink ->
                         while (!body.isClosedForRead) {
                             // Stops mid-song when its collections were paused or removed.
-                            if (!wantedNow(songId)) throw Paused()
+                            if (!wantedNow(songId) || !allowed.value) throw Paused()
                             val chunk = body.readBuffer(64 * 1024)
                             received += chunk.size
                             sink.transferFrom(chunk)

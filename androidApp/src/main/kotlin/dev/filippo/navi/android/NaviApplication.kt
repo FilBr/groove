@@ -63,7 +63,8 @@ class NaviApplication : Application() {
                 override fun onAvailable(network: Network) { main.post { core.networkChanged() } }
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     val name = wifiName(caps, located)
-                    main.post { core.wifiChanged(name) }
+                    val metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    main.post { core.wifiChanged(name); core.meteredChanged(metered) }
                 }
                 override fun onLost(network: Network) { main.post { core.wifiChanged("") } }
             }
@@ -77,7 +78,8 @@ class NaviApplication : Application() {
                         !located -> null
                         else -> getSystemService(WifiManager::class.java).connectionInfo?.ssid?.let(::cleanSsid)
                     }
-                    main.post { core.wifiChanged(name) }
+                    val metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    main.post { core.wifiChanged(name); core.meteredChanged(metered) }
                 }
                 override fun onLost(network: Network) { main.post { core.wifiChanged("") } }
             }

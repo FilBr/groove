@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.Composable
 import dev.filippo.navi.player.TrackVariant
@@ -412,11 +414,27 @@ private fun PlaybackCard() {
 
 @Composable
 private fun DownloadsCard() {
-    val downloads = LocalApp.current.core.downloads
+    val core = LocalApp.current.core
+    val downloads = core.downloads
     val state by downloads.state.collectAsState()
+    val wifiOnly by core.downloadsWifiOnly.collectAsState()
+    val metered by core.networkMetered.collectAsState()
     var confirm by remember { mutableStateOf(false) }
     SettingsCard("Storage", "Downloads", "Albums and playlists you download play from this device, with or without a connection.") {
         StatusLine(state.collections.isNotEmpty(), if (state.collections.isEmpty()) "Nothing downloaded" else "${plural(state.collections.size, "album or playlist", "albums and playlists")} · ${formatBytes(state.bytes)}")
+        if (state.waitingForWifi && state.progress.values.any { !it.paused }) StatusLine(false, "Waiting for Wi-Fi")
+        if (metered != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Download on Wi-Fi only", style = body(15.sp, FontWeight.Medium))
+                    Text("Holds downloads on mobile data and metered hotspots.", style = body(12.sp, color = Ink.secondary))
+                }
+                Switch(
+                    wifiOnly, { core.setDownloadsWifiOnly(it) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = Color.White, checkedThumbColor = Color.Black, uncheckedTrackColor = Ink.fill, uncheckedBorderColor = Ink.stroke, uncheckedThumbColor = Ink.secondary),
+                )
+            }
+        }
         val unfinished = state.progress.values
         if (unfinished.any { !it.paused }) OutlineButton("Pause all", Icons.Default.Pause) { downloads.pauseAll() }
         else if (unfinished.any { it.paused }) OutlineButton("Resume all", Icons.Default.PlayArrow) { downloads.resumeAll() }

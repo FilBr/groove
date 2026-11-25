@@ -113,6 +113,12 @@ class PlayerController(
         suffix = song.suffix,
     )
 
+    /** Switches queued songs between streaming and their downloaded copy when [changed] songs were saved or removed. */
+    fun localFilesChanged(changed: Set<String>) {
+        val s = state.value
+        if (s.queue.withIndex().any { (i, song) -> i != s.index && song.id in changed }) refreshUrls(restartCurrent = false)
+    }
+
     /** Rebuilds stream URLs after the server address changed; [restartCurrent] also reloads the playing song in place. */
     fun refreshUrls(restartCurrent: Boolean) {
         val c = client() ?: return

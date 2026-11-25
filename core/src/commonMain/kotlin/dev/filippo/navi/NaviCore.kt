@@ -204,6 +204,27 @@ class NaviCore(
 
     val player = PlayerController(engines, { client.value }, scope) { downloads.localUrl(it) }
 
+    private val _downloadsWifiOnly = MutableStateFlow(store.read("downloadsWifiOnly") == "1")
+    /** Hold downloads while the connection is metered (mobile data, metered hotspots). */
+    val downloadsWifiOnly: StateFlow<Boolean> = _downloadsWifiOnly.asStateFlow()
+
+    private val _metered = MutableStateFlow<Boolean?>(null)
+    /** Whether the current connection is metered; null where the platform doesn't report it. */
+    val networkMetered: StateFlow<Boolean?> = _metered.asStateFlow()
+
+    fun setDownloadsWifiOnly(on: Boolean) {
+        store.write("downloadsWifiOnly", if (on) "1" else null)
+        _downloadsWifiOnly.value = on
+        updateDownloadsAllowed()
+    }
+
+    fun meteredChanged(metered: Boolean) {
+        _metered.value = metered
+        updateDownloadsAllowed()
+    }
+
+    private fun updateDownloadsAllowed() = downloads.setAllowed(!_downloadsWifiOnly.value || _metered.value != true)
+
     /** Speakers to play through: Music Assistant players, via Home Assistant. */
     val cast = CastManager(http, store, scope, engines, player, { client.value }, pullSession = {
         if (nowPlaying.value.remote != null) {
@@ -319,6 +340,13 @@ class NaviCore(
         store.read("playerModes")?.split(",")?.let { (shuffle, repeat) -> player.adoptModes(shuffle == "1", repeat.toIntOrNull() ?: 0) }
         scope.launch {
             player.state.map { "${if (it.shuffle) 1 else 0},${it.repeat}" }.distinctUntilChanged().drop(1).collect { store.write("playerModes", it) }
+        }
+        scope.launch {
+            var saved = downloads.state.value.songIds
+            downloads.state.map { it.songIds }.distinctUntilChanged().collect { now ->
+                player.localFilesChanged((now - saved) + (saved - now))
+                saved = now
+            }
         }
         restartContinuity()
         watchScrobbles()

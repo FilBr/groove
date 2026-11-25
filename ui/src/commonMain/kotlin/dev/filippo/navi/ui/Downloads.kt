@@ -112,10 +112,12 @@ fun DownloadButton(id: String, accent: Color, save: () -> Unit) {
 fun DownloadStatus(id: String, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val progress by remember(id) { derivedStateOf { app.downloads.progress[id] } }
+    val waiting by remember { derivedStateOf { app.downloads.waitingForWifi } }
     val p = progress ?: return
     Text(
         when {
             p.paused -> "Paused · ${p.done} of ${p.total} downloaded"
+            waiting -> "Waiting for Wi-Fi · ${p.done} of ${p.total} downloaded"
             p.failed > 0 -> "${p.failed} couldn't download · tap the button to retry"
             else -> "Downloading ${p.done + 1} of ${p.total}"
         },
