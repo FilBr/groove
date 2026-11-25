@@ -55,6 +55,7 @@ class DownloadsIT {
 
             // The Library's Downloaded filter groups saved songs by album and artist.
             assertTrue(downloads.albums().any { it.id == album.id }, "album missing from albums()")
+            assertTrue(downloads.search(album.song.first().title).song.any { it.id == album.song.first().id }, "search() missing a downloaded song")
             album.artistId?.let { assertTrue(downloads.artist(it)?.album?.any { a -> a.id == album.id } == true, "artist() missing the album") }
 
             // Pausing keeps what's saved; removing a song's file and resuming fetches it again.

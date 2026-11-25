@@ -17,7 +17,9 @@ struct SearchView: View {
     @State private var width: CGFloat = 900
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
-    private var matchingPlaylists: [Playlist] { playlists.filter { $0.name.localizedCaseInsensitiveContains(trimmed) } }
+    private var matchingPlaylists: [Playlist] {
+        (model.offline ? model.core.downloads.playlists() : playlists).filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+    }
 
     var body: some View {
         ScrollView {
@@ -32,10 +34,16 @@ struct SearchView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 - 2 * Metrics.pagePadding }
         }
         .debugBottom()
-        .task(id: "\(trimmed)|\(model.libraryVersion)") {
+        .task(id: "\(trimmed)|\(model.libraryVersion)|\(model.offline)") {
             let q = trimmed
             if q != searched { try? await Task.sleep(for: .milliseconds(250)) }
             guard !Task.isCancelled, !q.isEmpty else { return }
+            // Offline, search what's downloaded instead.
+            if model.offline {
+                result = model.core.downloads.search(query: q)
+                searched = q
+                return
+            }
             if let fresh = try? await client.search(query: q), !Task.isCancelled {
                 withAnimation(.easeOut(duration: 0.2)) { result = fresh }
                 searched = q
@@ -54,7 +62,10 @@ struct SearchView: View {
     @ViewBuilder private func results(_ r: SearchResult) -> some View {
         let lists = matchingPlaylists
         if r.artist.isEmpty && r.album.isEmpty && r.song.isEmpty && lists.isEmpty {
-            if model.discoverEnabled {
+            if model.offline {
+                ContentUnavailableView("No Results", systemImage: "icloud.slash",
+                                       description: Text("Nothing in your downloads matches “\(trimmed)”.")).padding(.top, 60)
+            } else if model.discoverEnabled {
                 Text("Nothing in your library matches “\(trimmed)”").font(.system(size: 14)).foregroundStyle(.secondary)
                 RemoteSearchResults(query: trimmed, library: r, columns: { columns(min: $0) })
             } else {

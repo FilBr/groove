@@ -284,7 +284,7 @@ class SubsonicClient(
     }
 
     @Throws(Exception::class)
-    suspend fun scrobble(songId: String, submission: Boolean) {
-        call("scrobble", mapOf("id" to songId, "submission" to submission))
+    suspend fun scrobble(songId: String, submission: Boolean, timeMs: Long? = null) {
+        call("scrobble", buildMap { put("id", songId); put("submission", submission); timeMs?.let { put("time", it) } })
     }
 }

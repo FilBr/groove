@@ -1,5 +1,6 @@
 package dev.filippo.navi.downloads
 
+import dev.filippo.navi.subsonic.SearchResult
 import dev.filippo.navi.subsonic.Playlist
 import dev.filippo.navi.subsonic.ArtistDetail
 import dev.filippo.navi.subsonic.Artist
@@ -246,6 +247,18 @@ class Downloads internal constructor(
     /** Saved playlists, newest first. */
     fun playlists(): List<Playlist> = index.collections.filter { !it.isAlbum }.sortedByDescending { it.addedAt }
         .map { Playlist(it.id, it.name, it.songIds.size, it.coverArt) }
+
+    /** Search of downloaded songs, albums and artists; every word must match. */
+    fun search(query: String): SearchResult {
+        val words = query.lowercase().split(' ').filter { it.isNotBlank() }
+        if (words.isEmpty()) return SearchResult()
+        fun matches(vararg fields: String?) = fields.filterNotNull().joinToString(" ").lowercase().let { text -> words.all { it in text } }
+        return SearchResult(
+            artist = artists().filter { matches(it.name) },
+            album = albums().filter { matches(it.name, it.artist) },
+            song = downloadedSongs().filter { matches(it.title, it.artist, it.album) }.sortedBy { it.title.lowercase() },
+        )
+    }
 
     private fun downloadedSongs(): List<Song> = index.files.keys.mapNotNull { index.songs[it] }
 

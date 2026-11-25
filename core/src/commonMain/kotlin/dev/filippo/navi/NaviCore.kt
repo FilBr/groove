@@ -1,5 +1,7 @@
 package dev.filippo.navi
 
+import kotlin.time.Clock
+import dev.filippo.navi.subsonic.ScrobbleQueue
 import dev.filippo.navi.cast.CastManager
 import dev.filippo.navi.cast.SwitchingEngine
 import dev.filippo.navi.continuity.Continuity
@@ -548,8 +550,13 @@ class NaviCore(
         ).also { it.start() }
     }
 
+    private val scrobbles = ScrobbleQueue(store)
+
     private fun watchScrobbles() = scope.launch {
+        // Back online: send what was played meanwhile.
+        launch { offline.collect { if (!it) flushScrobbles() } }
         var lastId: String? = null
+        var lastStartMs = 0L
         var lastDurationMs = 0L
         var maxPosition = 0L
         player.state.collect { s ->
@@ -557,8 +564,13 @@ class NaviCore(
             if (song?.id != lastId) {
                 val prev = lastId
                 if (prev != null && lastDurationMs > 30_000 && maxPosition >= minOf(lastDurationMs / 2, 240_000)) {
-                    launch { runCatching { client.value?.scrobble(prev, submission = true) } }
+                    val play = ScrobbleQueue.Play(prev, lastStartMs)
+                    launch {
+                        val c = client.value
+                        if (c == null || runCatching { c.scrobble(play.songId, submission = true, timeMs = play.timeMs) }.isFailure) scrobbles.add(play)
+                    }
                 }
+                lastStartMs = Clock.System.now().toEpochMilliseconds()
                 if (song != null) launch { runCatching { client.value?.scrobble(song.id, submission = false) } }
                 lastId = song?.id
                 maxPosition = 0
@@ -566,6 +578,11 @@ class NaviCore(
             lastDurationMs = s.durationMs
             if (s.positionMs > maxPosition) maxPosition = s.positionMs
         }
+    }
+
+    private suspend fun flushScrobbles() {
+        val c = client.value ?: return
+        scrobbles.flush { c.scrobble(it.songId, submission = true, timeMs = it.timeMs) }
     }
 
     private fun loadCredentials(): Credentials? {

@@ -51,7 +51,10 @@ fun SearchScreen() {
     var debounced by remember { mutableStateOf(app.searchQuery.trim()) }
     var filter by remember { mutableStateOf(SearchFilter.All) }
     LaunchedEffect(app.searchQuery) { delay(300); debounced = app.searchQuery.trim() }
-    val result by load(client, debounced, app.libraryVersion) { if (debounced.isEmpty()) null else client.search(debounced) }
+    // Offline, search what's downloaded instead.
+    val result by load(client, debounced, app.libraryVersion, cached = { if (app.offline && debounced.isNotEmpty()) app.core.downloads.search(debounced) else null }) {
+        if (debounced.isEmpty()) null else client.search(debounced)
+    }
     val pad = LocalPagePadding.current
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(28.dp)) {
@@ -70,7 +73,7 @@ fun SearchScreen() {
             debounced.isEmpty() -> item { EmptyState("What do you want to play?", "Search your library for artists, albums and songs.") }
             result is Load.Loading -> item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { Spinner() } }
             r == null -> {}
-            r.artist.isEmpty() && r.album.isEmpty() && r.song.isEmpty() -> item { EmptyState("No results", "Nothing in your library matches “$debounced”.") }
+            r.artist.isEmpty() && r.album.isEmpty() && r.song.isEmpty() -> item { EmptyState("No results", "Nothing in your ${if (app.offline) "downloads" else "library"} matches “$debounced”.") }
             else -> {
                 if (filter in setOf(SearchFilter.All, SearchFilter.Songs) && r.song.isNotEmpty()) item {
                     Column(Modifier.padding(horizontal = Metrics.page - 6.dp)) {

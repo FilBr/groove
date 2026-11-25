@@ -141,12 +141,13 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Offline Home shows what plays: "Downloaded playlists" and "Downloaded albums" shelves instead of server shelves, Shuffle plays downloads. Android/desktop pages skip server requests while offline (saved copies only, "Not downloaded" otherwise) and reload when back online
 - [x] Library: no separate Downloads tab/sidebar item; a "Downloaded" filter on Albums, Artists and Playlists (always on while offline). Albums include ones with songs downloaded through playlists; artists come from album artists; album/artist pages open offline from the downloads index. Covered by `DownloadsIT`
 - [x] Mac pages (album, artist, playlist, artists, playlists) skip the server while offline and show saved copies or "Not Downloaded"
-- [ ] Search while offline: search downloaded songs locally instead of the server
+- [x] Search while offline searches downloaded songs, albums, artists (and saved playlists on the Mac) locally. Covered by `DownloadsIT`
 - [x] Covers and album artists' pictures of downloads are saved under `downloads/covers` (removed with the download), so they show offline on Android, desktop and Mac. Cover cache keys no longer depend on the server address (LAN vs public). Covered by `DownloadsIT`
 - [x] Android: "Downloaded" chip was clipped; the Library chip row now scrolls
 - [ ] **Check:** artist pictures and covers offline on the Mac (phone confirmed)
 - [ ] **Check:** airplane mode and Offline mode on the phone and the Mac (indicator, dimmed tracks, downloads play, back online reloads)
-- [ ] Offline: queue scrobbles made while offline and send them when back online
+- [x] Plays that fail to scrobble (offline or server error) are kept on disk (`ScrobbleQueue`, up to 5000) and sent with their original time when back online. Covered by `ScrobbleQueueTest`
+- [ ] **Check:** play a few downloaded songs in Offline mode, go back online, and confirm they appear in Navidrome's play history at the right time
 
 ### Discovery (lean on SoulSync)
 
