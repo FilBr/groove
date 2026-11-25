@@ -311,6 +311,17 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
                     buildJsonObject { put("positions", buildJsonArray { songs.forEach { add(JsonPrimitive(it.position)) } }) },
                 ) as? JsonObject
                 added += result?.int("added") ?: 0
+                // SoulSync skips mix songs it has no source id for; those are found through search instead.
+                if ((result?.int("skipped") ?: 0) > 0) {
+                    val wished = runCatching { client.wishlist() }.getOrDefault(emptyList())
+                    songs.filter { s -> wished.none { Names.sameTrack(it.trackName, it.artistName, s.title, s.artist) } }.forEach { s ->
+                        try {
+                            added += viaSearch(s)
+                        } catch (e: Exception) {
+                            failure = e
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 failure = e
             }
@@ -326,6 +337,16 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
         if (added == 0) failure?.let { throw it }
         client.process()
         added
+    }
+
+    private suspend fun viaSearch(track: DiscoverTrack): Int {
+        val title = track.title.replace(Regex("""\s*[(\[][^)\]]*[)\]]"""), "").trim().ifEmpty { track.title }
+        val found = client.search("$title ${track.artist}").tracks
+            .filter { Names.sameTrack(it.title, it.artist, track.title, track.artist) && it.albumId.isNotEmpty() }
+        val match = found.firstOrNull { Names.same(it.albumTitle, track.album) } ?: found.firstOrNull()
+            ?: throw SoulSyncException("SoulSync couldn't find “${track.title}” to request")
+        val album = client.albumById(match.albumId, match.albumTitle, match.artist).album
+        return client.add(album, setOf(match.id))
     }
 
     private fun wishPayload(track: DiscoverTrack): JsonObject {

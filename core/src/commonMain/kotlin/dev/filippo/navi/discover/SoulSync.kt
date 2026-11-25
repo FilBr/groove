@@ -246,7 +246,7 @@ class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSetting
         added
     }
 
-    private suspend fun add(album: RemoteAlbum, only: Set<String>): Int {
+    internal suspend fun add(album: RemoteAlbum, only: Set<String>): Int {
         val data = rawAlbum(album.id, album.title, album.artist)
         val rawAlbum = data["album"] as? JsonObject ?: throw SoulSyncException("SoulSync has no tracklist for ${album.title}")
         val artist = (rawAlbum["artists"] as? JsonArray)?.firstOrNull() as? JsonObject
