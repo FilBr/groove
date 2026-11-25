@@ -160,7 +160,8 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] **Check (Mac):** Discover shelves fill in, mixes open and play, requesting a missing song shows Wishlisted, artist pictures from SoulSync's image cache load
 - [x] Android/desktop: Discover tab (hidden like the Mac's) with the same shelves, mix/editorial pages (Play/Shuffle owned, Request missing), Made for you + New releases on Home; plus Compose's first SoulSync browsing: "not in your library" artist pages (discography, Request all albums) and album pages (owned tracks play, Request album/missing, Open in library, Remove from wishlist), request buttons with live wishlist/download status (long-press to remove)
 - [x] **Check (Android):** Discover tab shows, a mix opens and plays, requesting a song shows Wishlisted, a New releases album and an artist page open
-- [ ] Compose: missing releases/tracks on library artist and album pages and SoulSync results in Search (Mac has them)
+- [x] Compose: "Not in your library" releases on library artist pages (type filters, albums first), "Missing from this album" with Request on library album pages, and SoulSync songs/artists/albums in Search (respecting the filter chips); long-press a SoulSync release tile to request it or remove it from the wishlist
+- [ ] **Check (Android):** an artist with releases you don't own shows them; an incomplete album lists its missing tracks; Search shows "Not in your library" results
 
 ### Library features
 

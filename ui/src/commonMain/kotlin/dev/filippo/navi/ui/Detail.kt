@@ -54,6 +54,7 @@ fun AlbumScreen(id: String) {
             style = RowStyle.Numbered,
             rating = a.id to (a.userRating ?: 0),
             download = a.id to { downloads.saveAlbum(a) },
+            footer = { MissingTracks(a) },
         )
     }
 }
@@ -87,6 +88,7 @@ private fun CollectionPage(
     onReorder: ((List<Song>) -> Unit)? = null,
     /** Collection id and how to save it offline. */
     download: Pair<String, () -> Unit>? = null,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val app = LocalApp.current
     var editing by remember { mutableStateOf(false) }
@@ -168,5 +170,6 @@ private fun CollectionPage(
                 app.core.playSongs(songs, i)
             }
         }
+        if (footer != null && !editing) item { footer() }
     }
 }

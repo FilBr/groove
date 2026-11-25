@@ -41,6 +41,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import dev.filippo.navi.discover.Names
+import dev.filippo.navi.subsonic.SearchResult
 
 private enum class SearchFilter(val label: String) { All("All"), Songs("Songs"), Artists("Artists"), Albums("Albums") }
 
@@ -89,6 +91,44 @@ fun SearchScreen() {
                     Shelf("Albums") { items(r.album, key = { it.id }) { AlbumTile(it, Modifier.width(Metrics.tile)) } }
                 }
             }
+        }
+        if (debounced.isNotEmpty() && app.discoverEnabled) {
+            val library = r ?: SearchResult()
+            item(key = "soulsync") { RemoteSearchResults(debounced, library, filter.name) }
+        }
+    }
+}
+
+/** SoulSync results that aren't in the library. */
+@Composable
+private fun RemoteSearchResults(query: String, library: SearchResult, filter: String) {
+    val app = LocalApp.current
+    val ss = app.soulSync ?: return
+    val result = (load(ss, query) {
+        delay(450)
+        ss.search(query).also { app.refreshSoulSync() }
+    }.value as? Load.Ok)?.value ?: return
+    val artists = result.artists.filter { a -> library.artist.none { Names.sameArtist(it.name, a.name) } }
+    val albums = result.albums.filter { !Names.owns(it, library.album, emptyList()) }
+    val tracks = result.tracks.filter { t -> library.song.none { Names.sameTrack(it.title, it.artist, t.title, t.artist) } }
+    val showSongs = filter == "All" || filter == "Songs"
+    val showArtists = filter == "All" || filter == "Artists"
+    val showAlbums = filter == "All" || filter == "Albums"
+    if ((!showSongs || tracks.isEmpty()) && (!showArtists || artists.isEmpty()) && (!showAlbums || albums.isEmpty())) return
+    Column(verticalArrangement = Arrangement.spacedBy(28.dp)) {
+        Column(Modifier.padding(horizontal = Metrics.page).padding(top = 8.dp)) {
+            Kicker("From SoulSync", size = 9.sp)
+            Text("Not in your library", Modifier.padding(top = 4.dp), style = display(26.sp))
+        }
+        if (showSongs && tracks.isNotEmpty()) {
+            Column(Modifier.padding(horizontal = Metrics.page - 6.dp)) {
+                SectionHeader("Songs", Modifier.padding(start = 6.dp), size = 22.sp)
+                RemoteTrackCard(if (filter == "All") tracks.take(5) else tracks, Modifier.padding(top = 14.dp), artwork = true)
+            }
+        }
+        if (showArtists && artists.isNotEmpty()) Shelf("Artists") { items(artists, key = { "r-" + it.id }) { RemoteArtistTile(it, Modifier.width(124.dp)) } }
+        if (showAlbums && albums.isNotEmpty()) Shelf("Albums") {
+            items(albums, key = { "r-" + it.id }) { RemoteAlbumTile(it, Modifier.width(Metrics.tile), listOf(it.artist, it.typeLabel).filter { s -> s.isNotEmpty() }.joinToString(" · ")) }
         }
     }
 }

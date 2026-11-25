@@ -65,6 +65,8 @@ import dev.filippo.navi.discover.RemoteAlbum
 import dev.filippo.navi.discover.RemoteArtist
 import dev.filippo.navi.discover.RemoteTrack
 import dev.filippo.navi.discover.TrackAcquire
+import dev.filippo.navi.subsonic.Album
+import dev.filippo.navi.subsonic.AlbumDetail
 import dev.filippo.navi.subsonic.Song
 
 // Status
@@ -188,13 +190,28 @@ fun RequestRow(
 
 // Tiles
 
+/** A release from SoulSync; long-press to request it or take it off the wishlist. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RemoteAlbumTile(album: RemoteAlbum, modifier: Modifier = Modifier, subtitle: String = album.artist) {
     val app = LocalApp.current
-    Column(modifier.tap { app.navigate(Screen.RemoteAlbum(album)) }) {
+    var menu by remember { mutableStateOf(false) }
+    val status = label(app.status(album))
+    Column(modifier.combinedClickable(onLongClick = { menu = true }, onClick = { app.navigate(Screen.RemoteAlbum(album)) })) {
         Box {
             Cover(null, Modifier.fillMaxWidth().shadow(10.dp, RoundedCornerShape(10.dp)), corner = 10.dp, url = album.imageUrl)
-            label(app.status(album))?.let { StatusBadge(it, Modifier.align(Alignment.BottomStart).padding(8.dp)) }
+            status?.let { StatusBadge(it, Modifier.align(Alignment.BottomStart).padding(8.dp)) }
+            if (album.id in app.requesting) {
+                Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+                    Spinner(size = 16.dp)
+                }
+            }
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem({ Text("Request ${album.typeLabel.lowercase()}") }, onClick = { menu = false; app.request(album) }, leadingIcon = { Icon(Icons.Default.Add, null) })
+                if (status != null) {
+                    DropdownMenuItem({ Text("Remove from wishlist") }, onClick = { menu = false; app.unwish(album) }, leadingIcon = { Icon(Icons.Default.BookmarkRemove, null) })
+                }
+            }
         }
         Spacer(Modifier.height(10.dp))
         Text(album.title, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -223,7 +240,49 @@ private fun NeedsSoulSync() =
 
 // Artist
 
-private enum class RemoteKind(val label: String, val type: String?) { All("All", null), Albums("Albums", "album"), Eps("EPs", "ep"), Singles("Singles", "single") }
+private enum class RemoteKind(val label: String) {
+    All("All"), Albums("Albums"), Eps("EPs"), Singles("Singles"), Compilations("Compilations");
+
+    companion object {
+        fun of(album: RemoteAlbum) = when (album.albumType) {
+            "ep" -> Eps
+            "single" -> Singles
+            "compilation" -> Compilations
+            else -> Albums
+        }
+    }
+}
+
+/** SoulSync releases with type filters (full albums first); long-press a tile to request it. */
+@Composable
+fun RemoteDiscography(title: String, albums: List<RemoteAlbum>, note: String? = null) {
+    val present = albums.map(RemoteKind::of).toSet()
+    val kinds = if (present.size > 1) RemoteKind.entries.filter { it == RemoteKind.All || it in present } else emptyList()
+    var picked by remember(albums) { mutableStateOf<RemoteKind?>(null) }
+    val kind = picked ?: if (RemoteKind.Albums in present && kinds.size > 2) RemoteKind.Albums else RemoteKind.All
+    val shown = albums.filter { kind == RemoteKind.All || RemoteKind.of(it) == kind }
+    Column {
+        SectionHeader(title, Modifier.padding(horizontal = Metrics.page), size = 22.sp)
+        if (!note.isNullOrEmpty()) Text(note, Modifier.padding(horizontal = Metrics.page).padding(top = 4.dp), style = body(12.sp, color = Ink.secondary))
+        if (kinds.isNotEmpty()) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Metrics.page).padding(top = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) { kinds.forEach { k -> FilterChip(k.label, kind == k) { picked = k } } }
+        }
+        Box(Modifier.padding(horizontal = Metrics.page).padding(top = 18.dp)) {
+            AdaptiveColumns { columns, width ->
+                Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                    shown.chunked(columns).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            row.forEach { RemoteAlbumTile(it, Modifier.width(width), listOf(it.year, it.typeLabel).filter { s -> s.isNotEmpty() }.joinToString(" · ")) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 /** An artist that isn't in the library: their discography, ready to request. */
 @Composable
@@ -242,11 +301,8 @@ private fun RemoteArtistPage(artist: RemoteArtist, albums: List<RemoteAlbum>) {
     PagePalette(app, palette)
     val p = palette ?: Palette.Fallback
     val pad = LocalPagePadding.current
-    var kind by remember(artist.id) { mutableStateOf(RemoteKind.All) }
     var confirm by remember { mutableStateOf(false) }
     val full = albums.filter { it.albumType == "album" }
-    val kinds = RemoteKind.entries.filter { k -> k.type == null || albums.any { it.albumType == k.type } }
-    val shown = albums.filter { kind.type == null || it.albumType == kind.type }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(30.dp)) {
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = Metrics.page).padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -264,30 +320,7 @@ private fun RemoteArtistPage(artist: RemoteArtist, albums: List<RemoteAlbum>) {
                 }
             }
         }
-        item {
-            Column {
-                SectionHeader("Discography", Modifier.padding(horizontal = Metrics.page), size = 22.sp)
-                if (kinds.size > 2) {
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Metrics.page).padding(top = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) { kinds.forEach { k -> FilterChip(k.label, kind == k) { kind = k } } }
-                }
-            }
-        }
-        item {
-            Box(Modifier.padding(horizontal = Metrics.page)) {
-                AdaptiveColumns { columns, width ->
-                    Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
-                        shown.chunked(columns).forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                row.forEach { RemoteAlbumTile(it, Modifier.width(width), listOf(it.year, it.typeLabel).filter { s -> s.isNotEmpty() }.joinToString(" · ")) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        item { RemoteDiscography("Discography", albums) }
     }
     if (confirm) {
         ChoiceDialog(
@@ -443,6 +476,84 @@ fun RemoteHero(
                 cover(Modifier.fillMaxWidth(0.72f).shadow(28.dp, RoundedCornerShape(14.dp), ambientColor = palette.accent, spotColor = Color.Black))
                 Box(Modifier.padding(top = 24.dp)) { info(Alignment.CenterHorizontally) }
             }
+        }
+    }
+}
+
+// Missing music on library pages
+
+/** Releases by a library artist that SoulSync knows about but the library doesn't have. */
+@Composable
+fun MissingReleases(artistName: String, owned: List<Album>) {
+    val app = LocalApp.current
+    val client = LocalClient.current
+    val ss = app.soulSync
+    if (ss == null || !app.discoverEnabled) return
+    LaunchedEffect(ss) { app.followSoulSync() }
+    val missing = (load(ss, artistName, app.libraryVersion) {
+        val artist = ss.findArtist(artistName) ?: return@load emptyList()
+        val byName = ss.discography(artist.id, artist.name).filter { !Names.owns(it, owned, emptyList()) }
+        // Singles often sit on an album the library has, so check their songs too.
+        val songs = if (byName.any { it.albumType == "single" }) {
+            owned.flatMap { a -> client.cachedAlbum(a.id)?.song ?: runCatching { client.album(a.id).song }.getOrDefault(emptyList()) }
+        } else emptyList()
+        byName.filter { !Names.owns(it, owned, songs) }
+    }.value as? Load.Ok)?.value.orEmpty()
+    if (missing.isNotEmpty()) RemoteDiscography("Not in your library", missing, note = "From SoulSync")
+}
+
+/** Tracks of a library album that the library is missing. */
+@Composable
+fun MissingTracks(album: AlbumDetail) {
+    val app = LocalApp.current
+    val ss = app.soulSync
+    val artist = album.artist
+    if (ss == null || !app.discoverEnabled || artist == null) return
+    LaunchedEffect(ss) { app.followSoulSync() }
+    val remote = (load(ss, album.id) {
+        val candidates = ss.search("$artist ${album.name}").albums.filter { Names.sameArtist(it.artist, artist) }
+        val match = candidates.firstOrNull { it.title.equals(album.name, ignoreCase = true) } ?: candidates.firstOrNull { Names.same(it.title, album.name) }
+        match?.let { ss.album(it) }
+    }.value as? Load.Ok)?.value ?: return
+    val missing = Names.missing(remote, album.song)
+    if (missing.isEmpty()) return
+    val open = missing.filter { (app.status(it)?.state ?: AcquireState.MISSING) in setOf(AcquireState.MISSING, AcquireState.FAILED) }
+    Column(Modifier.padding(horizontal = Metrics.page - 6.dp).padding(top = 30.dp)) {
+        SectionHeader("Missing from this album", Modifier.padding(start = 6.dp), size = 22.sp) {
+            if (remote.album.id in app.requesting) Spinner(size = 16.dp)
+            else if (open.isNotEmpty()) PillButton(if (open.size == 1) "Request 1" else "Request ${open.size}", Icons.Default.Add, filled = true) {
+                app.request(remote.album, open.map { it.id })
+            }
+        }
+        Text(
+            "${remote.album.title} has ${plural(remote.tracks.size, "track")} on ${remote.album.source.replaceFirstChar { it.uppercase() }}; ${missing.size} aren't in your library.",
+            Modifier.padding(start = 6.dp, top = 4.dp), style = body(12.sp, color = Ink.secondary),
+        )
+        RemoteTrackCard(missing, Modifier.padding(top = 14.dp), album = remote.album, albumArtist = artist)
+    }
+}
+
+/** SoulSync tracks with their request controls; [album] skips the album lookup when requesting. */
+@Composable
+fun RemoteTrackCard(tracks: List<RemoteTrack>, modifier: Modifier = Modifier, album: RemoteAlbum? = null, albumArtist: String? = null, artwork: Boolean = false) {
+    Column(modifier.glassCard(radius = 18.dp).padding(vertical = 6.dp)) {
+        tracks.forEachIndexed { i, t ->
+            RequestRow(
+                title = t.title,
+                subtitle = if (artwork) listOf(t.artist, t.albumTitle).filter { it.isNotEmpty() }.joinToString(" · ")
+                else t.artist.takeIf { albumArtist == null || !Names.sameArtist(it, albumArtist) }.orEmpty(),
+                durationMs = t.durationMs,
+                song = null,
+                dim = false,
+                accent = Palette.Fallback.accent,
+                onPlay = {},
+                leading = {
+                    if (artwork) Cover(null, Modifier.size(44.dp), size = 120, corner = 6.dp, url = t.imageUrl)
+                    else Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) {
+                        Text("${if (t.number > 0) t.number else i + 1}", style = display(16.sp, FontWeight.Normal), color = Ink.secondary)
+                    }
+                },
+            ) { TrackRequestControl(t, owned = false, album = album) }
         }
     }
 }

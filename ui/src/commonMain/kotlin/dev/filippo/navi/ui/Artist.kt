@@ -143,6 +143,7 @@ private fun ArtistPage(artist: ArtistDetail) {
                 }
             }
         }
+        if (app.discoverEnabled) item(key = "missing") { MissingReleases(artist.name, artist.album) }
         (info as? Load.Ok)?.value?.similarArtist?.takeIf { it.isNotEmpty() }?.let { similar ->
             item {
                 Column {
