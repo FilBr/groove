@@ -119,6 +119,18 @@ class PlayerController(
         if (s.queue.withIndex().any { (i, song) -> i != s.index && song.id in changed }) refreshUrls(restartCurrent = false)
     }
 
+    /** Drops upcoming and earlier songs that can't play (offline and not downloaded); the playing song stays. */
+    fun keepOnly(playable: (String) -> Boolean) {
+        val c = client() ?: return
+        val s = state.value
+        if (s.index !in s.queue.indices || s.queue.all { playable(it.id) }) return
+        val kept = s.queue.filterIndexed { i, song -> i == s.index || playable(song.id) }
+        val index = s.queue.take(s.index).count { playable(it.id) }
+        queue.value = kept
+        unshuffled = unshuffled?.filter { it.id == s.current?.id || playable(it.id) }
+        engine.replaceQueue(kept.map { item(c, it) }, index)
+    }
+
     /** Rebuilds stream URLs after the server address changed; [restartCurrent] also reloads the playing song in place. */
     fun refreshUrls(restartCurrent: Boolean) {
         val c = client() ?: return

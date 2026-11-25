@@ -13,6 +13,7 @@ import io.ktor.http.ParametersBuilder
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
 import io.ktor.http.takeFrom
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlin.random.Random
 import kotlin.time.ExperimentalTime
@@ -41,6 +42,7 @@ class SubsonicClient(
     private val cache: ResponseCache? = null,
     /** Where requests go; differs from the saved server URL when a local address is in use. */
     val baseUrl: String = credentials.serverUrl,
+    private val status: ServerStatus? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
@@ -81,16 +83,26 @@ class SubsonicClient(
 
     // POST sends parameters as a form (OpenSubsonic formPost) so long queues and comments fit.
     private suspend fun call(endpoint: String, params: Map<String, Any?> = emptyMap(), cached: Boolean = false, post: Boolean = false): Response {
-        val text = if (post) {
-            http.submitForm(url(endpoint), Parameters.build { appendParams(this, params) }) {
-                credentials.headers.forEach { (k, v) -> header(k, v) }
-            }.bodyAsText()
-        } else {
-            http.get(url(endpoint, params)) {
-                credentials.headers.forEach { (k, v) -> header(k, v) }
-            }.bodyAsText()
+        if (status?.offlineOnly?.value == true) throw OfflineException()
+        val text: String
+        val response: Response
+        try {
+            text = if (post) {
+                http.submitForm(url(endpoint), Parameters.build { appendParams(this, params) }) {
+                    credentials.headers.forEach { (k, v) -> header(k, v) }
+                }.bodyAsText()
+            } else {
+                http.get(url(endpoint, params)) {
+                    credentials.headers.forEach { (k, v) -> header(k, v) }
+                }.bodyAsText()
+            }
+            // A proxy's login page instead of JSON counts as unreachable too.
+            response = json.decodeFromString<Envelope>(text).response
+        } catch (e: Exception) {
+            if (e !is CancellationException) status?.onFailure?.invoke()
+            throw e
         }
-        val response = json.decodeFromString<Envelope>(text).response
+        status?.reached(true)
         if (response.status != "ok") throw SubsonicException(response.error?.message ?: "Server returned an error")
         if (cached) runCatching { cache?.write(cacheKey(endpoint, params), text) }
         return response

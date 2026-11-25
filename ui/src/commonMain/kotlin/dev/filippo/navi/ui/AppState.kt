@@ -51,8 +51,24 @@ class AppState(val core: NaviCore, val streamCache: StreamCache? = null) {
     var downloads by mutableStateOf(core.downloads.state.value)
         private set
 
+    /** Offline mode is on or the server can't be reached; only downloaded songs play. */
+    var offline by mutableStateOf(core.offline.value)
+        private set
+
     init {
         core.scope.launch { core.downloads.state.collect { downloads = it } }
+        core.scope.launch {
+            core.offline.collect { off ->
+                // Back online: pages showing saved copies load fresh.
+                if (offline && !off) libraryVersion++
+                offline = off
+            }
+        }
+    }
+
+    fun openDownloads() {
+        select(Tab.Library)
+        librarySection = LibrarySection.Downloads
     }
 
     /** False while the screen is off or the app is hidden; pauses UI tickers such as the ambient drift. */

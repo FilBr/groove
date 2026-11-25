@@ -1,5 +1,8 @@
 package dev.filippo.navi.ui
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -162,6 +165,28 @@ fun SongDownloadBadge(state: Float, accent: Color) {
                 }
             }
         }
+    }
+}
+
+/** Pill shown while offline: what still plays, and a way back online or to the downloads. */
+@Composable
+fun OfflineBanner(modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    if (!app.offline) return
+    val only by app.core.offlineOnly.collectAsState()
+    Row(
+        modifier.clip(RoundedCornerShape(50)).background(Color(0xFF1B1A21)).border(1.dp, Ink.stroke, RoundedCornerShape(50))
+            .clickable { if (only) app.core.setOfflineOnly(false) else app.openDownloads() }
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(Icons.Default.CloudOff, null, Modifier.size(16.dp), tint = Ink.secondary)
+        Text(
+            if (only) "Offline mode · only downloads play" else "Can't reach your server · playing downloads",
+            Modifier.weight(1f, fill = false), style = body(13.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (only) Text("Go online", style = body(13.sp, FontWeight.SemiBold, Color.White))
     }
 }
 

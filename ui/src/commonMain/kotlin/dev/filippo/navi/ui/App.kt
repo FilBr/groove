@@ -1,5 +1,6 @@
 package dev.filippo.navi.ui
 
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -150,6 +151,7 @@ private fun PhoneLayout(app: AppState, haze: HazeState) {
             }
         }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+            OfflineBanner(Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 10.dp).padding(bottom = 8.dp))
             SelectionBar(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp))
             MiniPlayer(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp))
             Box(
@@ -210,6 +212,8 @@ private fun WideLayout(app: AppState) {
                         Text(t.label, style = body(14.sp, if (on) FontWeight.SemiBold else FontWeight.Medium, if (on) Color.White else Ink.secondary))
                     }
                 }
+                Spacer(Modifier.weight(1f))
+                OfflineBanner()
             }
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = if (app.stack.size > 1) 40.dp else 0.dp, bottom = 24.dp)) {

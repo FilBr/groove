@@ -21,6 +21,7 @@ import dev.filippo.navi.player.RepeatMode
 import dev.filippo.navi.player.TrackVariant
 import dev.filippo.navi.player.withoutVariants
 import dev.filippo.navi.subsonic.Credentials
+import dev.filippo.navi.subsonic.ServerStatus
 import dev.filippo.navi.subsonic.Song
 import dev.filippo.navi.subsonic.SubsonicClient
 import io.ktor.client.HttpClient
@@ -130,13 +131,52 @@ class NaviCore(
         return homes.isEmpty() || wifi == null || wifi in homes
     }
 
+    private val serverStatus = ServerStatus().also { it.onFailure = { scope.launch { if (!checking) checkServer() } } }
+
+    private val _offlineOnly = MutableStateFlow(store.read("offlineOnly") == "1").also { serverStatus.offlineOnly.value = it.value }
+    /** Offline mode: no server requests; only downloads play and pages come from what's saved. */
+    val offlineOnly: StateFlow<Boolean> = _offlineOnly.asStateFlow()
+
+    /** Whether the last server request got an answer. */
+    val serverReachable: StateFlow<Boolean> = serverStatus.reachable
+
+    /** Offline mode is on or the server can't be reached: only downloaded songs play. */
+    val offline: StateFlow<Boolean> = combine(_offlineOnly, serverStatus.reachable) { only, reachable -> only || !reachable }
+        .stateIn(scope, SharingStarted.Eagerly, _offlineOnly.value)
+
+    fun setOfflineOnly(on: Boolean) {
+        store.write("offlineOnly", if (on) "1" else null)
+        serverStatus.offlineOnly.value = on
+        _offlineOnly.value = on
+        updateDownloadsAllowed()
+        if (!on) checkServer()
+    }
+
+    private var checkJob: Job? = null
+    private val checking get() = checkJob?.isActive == true
+
+    /** Two failed pings mark the server unreachable; then it's pinged every 20 s until it answers. */
+    private fun checkServer() {
+        checkJob?.cancel()
+        checkJob = scope.launch {
+            var misses = 0
+            while (!_offlineOnly.value) {
+                val c = client.value ?: break
+                val ok = runCatching { withTimeout(8_000) { SubsonicClient(http, c.credentials, null, c.baseUrl).ping() } }.isSuccess
+                if (ok) { serverStatus.reached(true); break }
+                if (++misses >= 2) serverStatus.reached(false)
+                delay(if (misses < 2) 3_000 else 20_000)
+            }
+        }
+    }
+
     private fun baseUrl(c: Credentials, local: Boolean) = _localServer.value.takeIf { local && it.isNotBlank() } ?: c.serverUrl
 
     // Reuses the client for unchanged credentials so screens don't reload twice at startup.
     private fun clientFor(c: Credentials?, local: Boolean): SubsonicClient? {
         if (c == null) return null
         val base = baseUrl(c, local)
-        return lastClient?.takeIf { it.credentials == c && it.baseUrl == base } ?: SubsonicClient(http, c, cache, base).also { lastClient = it }
+        return lastClient?.takeIf { it.credentials == c && it.baseUrl == base } ?: SubsonicClient(http, c, cache, base, serverStatus).also { lastClient = it }
     }
 
     val client: StateFlow<SubsonicClient?> = combine(_credentials, _usingLocal, _localServer) { c, local, _ -> clientFor(c, local) }
@@ -147,6 +187,7 @@ class NaviCore(
     /** Call when the network changes: re-checks whether the local address is reachable. */
     fun networkChanged() {
         probeLocal()
+        if (!serverStatus.reachable.value) checkServer()
         cast.refresh()
         downloads.retry()
     }
@@ -223,7 +264,10 @@ class NaviCore(
         updateDownloadsAllowed()
     }
 
-    private fun updateDownloadsAllowed() = downloads.setAllowed(!_downloadsWifiOnly.value || _metered.value != true)
+    private fun updateDownloadsAllowed() {
+        val wifi = _downloadsWifiOnly.value && _metered.value == true
+        downloads.setAllowed(!wifi && !_offlineOnly.value, forWifi = wifi)
+    }
 
     /** Speakers to play through: Music Assistant players, via Home Assistant. */
     val cast = CastManager(http, store, scope, engines, player, { client.value }, pullSession = {
@@ -348,6 +392,17 @@ class NaviCore(
                 saved = now
             }
         }
+        updateDownloadsAllowed()
+        scope.launch {
+            offline.drop(1).collect { off ->
+                if (off) {
+                    player.keepOnly { downloads.state.value.hasSong(it) }
+                    if (!_offlineOnly.value) checkServer()
+                } else {
+                    downloads.retry()
+                }
+            }
+        }
         restartContinuity()
         watchScrobbles()
         cast.refresh()
@@ -420,7 +475,18 @@ class NaviCore(
         if (target != null && c != null) c.command(target, command) else local()
     }
 
-    fun playSongs(songs: List<Song>, startIndex: Int = 0, shuffle: Boolean = false) {
+    fun playSongs(songs: List<Song>, startIndex: Int = 0, shuffle: Boolean = false) = play(songs, startIndex, shuffle)
+
+    private fun play(all: List<Song>, from: Int, shuffle: Boolean) {
+        var songs = all
+        var startIndex = from
+        // Offline, only downloaded songs can play: start at the first one from the chosen song on.
+        if (offline.value && remoteTarget() == null) {
+            val saved = downloads.state.value.songIds
+            val start = (from until all.size).firstOrNull { all[it].id in saved } ?: return
+            songs = all.filter { it.id in saved }
+            startIndex = songs.indexOf(all[start])
+        }
         if (songs.isEmpty()) return
         // Like Spotify: with shuffle on, the chosen song plays first and the rest follow in random order.
         if (!shuffle && !nowPlaying.value.shuffle) {

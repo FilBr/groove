@@ -201,12 +201,51 @@ private struct DownloadTile: View {
 }
 
 /// Settings rows for offline copies: space used, open the folder, remove all.
+/// Shown at the foot of the sidebar while offline: what still plays, and a way back online or to the downloads.
+struct OfflineBadge: View {
+    @Environment(AppModel.self) private var model
+    let compact: Bool
+    let openDownloads: () -> Void
+
+    var body: some View {
+        let title = model.offlineOnly ? "Offline mode" : "Can't reach server"
+        let detail = model.offlineOnly ? "Only downloads play. Click to go online." : "Playing downloads. Click to see them."
+        Button {
+            if model.offlineOnly { model.core.setOfflineOnly(on: false) } else { openDownloads() }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "icloud.slash").font(.system(size: 14, weight: .semibold))
+                if !compact {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title).font(.system(size: 12, weight: .semibold))
+                        Text(model.offlineOnly ? "Click to go online" : "Playing downloads").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.horizontal, compact ? 0 : 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity)
+            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(title). \(detail)")
+        .padding(.horizontal, 10)
+        .padding(.bottom, 10)
+    }
+}
+
 struct DownloadsSettings: View {
     @Environment(AppModel.self) private var model
     @State private var confirm = false
 
     var body: some View {
         let state = model.downloads
+        Toggle(isOn: Binding(get: { model.offlineOnly }, set: { model.core.setOfflineOnly(on: $0) })) {
+            Text("Offline mode")
+            Text("Plays only what's downloaded and makes no requests to your server.")
+        }
         LabeledContent("Downloads") {
             Text(state.collections.isEmpty ? "None" :
                 "\(state.collections.count) saved · \(ByteCountFormatter.string(fromByteCount: state.bytes, countStyle: .file))")

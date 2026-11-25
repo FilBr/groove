@@ -240,10 +240,10 @@ class Downloads internal constructor(
     }
 
     /** False holds new and in-flight songs (Wi-Fi only on a metered connection); true picks them up again. */
-    fun setAllowed(value: Boolean) {
+    fun setAllowed(value: Boolean, forWifi: Boolean = !value) {
+        _state.update { it.copy(waitingForWifi = forWifi) }
         if (allowed.value == value) return
         allowed.value = value
-        _state.update { it.copy(waitingForWifi = !value) }
         if (value) index.collections.forEach { enqueueMissing(it) }
     }
 

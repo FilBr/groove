@@ -1,5 +1,7 @@
 package dev.filippo.navi.ui
 
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -214,9 +216,11 @@ fun TrackRow(song: Song, index: Int, style: RowStyle, accent: Color, onClick: ()
     var menu by remember { mutableStateOf(false) }
     val selecting = app.selection.isNotEmpty()
     val selected = selecting && app.selection.any { it.id == song.id }
+    val unavailable by remember(song.id) { derivedStateOf { app.offline && !app.downloads.hasSong(song.id) } }
     Row(
         Modifier
             .fillMaxWidth()
+            .alpha(if (unavailable) 0.38f else 1f)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) accent.copy(alpha = 0.18f) else Color.Transparent)
             .combinedClickable(

@@ -65,7 +65,12 @@ struct Sidebar: View {
                 Color.black
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 12)
             })
+            if model.offline {
+                OfflineBadge(compact: compact) { select(.downloads) }
+                    .transition(.opacity)
+            }
         }
+        .animation(.easeOut(duration: 0.2), value: model.offline)
         .coordinateSpace(.named(Sidebar.space))
         .overlay(alignment: .topLeading) {
             if compact, let tip {

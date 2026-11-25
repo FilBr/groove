@@ -413,28 +413,33 @@ private fun PlaybackCard() {
 }
 
 @Composable
+private fun SettingSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = body(15.sp, FontWeight.Medium))
+            Text(detail, style = body(12.sp, color = Ink.secondary))
+        }
+        Switch(
+            checked, onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = Color.White, checkedThumbColor = Color.Black, uncheckedTrackColor = Ink.fill, uncheckedBorderColor = Ink.stroke, uncheckedThumbColor = Ink.secondary),
+        )
+    }
+}
+
+@Composable
 private fun DownloadsCard() {
     val core = LocalApp.current.core
     val downloads = core.downloads
     val state by downloads.state.collectAsState()
     val wifiOnly by core.downloadsWifiOnly.collectAsState()
     val metered by core.networkMetered.collectAsState()
+    val offlineOnly by core.offlineOnly.collectAsState()
     var confirm by remember { mutableStateOf(false) }
     SettingsCard("Storage", "Downloads", "Albums and playlists you download play from this device, with or without a connection.") {
         StatusLine(state.collections.isNotEmpty(), if (state.collections.isEmpty()) "Nothing downloaded" else "${plural(state.collections.size, "album or playlist", "albums and playlists")} · ${formatBytes(state.bytes)}")
         if (state.waitingForWifi && state.progress.values.any { !it.paused }) StatusLine(false, "Waiting for Wi-Fi")
-        if (metered != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Download on Wi-Fi only", style = body(15.sp, FontWeight.Medium))
-                    Text("Holds downloads on mobile data and metered hotspots.", style = body(12.sp, color = Ink.secondary))
-                }
-                Switch(
-                    wifiOnly, { core.setDownloadsWifiOnly(it) },
-                    colors = SwitchDefaults.colors(checkedTrackColor = Color.White, checkedThumbColor = Color.Black, uncheckedTrackColor = Ink.fill, uncheckedBorderColor = Ink.stroke, uncheckedThumbColor = Ink.secondary),
-                )
-            }
-        }
+        if (metered != null) SettingSwitch("Download on Wi-Fi only", "Holds downloads on mobile data and metered hotspots.", wifiOnly) { core.setDownloadsWifiOnly(it) }
+        SettingSwitch("Offline mode", "Plays only what's downloaded and makes no requests to your server.", offlineOnly) { core.setOfflineOnly(it) }
         val unfinished = state.progress.values
         if (unfinished.any { !it.paused }) OutlineButton("Pause all", Icons.Default.Pause) { downloads.pauseAll() }
         else if (unfinished.any { it.paused }) OutlineButton("Resume all", Icons.Default.PlayArrow) { downloads.resumeAll() }

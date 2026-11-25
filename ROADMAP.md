@@ -27,7 +27,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [ ] Ask whether scrolling now feels smooth on real pages
 
 - [x] Mac rail magnification was laggy and pushed icons off the top: now only the hovered item grows and takes real space, so rows below shift down and nothing leaves the view; no per-pointer-move redraws
-- [ ] **Check:** the rail hover feels right
+- [x] Rail hover checked: feels a lot better
 
 ### Android redesign (match the Mac identity)
 
@@ -137,7 +137,9 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Rolling cache of recently streamed tracks (size limit, LRU) — Android: media3 SimpleCache, 2 GB LRU keyed by song id, Settings → Storage shows usage + Clear
 - [ ] Check by hand that a replayed song comes from the Android cache (airplane mode)
 - [ ] Rolling cache on Mac (AVAssetResourceLoader or a local caching proxy) and desktop/VLC
-- [ ] Offline indicators and offline-only mode
+- [x] Offline play: core tracks whether the server answers (a failed request triggers two confirming pings, then a 20 s re-check), plus an "Offline mode" switch (Settings → Storage) that makes no server requests and holds downloads. While offline only downloaded songs play: Play starts at the next downloaded song, upcoming non-downloaded songs leave the queue, other tracks are dimmed. Indicator: pill above the mini player (phone), foot of the sidebar (Mac, desktop); tap to go online or open Downloads. Pages reload when back online. Covered by `ServerStatusTest`
+- [ ] **Check:** airplane mode and Offline mode on the phone and the Mac (indicator, dimmed tracks, downloads play, back online reloads)
+- [ ] Offline: queue scrobbles made while offline and send them when back online
 
 ### Discovery (lean on SoulSync)
 

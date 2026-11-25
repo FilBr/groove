@@ -85,6 +85,9 @@ final class AppModel {
     private(set) var toast: String?
     /// Albums and playlists saved for offline listening.
     var downloads: DownloadsState
+    /// Offline mode is on or the server can't be reached; only downloaded songs play.
+    private(set) var offline = false
+    private(set) var offlineOnly = false
     /// Percent received of songs downloading now, in 5% steps, kept apart so chunk updates only touch views that show progress.
     var downloadActive: [String: Int] = [:]
 
@@ -197,6 +200,13 @@ final class AppModel {
                 if !homeWifi.isEmpty { wifi.requestAccess() }
             },
             watch(core.usingLocal) { [unowned self] (b: KotlinBoolean?) in usingLocal = b?.boolValue ?? false },
+            watch(core.offline) { [unowned self] (b: KotlinBoolean?) in
+                let now = b?.boolValue ?? false
+                // Back online: pages showing saved copies load fresh.
+                if offline && !now { libraryVersion += 1 }
+                if now != offline { offline = now }
+            },
+            watch(core.offlineOnly) { [unowned self] (b: KotlinBoolean?) in offlineOnly = b?.boolValue ?? false },
             watch(core.continuity) { [unowned self] (c: Continuity?) in bindHub(c) },
             watch(core.cast.targets) { [unowned self] (t: [CastTarget]?) in castTargets = t ?? [] },
             watch(core.cast.allTargets) { [unowned self] (t: [CastTarget]?) in allSpeakers = t ?? [] },

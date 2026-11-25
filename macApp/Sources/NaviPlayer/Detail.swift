@@ -59,7 +59,7 @@ struct TrackList: View {
                     },
                     count: songs.count
                 ) { model.play(songs, at: i) }
-                .opacity(dragFrom.map { moving($0).contains(i) } == true ? 0.4 : 1)
+                .opacity(dragFrom.map { moving($0).contains(i) } == true || (model.offline && !model.downloads.hasSong(id: song.id)) ? 0.4 : 1)
             }
         }
         .overlay(alignment: .topLeading) {
