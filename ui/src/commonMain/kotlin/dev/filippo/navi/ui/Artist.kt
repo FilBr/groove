@@ -57,7 +57,10 @@ private enum class ReleaseKind(val label: String) {
 fun ArtistScreen(id: String) {
     val app = LocalApp.current
     val client = LocalClient.current
-    val artist by load(client, id, app.libraryVersion, cached = { client.cachedArtist(id) }) { client.artist(id) }
+    val artist by load(client, id, app.libraryVersion, cached = {
+        // Offline, only the downloaded albums can play.
+        if (app.offline) app.core.downloads.artist(id) ?: client.cachedArtist(id) else client.cachedArtist(id) ?: app.core.downloads.artist(id)
+    }) { client.artist(id) }
     Loaded(artist) { ArtistPage(it) }
 }
 

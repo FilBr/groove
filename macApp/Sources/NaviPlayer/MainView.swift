@@ -2,7 +2,7 @@ import NaviCore
 import SwiftUI
 
 enum SidebarItem: Hashable {
-    case home, albums, artists, playlists, downloads
+    case home, albums, artists, playlists
     case playlist(String)
 }
 
@@ -239,10 +239,9 @@ struct MainView: View {
         } else {
             switch selection {
             case .home: HomeView(client: client)
-            case .albums: AlbumsView(client: client)
-            case .artists: ArtistsView(client: client)
-            case .playlists: PlaylistsView(client: client)
-            case .downloads: DownloadsView()
+            case .albums: if model.showDownloaded { DownloadedLibrary(kind: .albums) } else { AlbumsView(client: client) }
+            case .artists: if model.showDownloaded { DownloadedLibrary(kind: .artists) } else { ArtistsView(client: client) }
+            case .playlists: if model.showDownloaded { DownloadedLibrary(kind: .playlists) } else { PlaylistsView(client: client) }
             case .playlist(let id): PlaylistView(client: client, id: id).id(id)
             }
         }
@@ -263,6 +262,10 @@ extension View {
 }
 
 /// Runs an async load keyed on `id` and shows a spinner or error until it finishes.
+struct OfflineError: LocalizedError {
+    var errorDescription: String? { "You're offline. What you've downloaded is on Home and in the Library." }
+}
+
 struct Loading<T, Content: View>: View {
     @Environment(AppModel.self) private var model
     let id: String
@@ -276,13 +279,20 @@ struct Loading<T, Content: View>: View {
         Group {
             switch result {
             case nil: ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .failure(let error as OfflineError):
+                ContentUnavailableView("Not Downloaded", systemImage: "icloud.slash", description: Text(error.localizedDescription))
             case .failure(let error):
                 ContentUnavailableView("Couldn't Load", systemImage: "exclamationmark.triangle",
                                        description: Text(error.localizedDescription))
             case .success(let value): content(value)
             }
         }
-        .task(id: "\(id)|\(model.libraryVersion)") {
+        .task(id: "\(id)|\(model.libraryVersion)|\(model.offline)") {
+            // Offline, only saved copies show; going back online loads again.
+            if model.offline {
+                if let stale = cached() { result = .success(stale) } else if case .success = result {} else { result = .failure(OfflineError()) }
+                return
+            }
             if loadedId == id, case .success = result {
                 if let fresh = try? await load(), !Task.isCancelled { result = .success(fresh) }
                 return

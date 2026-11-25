@@ -49,6 +49,10 @@ class DownloadsIT {
             again.enable(dir.path)
             withTimeout(10_000) { again.state.first { it.isSaved(album.id) && it.songIds.size == album.song.size } }
 
+            // The Library's Downloaded filter groups saved songs by album and artist.
+            assertTrue(downloads.albums().any { it.id == album.id }, "album missing from albums()")
+            album.artistId?.let { assertTrue(downloads.artist(it)?.album?.any { a -> a.id == album.id } == true, "artist() missing the album") }
+
             // Pausing keeps what's saved; removing a song's file and resuming fetches it again.
             downloads.pause(album.id)
             withTimeout(10_000) { downloads.state.first { it.collection(album.id)?.paused == true } }

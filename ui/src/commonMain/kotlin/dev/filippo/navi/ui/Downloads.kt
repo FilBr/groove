@@ -216,13 +216,6 @@ fun ChoiceDialog(title: String, message: String, onDismiss: () -> Unit, vararg c
     }
 }
 
-fun LazyGridScope.downloadItems(collections: List<DownloadedCollection>) {
-    if (collections.isEmpty()) {
-        item(span = { GridItemSpan(maxLineSpan) }) { EmptyState("No downloads yet", "Use the download button on an album or playlist to listen without a connection.") }
-    }
-    items(collections, key = { it.id }) { DownloadTile(it) }
-}
-
 @Composable
 fun DownloadTile(c: DownloadedCollection, modifier: Modifier = Modifier) {
     val app = LocalApp.current

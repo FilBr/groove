@@ -1,5 +1,7 @@
 package dev.filippo.navi.ui
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -36,7 +38,6 @@ fun LibraryScreen() {
         LibrarySection.Albums -> AlbumsGrid()
         LibrarySection.Artists -> ArtistsGrid()
         LibrarySection.Playlists -> PlaylistsGrid()
-        LibrarySection.Downloads -> DownloadsGrid()
     }
 }
 
@@ -47,10 +48,13 @@ private fun LibraryGrid(content: LazyGridScope.() -> Unit) {
     TileGrid(header = {
         androidx.compose.foundation.layout.Column {
             PageHeader("Your collection", "Library", Modifier.padding(top = 24.dp))
-            Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LibrarySection.entries.forEach { s ->
                     FilterChip(s.label, app.librarySection == s) { app.librarySection = s }
                 }
+                Spacer(Modifier.weight(1f))
+                // Offline it stays on: nothing else can play.
+                FilterChip("Downloaded", app.showDownloaded) { if (!app.offline) app.downloadedOnly = !app.downloadedOnly }
             }
         }
     }, content = content)
@@ -80,8 +84,27 @@ fun TileGrid(header: @Composable () -> Unit, content: LazyGridScope.() -> Unit) 
 
 @Composable
 private fun AlbumsGrid() {
+    val app = LocalApp.current
+    if (app.showDownloaded) {
+        val albums = rememberDownloaded { albums() }
+        return LibraryGrid {
+            if (albums.isEmpty()) noDownloads("albums")
+            items(albums, key = { it.id }) { AlbumTile(it) }
+        }
+    }
     val albums = rememberPagedAlbums("alphabeticalByName")
     LibraryGrid { pagedAlbumItems(albums) }
+}
+
+/** Recomputed from the downloads index whenever a song is saved or removed. */
+@Composable
+private fun <T> rememberDownloaded(pick: dev.filippo.navi.downloads.Downloads.() -> List<T>): List<T> {
+    val app = LocalApp.current
+    return remember(app.downloads.songIds, app.downloads.collections) { app.core.downloads.pick() }
+}
+
+private fun LazyGridScope.noDownloads(what: String) = item(span = { GridItemSpan(maxLineSpan) }) {
+    EmptyState("No downloaded $what", "Use the download button on an album or playlist to listen without a connection.")
 }
 
 /** All albums of a home shelf (Recently Added, Most Played, ...) as a paged grid. */
@@ -140,6 +163,15 @@ fun LazyGridScope.pagedAlbumItems(paged: PagedAlbums) {
 private fun ArtistsGrid() {
     val app = LocalApp.current
     val client = LocalClient.current
+    if (app.showDownloaded) {
+        // Real artist pictures when the full list was saved before.
+        val pictures = remember(client) { client.cachedArtists().orEmpty().associate { it.id to it.coverArt } }
+        val artists = rememberDownloaded { artists() }.map { it.copy(coverArt = pictures[it.id]) }
+        return LibraryGrid {
+            if (artists.isEmpty()) noDownloads("artists")
+            items(artists, key = { it.id }) { ArtistTile(it) }
+        }
+    }
     val artists by load(client, app.libraryVersion, cached = { client.cachedArtists() }) { client.artists() }
     LibraryGrid {
         when (val a = artists) {
@@ -150,17 +182,18 @@ private fun ArtistsGrid() {
     }
 }
 
-@Composable
-private fun DownloadsGrid() {
-    val app = LocalApp.current
-    val collections by remember { derivedStateOf { app.downloads.collections } }
-    LibraryGrid { downloadItems(collections) }
-}
 
 @Composable
 private fun PlaylistsGrid() {
     val app = LocalApp.current
     val client = LocalClient.current
+    if (app.showDownloaded) {
+        val playlists = rememberDownloaded { playlists() }
+        return LibraryGrid {
+            if (playlists.isEmpty()) noDownloads("playlists")
+            items(playlists, key = { it.id }) { PlaylistTile(it) }
+        }
+    }
     val playlists by load(client, app.libraryVersion, cached = { client.cachedPlaylists() }) { client.playlists() }
     LibraryGrid {
         when (val p = playlists) {

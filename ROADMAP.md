@@ -139,7 +139,9 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [ ] Rolling cache on Mac (AVAssetResourceLoader or a local caching proxy) and desktop/VLC
 - [x] Offline play: core tracks whether the server answers (a failed request triggers two confirming pings, then a 20 s re-check), plus an "Offline mode" switch (Settings → Storage) that makes no server requests and holds downloads. While offline only downloaded songs play: Play starts at the next downloaded song, upcoming non-downloaded songs leave the queue, other tracks are dimmed. Indicator: pill above the mini player (phone), foot of the sidebar (Mac, desktop); tap to go online or open Downloads. Pages reload when back online. Covered by `ServerStatusTest`
 - [x] Offline Home shows what plays: "Downloaded playlists" and "Downloaded albums" shelves instead of server shelves, Shuffle plays downloads. Android/desktop pages skip server requests while offline (saved copies only, "Not downloaded" otherwise) and reload when back online
-- [ ] Mac: other pages (Albums, Artists, Search) still try the server while it's unreachable; make them show saved copies only, like Android
+- [x] Library: no separate Downloads tab/sidebar item; a "Downloaded" filter on Albums, Artists and Playlists (always on while offline). Albums include ones with songs downloaded through playlists; artists come from album artists; album/artist pages open offline from the downloads index. Covered by `DownloadsIT`
+- [x] Mac pages (album, artist, playlist, artists, playlists) skip the server while offline and show saved copies or "Not Downloaded"
+- [ ] Search while offline: search downloaded songs locally instead of the server
 - [ ] **Check:** airplane mode and Offline mode on the phone and the Mac (indicator, dimmed tracks, downloads play, back online reloads)
 - [ ] Offline: queue scrobbles made while offline and send them when back online
 

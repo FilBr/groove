@@ -2,11 +2,15 @@ import NaviCore
 import SwiftUI
 
 struct ArtistView: View {
+    @Environment(AppModel.self) private var model
     let client: SubsonicClient
     let id: String
 
     var body: some View {
-        Loading(id: id, cached: { client.cachedArtist(id: id) }, load: { try await client.artist(id: id) }) { artist in
+        // Offline, only the downloaded albums can play.
+        Loading(id: id, cached: {
+            model.offline ? model.core.downloads.artist(id: id) ?? client.cachedArtist(id: id) : client.cachedArtist(id: id) ?? model.core.downloads.artist(id: id)
+        }, load: { try await client.artist(id: id) }) { artist in
             ArtistPage(client: client, artist: artist)
         }
     }

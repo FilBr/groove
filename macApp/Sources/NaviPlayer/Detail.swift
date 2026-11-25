@@ -587,7 +587,7 @@ struct AlbumView: View {
     let id: String
 
     var body: some View {
-        Loading(id: id, cached: { client.cachedAlbum(id: id) }, load: {
+        Loading(id: id, cached: { client.cachedAlbum(id: id) ?? model.core.downloads.album(id: id) }, load: {
             let album = try await client.album(id: id)
             model.core.downloads.syncAlbum(album: album)
             return album
@@ -626,7 +626,7 @@ struct PlaylistView: View {
     let id: String
 
     var body: some View {
-        Loading(id: id, cached: { client.cachedPlaylist(id: id) }, load: {
+        Loading(id: id, cached: { client.cachedPlaylist(id: id) ?? model.core.downloads.playlist(id: id) }, load: {
             let playlist = try await client.playlist(id: id)
             model.core.downloads.syncPlaylist(playlist: playlist)
             return playlist

@@ -25,7 +25,6 @@ struct Sidebar: View {
                     row("Albums", icon: "square.stack", item: .albums)
                     row("Artists", icon: "music.mic", item: .artists)
                     row("Playlists", icon: "music.note.list", item: .playlists)
-                    row("Downloads", icon: "arrow.down.circle", item: .downloads)
 
                     if !playlists.isEmpty {
                         Button { withAnimation(.snappy) { playlistsExpanded.toggle() } } label: {
@@ -66,7 +65,7 @@ struct Sidebar: View {
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 12)
             })
             if model.offline {
-                OfflineBadge(compact: compact) { select(.downloads) }
+                OfflineBadge(compact: compact) { select(.albums) }
                     .transition(.opacity)
             }
         }

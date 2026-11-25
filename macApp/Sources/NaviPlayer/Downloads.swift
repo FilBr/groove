@@ -137,26 +137,64 @@ struct SongDownloadBadge: View {
     }
 }
 
-struct DownloadsView: View {
+/// Header pill that limits the Library to what's downloaded; stuck on while offline.
+struct DownloadedToggle: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let state = model.downloads
-        if state.collections.isEmpty {
-            ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
-                                   description: Text("Use Download on an album or playlist to listen without a connection."))
-        } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    PageHeader(kicker: "Library", title: "Downloads") {
-                        Text(ByteCountFormatter.string(fromByteCount: state.bytes, countStyle: .file))
-                            .font(.system(size: 13)).foregroundStyle(.secondary)
-                    }
-                    TileRows(items: state.collections) { DownloadTile(collection: $0, hovered: $1) }
-                }
-                .padding(Metrics.pagePadding)
-            }
+        let on = model.showDownloaded
+        Button { model.downloadedOnly.toggle() } label: {
+            Label("Downloaded", systemImage: "arrow.down.circle\(on ? ".fill" : "")")
+                .font(.system(size: 13, weight: .semibold))
+                .padding(.horizontal, 14)
+                .frame(height: 32)
+                .foregroundStyle(on ? .black : .white)
+                .background(Capsule().fill(on ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.1))))
+                .overlay(Capsule().strokeBorder(.white.opacity(on ? 0 : 0.15)))
+                .contentShape(Capsule())
         }
+        .buttonStyle(.plain)
+        .disabled(model.offline)
+        .help(model.offline ? "Offline: only downloads are shown" : on ? "Show everything" : "Show only downloads")
+    }
+}
+
+/// Albums, artists or playlists that are downloaded, rebuilt from the downloads index.
+struct DownloadedLibrary: View {
+    enum Kind { case albums, artists, playlists }
+    @Environment(AppModel.self) private var model
+    let kind: Kind
+
+    var body: some View {
+        // Read so the page refreshes as songs are saved or removed.
+        let _ = (model.downloads.songIds, model.downloads.collections)
+        let downloads = model.core.downloads
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                switch kind {
+                case .albums:
+                    let albums = downloads.albums()
+                    PageHeader(kicker: "Library · Downloaded", title: "Albums") { DownloadedToggle() }
+                    if albums.isEmpty { empty("Albums") } else { TileRows(items: albums) { AlbumTile(album: $0, hovered: $1) } }
+                case .artists:
+                    let pictures = model.client.map { c in Dictionary((c.cachedArtists() ?? []).map { ($0.id, $0.coverArt) }, uniquingKeysWith: { a, _ in a }) } ?? [:]
+                    let artists = downloads.artists().map { a in Artist(id: a.id, name: a.name, albumCount: a.albumCount, coverArt: pictures[a.id] ?? nil, musicBrainzId: nil) }
+                    PageHeader(kicker: "Library · Downloaded", title: "Artists") { DownloadedToggle() }
+                    if artists.isEmpty { empty("Artists") } else { TileRows(items: artists, minWidth: 150) { ArtistTile(artist: $0, hovered: $1) } }
+                case .playlists:
+                    let playlists = downloads.playlists()
+                    PageHeader(kicker: "Library · Downloaded", title: "Playlists") { DownloadedToggle() }
+                    if playlists.isEmpty { empty("Playlists") } else { TileRows(items: playlists) { PlaylistTile(playlist: $0, hovered: $1) } }
+                }
+            }
+            .padding(Metrics.pagePadding)
+        }
+    }
+
+    private func empty(_ what: String) -> some View {
+        ContentUnavailableView("No Downloaded \(what)", systemImage: "arrow.down.circle",
+                               description: Text("Use Download on an album or playlist to listen without a connection."))
+            .padding(.top, 40)
     }
 }
 

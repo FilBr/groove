@@ -1,5 +1,9 @@
 package dev.filippo.navi.downloads
 
+import dev.filippo.navi.subsonic.Playlist
+import dev.filippo.navi.subsonic.ArtistDetail
+import dev.filippo.navi.subsonic.Artist
+import dev.filippo.navi.subsonic.Album
 import dev.filippo.navi.subsonic.AlbumDetail
 import dev.filippo.navi.subsonic.PlaylistDetail
 import dev.filippo.navi.subsonic.Song
@@ -165,9 +169,49 @@ class Downloads internal constructor(
     fun allSongs(): List<Song> = index.collections.sortedByDescending { it.addedAt }
         .flatMap { it.songIds }.distinct().filter { it in index.files }.mapNotNull { index.songs[it] }
 
-    /** A saved album rebuilt from the stored copy, for showing it offline. */
-    fun album(id: String): AlbumDetail? = index.collections.firstOrNull { it.id == id && it.isAlbum }?.let {
-        AlbumDetail(it.id, it.name, it.artist, it.artistId, it.coverArt, song = songs(id))
+    /** A saved album, or one with songs downloaded through playlists, rebuilt from the stored copy. */
+    fun album(id: String): AlbumDetail? {
+        index.collections.firstOrNull { it.id == id && it.isAlbum }?.let {
+            return AlbumDetail(it.id, it.name, it.artist, it.artistId, it.coverArt, song = songs(id))
+        }
+        val songs = downloadedSongs().filter { it.albumId == id }.ifEmpty { return null }
+            .sortedWith(compareBy({ it.discNumber ?: 1 }, { it.track ?: 0 }))
+        val a = albumOf(id, songs)
+        return AlbumDetail(a.id, a.name, a.artist, a.artistId, a.coverArt, a.year, songs)
+    }
+
+    /** Albums saved whole (even before their songs arrive) or with any song downloaded, by name. */
+    fun albums(): List<Album> {
+        val result = linkedMapOf<String, Album>()
+        index.collections.filter { it.isAlbum }.forEach { result[it.id] = Album(it.id, it.name, it.artist, it.artistId, it.coverArt, it.songIds.size) }
+        downloadedSongs().filter { it.albumId != null }.groupBy { it.albumId!! }.forEach { (id, songs) ->
+            if (id !in result) result[id] = albumOf(id, songs)
+        }
+        return result.values.sortedBy { it.name.lowercase() }
+    }
+
+    /** Album artists of [albums], by name. */
+    fun artists(): List<Artist> = albums().filter { it.artistId != null }.groupBy { it.artistId!! }
+        .map { (id, albums) -> Artist(id, albums.first().artist ?: "Unknown artist", albums.size) }
+        .sortedBy { it.name.lowercase() }
+
+    fun artist(id: String): ArtistDetail? {
+        val albums = albums().filter { it.artistId == id }.ifEmpty { return null }
+        return ArtistDetail(id, albums.first().artist ?: "Unknown artist", albumCount = albums.size, album = albums)
+    }
+
+    /** Saved playlists, newest first. */
+    fun playlists(): List<Playlist> = index.collections.filter { !it.isAlbum }.sortedByDescending { it.addedAt }
+        .map { Playlist(it.id, it.name, it.songIds.size, it.coverArt) }
+
+    private fun downloadedSongs(): List<Song> = index.files.keys.mapNotNull { index.songs[it] }
+
+    private fun albumOf(id: String, songs: List<Song>): Album {
+        val s = songs.first()
+        val albumArtist = s.displayAlbumArtist ?: s.artist
+        // A track's own artist id only stands for the album artist when the names match.
+        val artistId = s.artistId.takeIf { s.displayAlbumArtist == null || s.displayAlbumArtist == s.artist }
+        return Album(id, s.album ?: "Unknown album", albumArtist, artistId, s.coverArt, songs.size, s.year)
     }
 
     fun playlist(id: String): PlaylistDetail? = index.collections.firstOrNull { it.id == id && !it.isAlbum }?.let {

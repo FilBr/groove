@@ -414,7 +414,7 @@ struct AlbumsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                PageHeader(kicker: kicker, title: title)
+                PageHeader(kicker: kicker, title: title) { if kicker == "Library" { DownloadedToggle() } }
                 TileRows(items: albums) { album, hover in
                     AlbumTile(album: album, hovered: hover).onAppear { if album.id == prefetchId { loadMore() } }
                 }
@@ -461,7 +461,7 @@ struct ArtistsView: View {
         Loading(id: "artists", cached: { client.cachedArtists() }, load: { try await client.artists() }) { artists in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    PageHeader(kicker: "Library · \(artists.count) artists", title: "Artists")
+                    PageHeader(kicker: "Library · \(artists.count) artists", title: "Artists") { DownloadedToggle() }
                     TileRows(items: artists, minWidth: 150) { ArtistTile(artist: $0, hovered: $1) }
                 }
                 .padding(Metrics.pagePadding)
@@ -480,7 +480,7 @@ struct PlaylistsView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
-                        PageHeader(kicker: "Library", title: "Playlists")
+                        PageHeader(kicker: "Library", title: "Playlists") { DownloadedToggle() }
                         TileRows(items: playlists) { PlaylistTile(playlist: $0, hovered: $1) }
                     }
                     .padding(Metrics.pagePadding)

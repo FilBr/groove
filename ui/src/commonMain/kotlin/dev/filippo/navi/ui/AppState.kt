@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 
 enum class Tab(val label: String) { Home("Home"), Search("Search"), Library("Library"), Settings("Settings") }
 
-enum class LibrarySection(val label: String) { Albums("Albums"), Artists("Artists"), Playlists("Playlists"), Downloads("Downloads") }
+enum class LibrarySection(val label: String) { Albums("Albums"), Artists("Artists"), Playlists("Playlists") }
 
 sealed interface Screen {
     data class Root(val tab: Tab) : Screen
@@ -66,9 +66,14 @@ class AppState(val core: NaviCore, val streamCache: StreamCache? = null) {
         }
     }
 
+    /** Library shows only downloaded albums, artists and playlists; always on while offline. */
+    var downloadedOnly by mutableStateOf(false)
+
+    val showDownloaded: Boolean get() = downloadedOnly || offline
+
     fun openDownloads() {
         select(Tab.Library)
-        librarySection = LibrarySection.Downloads
+        downloadedOnly = true
     }
 
     /** False while the screen is off or the app is hidden; pauses UI tickers such as the ambient drift. */

@@ -88,6 +88,9 @@ final class AppModel {
     /// Offline mode is on or the server can't be reached; only downloaded songs play.
     private(set) var offline = false
     private(set) var offlineOnly = false
+    /// Library shows only downloaded albums, artists and playlists; always on while offline.
+    var downloadedOnly = false
+    var showDownloaded: Bool { downloadedOnly || offline }
     /// Percent received of songs downloading now, in 5% steps, kept apart so chunk updates only touch views that show progress.
     var downloadActive: [String: Int] = [:]
 
