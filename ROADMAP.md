@@ -45,7 +45,13 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [ ] **Check:** rotate the phone: tabs on the left, Now Playing side by side, nothing hidden behind the camera cutout or navigation bar
 - [x] Show the playback device on the lock screen / media notification: "Artist · On Living Room" for cast speakers as well as other Groove devices (before, only other Groove devices)
 - [ ] **Check:** cast to the Living Room and look at the lock screen
-- [ ] Optional: put Groove devices and speakers in Android's media output switcher (MediaRoute2ProviderService, as Spotify does) so the device chip shows them natively and you can switch from there
+- [x] Groove devices and speakers in Android's media output switcher (`GrooveRouteService`, an androidx MediaRouteProviderService exposed as MediaRoute2ProviderService, plus `MediaTransferReceiver` and output switcher params): picking one casts / hands off, "This phone" brings it back, the speaker's volume follows the system slider; switching inside the app selects the matching route so the chip stays right
+- [x] Verified: the output chip lists speakers and Groove devices; speaker ↔ phone is instant
+- [x] Fix: picking a device made the others vanish from the switcher (now a dynamic session listing every other device as transferable; switching device → device happens within the session)
+- [x] Fix: MacBook → Living Room left the Mac playing a few seconds (it checked for commands every 5 s). The open output picker, and the minute after a switch made there, now count as using the app (other devices check every second); a device playing while others are online checks every 2 s instead of 5
+- [x] Fix: the output chip kept saying the phone's "Speaker" after picking the MacBook. SystemUI names the chip from the media session, so while playing elsewhere the session now reports remote playback tied to the system routing session (`DeviceInfo.routingControllerId`). In-app switches move the system session through the framework `MediaRouter2` (`SystemRoutes`; the androidx router doesn't see the app's own routes), waiting 8 s after a pick in the system picker so they don't fight
+- [x] Fix: pulling playback from another device (to this phone or a speaker) overlapped both for a moment. Now "release" goes first, the new device waits until the old one reports paused (checked every 250 ms, up to 3 s) and starts where it actually stopped: a short gap instead of an overlap
+- [x] Verified: phone → MacBook → Living Room → phone without overlap; the chip names the device each time, also after switching inside the app
 
 - Note: the `ui` module doesn't compile until App.kt/AppState.kt are rewritten
 

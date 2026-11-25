@@ -2,6 +2,7 @@ package dev.filippo.groove.android
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.media3.session.CommandButton
 import androidx.media3.session.SessionCommand
@@ -11,6 +12,15 @@ import com.google.common.util.concurrent.ListenableFuture
 import dev.filippo.groove.NowPlaying
 import dev.filippo.groove.player.RepeatMode
 import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.mediarouter.media.MediaRouteSelector
+import androidx.mediarouter.media.MediaRouter
+import androidx.mediarouter.media.MediaRouterParams
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -21,10 +31,18 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import androidx.media3.session.MediaSessionService
 
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalCoroutinesApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private val scope = MainScope()
+    private var router: MediaRouter? = null
+    private val routerCallback = object : MediaRouter.Callback() {
+        override fun onRouteAdded(router: MediaRouter, route: MediaRouter.RouteInfo) = syncRoute()
+        override fun onRouteChanged(router: MediaRouter, route: MediaRouter.RouteInfo) = syncRoute()
+    }
+    private var routeSync: Job? = null
+    private var systemRoutes: SystemRoutes? = null
+    private var player: ConnectPlayer? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -33,7 +51,9 @@ class PlaybackService : MediaSessionService() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, ConnectPlayer(core, scope))
+        val player = ConnectPlayer(core, scope) { systemRoutes?.controllerId() }.also { this.player = it }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) systemRoutes = SystemRoutes(this) { player.refreshDevice() }
+        session = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo) =
@@ -53,10 +73,28 @@ class PlaybackService : MediaSessionService() {
                 }
             })
             .build()
+        router = MediaRouter.getInstance(this).also {
+            it.setRouterParams(MediaRouterParams.Builder().setOutputSwitcherEnabled(true).setTransferToLocalEnabled(true).build())
+            it.addCallback(MediaRouteSelector.Builder().addControlCategory(GrooveRoutes.CATEGORY).build(), routerCallback, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
+        }
+        scope.launch {
+            val activeDevice = core.continuity.flatMapLatest { it?.activeDeviceId ?: flowOf(null) }
+            combine(core.cast.active, activeDevice) { _, _ -> }.collect { syncRoute() }
+        }
         scope.launch {
             core.nowPlaying.map { it.shuffle to it.repeat }.distinctUntilChanged().drop(1).collect {
                 session?.setMediaButtonPreferences(buttons(core.nowPlaying.value))
             }
+        }
+    }
+
+    /** Moves the system session to where music plays now (after switching inside the app); waits out a switch made in the system picker. */
+    private fun syncRoute() {
+        routeSync?.cancel()
+        routeSync = scope.launch {
+            delay(maxOf(1_500L, GrooveRoutes.pickedAt + 8_000 - System.currentTimeMillis()))
+            val core = (application as GrooveApplication).app.core
+            systemRoutes?.select(GrooveRoutes.current(core))
         }
     }
 
@@ -86,6 +124,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        router?.removeCallback(routerCallback)
+        systemRoutes?.release()
         session?.player?.release()
         session?.release()
         session = null

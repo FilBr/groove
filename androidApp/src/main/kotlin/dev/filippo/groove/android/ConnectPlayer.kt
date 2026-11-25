@@ -24,7 +24,11 @@ private const val STEP = 2
 
 /** What the media session shows: the session on whichever device is playing, controlled through [GrooveCore]. */
 @UnstableApi
-class ConnectPlayer(private val core: GrooveCore, scope: CoroutineScope) : SimpleBasePlayer(Looper.getMainLooper()) {
+class ConnectPlayer(
+    private val core: GrooveCore,
+    scope: CoroutineScope,
+    private val routingControllerId: () -> String?,
+) : SimpleBasePlayer(Looper.getMainLooper()) {
     private var items: List<MediaItemData> = emptyList()
     private var itemsKey: Pair<List<Song>, String?>? = null
 
@@ -45,6 +49,9 @@ class ConnectPlayer(private val core: GrooveCore, scope: CoroutineScope) : Simpl
             }
         }
     }
+    /** Re-reads the system output session, e.g. after a switch in the output picker. */
+    fun refreshDevice() = invalidateState()
+
     private val speakerJob: Job = scope.launch {
         combine(core.cast.active, core.cast.volume) { target, volume -> target to volume }.collect { invalidateState() }
     }
@@ -69,9 +76,12 @@ class ConnectPlayer(private val core: GrooveCore, scope: CoroutineScope) : Simpl
         val n = core.nowPlaying.value
         val steps = speakerSteps()
         val builder = State.Builder().setAvailableCommands(if (steps != null) speakerCommands else commands)
-        if (steps != null) {
-            builder.setDeviceInfo(DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMinVolume(0).setMaxVolume(100 / STEP).build())
-                .setDeviceVolume(steps)
+        if (device(n) != null) {
+            // Remote, tied to the system output session, so the output chip names the speaker or device.
+            val info = DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setRoutingControllerId(routingControllerId())
+            if (steps != null) info.setMinVolume(0).setMaxVolume(100 / STEP)
+            builder.setDeviceInfo(info.build())
+            if (steps != null) builder.setDeviceVolume(steps)
         }
         if (n.queue.isEmpty() || n.index !in n.queue.indices) return builder.setPlaybackState(STATE_IDLE).build()
         return builder

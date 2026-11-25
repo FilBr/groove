@@ -430,6 +430,33 @@ class GrooveCore(
         get() = focusedFlow.value
         set(value) { focusedFlow.value = value }
 
+    private val pickerFlow = MutableStateFlow(false)
+    private var pickerOpen = false
+    private var pickerLinger: Job? = null
+
+    /** The system output picker (Android) opened or closed: counts as using the app, so other devices follow commands quickly. */
+    fun outputPicker(open: Boolean) {
+        pickerOpen = open
+        if (open) {
+            pickerLinger?.cancel()
+            pickerFlow.value = true
+        } else lingerPicker()
+    }
+
+    /** A device was picked in the system output picker: keeps the fast pace a while for the next switch. */
+    fun outputSwitched() {
+        pickerFlow.value = true
+        if (!pickerOpen) lingerPicker()
+    }
+
+    private fun lingerPicker() {
+        pickerLinger?.cancel()
+        pickerLinger = scope.launch { delay(60_000); pickerFlow.value = false }
+    }
+
+    private val continuityForeground = combine(foregroundFlow, pickerFlow) { fg, p -> fg || p }.stateIn(scope, SharingStarted.Eagerly, true)
+    private val continuityFocus = combine(focusedFlow, foregroundFlow, pickerFlow) { f, fg, p -> (f && fg) || p }.stateIn(scope, SharingStarted.Eagerly, true)
+
     private val castingTo: StateFlow<String?> = cast.active.map { it?.name }.stateIn(scope, SharingStarted.Eagerly, null)
 
     private val remoteInfo = _continuity.flatMapLatest { c ->
@@ -611,7 +638,7 @@ class GrooveCore(
         val hub = _hub.value
         if (_credentials.value == null) return
         if (hub.url.isBlank() || hub.token.isBlank()) {
-            _continuity.value = ServerContinuity(scope, player, queueMemory, { client.value }, store, deviceId, hub.deviceName, platform, foregroundFlow, focusedFlow, castingTo)
+            _continuity.value = ServerContinuity(scope, player, queueMemory, { client.value }, store, deviceId, hub.deviceName, platform, continuityForeground, continuityFocus, castingTo)
                 .also { it.start() }
             return
         }

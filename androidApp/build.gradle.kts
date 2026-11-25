@@ -37,4 +37,5 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
+    implementation(libs.mediarouter)
 }

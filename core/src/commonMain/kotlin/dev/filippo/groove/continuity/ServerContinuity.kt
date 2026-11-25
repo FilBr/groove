@@ -210,19 +210,35 @@ class ServerContinuity internal constructor(
         }
     }
 
-    /** Starts the active remote session here, at its live position, and tells that device to stop. */
+    /** Tells the active remote device to stop and, once it has (or after [RELEASE_WAIT_MS]), starts its session here where it stopped. */
     private fun pull() {
         val from = _activeDeviceId.value?.let { online[it] } ?: return
         val song = from.song ?: return
         scope.launch {
+            claim = now()
+            send(ServerCommand(newId(), from.id, "release", now()))
             val queue = runCatching { client()?.playQueue()?.songs }.getOrNull().orEmpty()
             val (songs, index) = queue.indexOfFirst { it.id == song.id }.let { if (it >= 0) queue to it else listOf(song) to 0 }
-            claim = now()
-            player.load(songs, index, livePosition(from), play = true)
+            val stopped = if (from.playing) awaitStopped(from.id) else from
+            val stoppedOnSong = stopped?.takeIf { it.song?.id == song.id }
+            player.load(songs, index, stoppedOnSong?.pos ?: livePosition(from), play = true)
             player.adoptModes(from.shuffle, from.repeat)
-            send(ServerCommand(newId(), from.id, "release", now()))
-            if (from.playing) catchUp { livePosition(from) }
+            if (stoppedOnSong == null && from.playing) catchUp { livePosition(from) }
         }
+    }
+
+    /** The device's status once it reports being paused, read straight from its mailbox; null if it doesn't in time. */
+    private suspend fun awaitStopped(id: String): DeviceStatus? = withTimeoutOrNull(RELEASE_WAIT_MS) {
+        while (true) {
+            delay(250)
+            val status = runCatching {
+                client()?.allPlaylists()?.filter { it.isContinuity }?.firstNotNullOfOrNull { p ->
+                    runCatching { json.decodeFromString(DeviceStatus.serializer(), p.comment!!.removePrefix(CONTINUITY_MARKER)) }.getOrNull()?.takeIf { it.id == id }
+                }
+            }.getOrNull()
+            if (status != null && !status.playing) return@withTimeoutOrNull status
+        }
+        @Suppress("UNREACHABLE_CODE") null
     }
 
     /** Once playback has really started (after buffering), seeks once if it lags [target] noticeably. */
@@ -269,6 +285,8 @@ class ServerContinuity internal constructor(
             val interacting = online.values.any { it.focus } || (focused.value && _activeDeviceId.value != deviceId)
             val interval = when {
                 interacting -> FAST_POLL_MS
+                // Playing here with other devices around: a hand-off to elsewhere should silence this one soon.
+                _activeDeviceId.value == deviceId && player.state.value.playing && online.keys.any { it != deviceId } -> PLAYING_POLL_MS
                 foreground.value -> POLL_MS
                 else -> BACKGROUND_POLL_MS
             }
@@ -469,6 +487,8 @@ class ServerContinuity internal constructor(
         const val CATCH_UP_MS = 400L
         const val FAST_POLL_MS = 1_000L
         const val POLL_MS = 3_000L
+        const val PLAYING_POLL_MS = 2_000L
+        const val RELEASE_WAIT_MS = 3_000L
         const val BACKGROUND_POLL_MS = 5_000L
         const val IDLE_POLL_MS = 60_000L
         const val HEARTBEAT_MS = 30_000L
