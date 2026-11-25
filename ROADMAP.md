@@ -157,9 +157,9 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Mac: Discover in the sidebar (hidden when SoulSync isn't set up, Show missing is off, or offline) with Made for you, New releases, New for you, Artists for you (with why), Because you listen to, Picks, Based on what you play, Seasonal, ListenBrainz and Deezer editorial shelves; mix/playlist pages with Play/Shuffle of owned songs and Request missing; Home gets Made for you + New releases shelves after Recently Played
 - [x] Request straight from discovery shelves (per song, whole mix, album tiles)
 - [x] Bug: requesting a Daily Mix song said "Already in your library or wishlist". SoulSync's get-missing skips mix songs stored without a source id; skipped songs are now found via SoulSync search and requested from their album
-- [ ] **Check (Mac):** Discover shelves fill in, mixes open and play, requesting a missing song shows Wishlisted, artist pictures from SoulSync's image cache load
+- [x] **Check (Mac):** Discover shelves fill in, mixes open and play, requesting a missing song shows Wishlisted, artist pictures from SoulSync's image cache load
 - [x] Android/desktop: Discover tab (hidden like the Mac's) with the same shelves, mix/editorial pages (Play/Shuffle owned, Request missing), Made for you + New releases on Home; plus Compose's first SoulSync browsing: "not in your library" artist pages (discography, Request all albums) and album pages (owned tracks play, Request album/missing, Open in library, Remove from wishlist), request buttons with live wishlist/download status (long-press to remove)
-- [ ] **Check (Android):** Discover tab shows, a mix opens and plays, requesting a song shows Wishlisted, a New releases album and an artist page open
+- [x] **Check (Android):** Discover tab shows, a mix opens and plays, requesting a song shows Wishlisted, a New releases album and an artist page open
 - [ ] Compose: missing releases/tracks on library artist and album pages and SoulSync results in Search (Mac has them)
 
 ### Library features
