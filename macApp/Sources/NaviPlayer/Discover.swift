@@ -404,7 +404,7 @@ struct RemoteDiscography: View {
     }
 
     @ViewBuilder private func actions(_ shown: [RemoteAlbum]) -> some View {
-        if model.soulSync != nil {
+        if model.soulSync != nil, !model.offline {
             HStack(spacing: 8) {
                 if selecting {
                     let all = Set(shown.map(\.id))

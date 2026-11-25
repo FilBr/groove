@@ -103,7 +103,8 @@ final class AppModel {
         didSet { core.showMissing = showMissing }
     }
     /** Whether pages should look for music that isn't in the library. */
-    var discoverEnabled: Bool { soulSync != nil && showMissing }
+    /// Offline mode hides SoulSync too: nothing it shows can be requested or played.
+    var discoverEnabled: Bool { soulSync != nil && showMissing && !offline }
     @ObservationIgnored private var acquireStamp = Date.distantPast
     @ObservationIgnored private var toastTask: Task<Void, Never>?
 
@@ -505,7 +506,7 @@ extension AppModel {
     }
 
     func refreshSoulSync(force: Bool = false) async {
-        guard soulSync != nil else { return }
+        guard soulSync != nil, !offline else { return }
         if !force, Date().timeIntervalSince(acquireStamp) < 3 { return }
         acquireStamp = Date()
         guard let state = try? await core.soulSyncState() else { return }

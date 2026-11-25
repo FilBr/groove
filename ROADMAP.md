@@ -141,6 +141,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Offline Home shows what plays: "Downloaded playlists" and "Downloaded albums" shelves instead of server shelves, Shuffle plays downloads. Android/desktop pages skip server requests while offline (saved copies only, "Not downloaded" otherwise) and reload when back online
 - [x] Library: no separate Downloads tab/sidebar item; a "Downloaded" filter on Albums, Artists and Playlists (always on while offline). Albums include ones with songs downloaded through playlists; artists come from album artists; album/artist pages open offline from the downloads index. Covered by `DownloadsIT`
 - [x] Mac pages (album, artist, playlist, artists, playlists) skip the server while offline and show saved copies or "Not Downloaded"
+- [x] Bug: Mac still showed SoulSync results (search, "Not in your library", missing tracks) in Offline mode; now hidden and not polled while offline
 - [x] Search while offline searches downloaded songs, albums, artists (and saved playlists on the Mac) locally. Covered by `DownloadsIT`
 - [x] Covers and album artists' pictures of downloads are saved under `downloads/covers` (removed with the download), so they show offline on Android, desktop and Mac. Cover cache keys no longer depend on the server address (LAN vs public). Covered by `DownloadsIT`
 - [x] Android: "Downloaded" chip was clipped; the Library chip row now scrolls
