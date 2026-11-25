@@ -76,15 +76,20 @@ import kotlin.time.TimeSource
 @Composable
 fun rememberPosition(now: NowPlaying, tickMs: Long = 500): Long {
     var position by remember { mutableLongStateOf(now.positionMs) }
-    LaunchedEffect(now) {
-        position = now.positionMs
-        if (!now.playing) return@LaunchedEffect
+    val visible = LocalApp.current.visible
+    val since = remember(now) { TimeSource.Monotonic.markNow() }
+    LaunchedEffect(now, visible) {
         val remote = now.remote
-        val start = TimeSource.Monotonic.markNow()
+        fun current(): Long {
+            if (!now.playing) return now.positionMs
+            val p = remote?.positionNow() ?: (now.positionMs + since.elapsedNow().inWholeMilliseconds)
+            return p.coerceAtMost(now.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        }
+        position = current()
+        if (!now.playing || !visible) return@LaunchedEffect
         while (true) {
             delay(tickMs)
-            position = remote?.positionNow() ?: (now.positionMs + start.elapsedNow().inWholeMilliseconds)
-            position = position.coerceAtMost(now.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
+            position = current()
         }
     }
     return position

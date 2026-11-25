@@ -1,7 +1,12 @@
 package dev.filippo.navi.android
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
+import android.os.PowerManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -15,8 +20,26 @@ import dev.filippo.navi.ui.App
 import dev.filippo.navi.ui.AppColors
 
 class MainActivity : ComponentActivity() {
+    private var started = false
+
+    // Without a secure lock screen the activity stays resumed with the screen off, so watch the screen too.
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = updateVisible()
+    }
+
+    private fun updateVisible() {
+        val app = (application as NaviApplication).app
+        val visible = started && getSystemService(PowerManager::class.java).isInteractive
+        app.visible = visible
+        app.core.foreground = visible
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        registerReceiver(screen, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        })
         enableEdgeToEdge()
         val app = (application as NaviApplication).app
         val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -35,13 +58,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        (application as NaviApplication).app.core.foreground = true
+        started = true
+        updateVisible()
         // The Wi-Fi name is only readable in the foreground, so read it again on return.
         (application as NaviApplication).watchNetwork()
     }
 
     override fun onStop() {
         super.onStop()
-        (application as NaviApplication).app.core.foreground = false
+        started = false
+        updateVisible()
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(screen)
+        super.onDestroy()
     }
 }

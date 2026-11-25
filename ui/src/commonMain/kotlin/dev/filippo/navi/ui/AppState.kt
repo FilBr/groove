@@ -47,6 +47,9 @@ class AppState(val core: NaviCore, val streamCache: StreamCache? = null) {
     var librarySection by mutableStateOf(LibrarySection.Albums)
     var searchQuery by mutableStateOf("")
 
+    /** False while the screen is off or the app is hidden; pauses UI tickers such as the ambient drift. */
+    var visible by mutableStateOf(true)
+
     /** Full-screen now playing (phone) or the lyrics/queue panel (desktop). */
     var playerOpen by mutableStateOf(false)
     var playerPage by mutableStateOf(PlayerPage.Cover)

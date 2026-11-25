@@ -178,7 +178,7 @@ fun Equalizer(playing: Boolean, color: Color, modifier: Modifier = Modifier) {
     val rest = listOf(0.45f, 0.8f, 0.6f)
     // Stepped at ~15 fps rather than every frame, since each frame also re-blurs any frosted bar above the list.
     var ms by remember { mutableLongStateOf(0L) }
-    if (playing) {
+    if (playing && LocalApp.current.visible) {
         LaunchedEffect(Unit) {
             val start = TimeSource.Monotonic.markNow()
             while (true) {

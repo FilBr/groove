@@ -86,7 +86,12 @@ fun App(app: AppState) {
                     CompositionLocalProvider(LocalClient provides c) {
                         val nowPalette = rememberCoverPalette(now.current?.coverArt)
                         val haze = rememberHazeState()
-                        AmbientBackground(app.pagePalette ?: nowPalette ?: Palette.Fallback, Modifier.hazeSource(haze))
+                        AmbientBackground(
+                            app.pagePalette ?: nowPalette ?: Palette.Fallback,
+                            Modifier.hazeSource(haze),
+                            // Still while paused or covered by the player: every step re-blurs the frosted bars.
+                            drifting = now.playing && !app.playerOpen && app.visible,
+                        )
                         BoxWithConstraints(Modifier.fillMaxSize()) {
                             if (maxWidth >= 840.dp) WideLayout(app) else PhoneLayout(app, haze)
                             MessageToast(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
@@ -162,7 +167,7 @@ private fun PhoneLayout(app: AppState, haze: HazeState) {
             exit = slideOutVertically { it } + fadeOut(),
         ) {
             Box(Modifier.fillMaxSize()) {
-                AmbientBackground(rememberNowPalette() ?: Palette.Fallback)
+                AmbientBackground(rememberNowPalette() ?: Palette.Fallback, drifting = now.playing && app.visible)
                 NowPlayingScreen(Modifier.systemBarsPadding())
             }
         }
