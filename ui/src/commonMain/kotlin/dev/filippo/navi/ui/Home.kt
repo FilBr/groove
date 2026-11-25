@@ -85,7 +85,9 @@ fun HomeScreen() {
                     }
                 }
             }
-            shelves.forEach { (type, title) -> item(key = type) { AlbumShelf(type, title) } }
+            shelves.take(2).forEach { (type, title) -> item(key = type) { AlbumShelf(type, title) } }
+            homeDiscoverShelves(app)
+            shelves.drop(2).forEach { (type, title) -> item(key = type) { AlbumShelf(type, title) } }
         }
     }
 }

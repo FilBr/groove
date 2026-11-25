@@ -484,13 +484,13 @@ private fun DevicesCard() {
 
 @Composable
 private fun SoulSyncCard() {
-    val core = LocalApp.current.core
+    val app = LocalApp.current
+    val core = app.core
     val ss = remember { core.soulSyncSettings }
     val url = remember { TextFieldState(ss.url) }
     val key = remember { TextFieldState(ss.apiKey) }
     var status by remember { mutableStateOf<String?>(null) }
     val soulSync by core.soulSync.collectAsState()
-    var showMissing by remember { mutableStateOf(core.showMissing) }
     val scope = rememberCoroutineScope()
     SettingsCard("SoulSync", "Find missing music", "Shows releases you don't own yet and lets you request them.") {
         GlassField("SoulSync URL", url, placeholder = "https://soulsync.example.com", keyboard = KeyboardType.Uri)
@@ -516,7 +516,7 @@ private fun SoulSyncCard() {
         status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
         if (soulSync != null) Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Show missing music on pages", Modifier.weight(1f), style = body(14.sp, FontWeight.Medium))
-            FilterChip(if (showMissing) "On" else "Off", showMissing) { showMissing = !showMissing; core.showMissing = showMissing }
+            FilterChip(if (app.showMissing) "On" else "Off", app.showMissing) { app.updateShowMissing(!app.showMissing) }
         }
     }
 }

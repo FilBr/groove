@@ -105,6 +105,7 @@ fun Cover(coverArt: String?, modifier: Modifier = Modifier, size: Int = 300, cor
     val app = LocalApp.current
     // Downloads keep their covers on disk so they show offline.
     val src = url ?: app.core.downloads.coverPath(coverArt) ?: client.coverUrl(coverArt, size)
+    val headers = imageHeaders(url) ?: client.credentials.headers
     val context = LocalPlatformContext.current
     val shape = if (corner >= 999.dp) CircleShape else RoundedCornerShape(corner)
     Box(
@@ -114,7 +115,7 @@ fun Cover(coverArt: String?, modifier: Modifier = Modifier, size: Int = 300, cor
         Icon(Icons.Default.MusicNote, null, Modifier.size(22.dp), tint = Ink.tertiary)
         if (src != null) {
             val request = remember(src) {
-                ImageRequest.Builder(context).data(src).withHeaders(client.credentials.headers).crossfade(true)
+                ImageRequest.Builder(context).data(src).withHeaders(headers).crossfade(true)
                     // Same key at home and away, where the server address differs.
                     .apply { if (url == null && coverArt != null) "cover:$coverArt:$size".let { memoryCacheKey(it); diskCacheKey(it) } }
                     .build()
@@ -123,6 +124,15 @@ fun Cover(coverArt: String?, modifier: Modifier = Modifier, size: Int = 300, cor
         }
     }
 }
+
+/** SoulSync's own images need its key; null for anything else. */
+@Composable
+fun imageHeaders(url: String?): Map<String, String>? =
+    url?.let { LocalApp.current.soulSync?.discovery?.imageHeaders(it) }?.takeIf { it.isNotEmpty() }
+
+/** Palette of an image from anywhere other than the music server. */
+@Composable
+fun rememberUrlPalette(url: String?): Palette? = rememberPalette(url, imageHeaders(url).orEmpty())
 
 @Composable
 fun rememberCoverPalette(coverArt: String?): Palette? {

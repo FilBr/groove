@@ -158,7 +158,9 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Request straight from discovery shelves (per song, whole mix, album tiles)
 - [x] Bug: requesting a Daily Mix song said "Already in your library or wishlist". SoulSync's get-missing skips mix songs stored without a source id; skipped songs are now found via SoulSync search and requested from their album
 - [ ] **Check (Mac):** Discover shelves fill in, mixes open and play, requesting a missing song shows Wishlisted, artist pictures from SoulSync's image cache load
-- [ ] Android/desktop Compose Discover tab + Home shelves (Compose has no SoulSync browsing UI yet: remote artist/album pages are needed too)
+- [x] Android/desktop: Discover tab (hidden like the Mac's) with the same shelves, mix/editorial pages (Play/Shuffle owned, Request missing), Made for you + New releases on Home; plus Compose's first SoulSync browsing: "not in your library" artist pages (discography, Request all albums) and album pages (owned tracks play, Request album/missing, Open in library, Remove from wishlist), request buttons with live wishlist/download status (long-press to remove)
+- [ ] **Check (Android):** Discover tab shows, a mix opens and plays, requesting a song shows Wishlisted, a New releases album and an artist page open
+- [ ] Compose: missing releases/tracks on library artist and album pages and SoulSync results in Search (Mac has them)
 
 ### Library features
 

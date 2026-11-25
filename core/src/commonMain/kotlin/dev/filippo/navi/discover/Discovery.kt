@@ -88,6 +88,9 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
     private var page: DiscoverPage? = null
     private var pageAt = 0L
 
+    /** The last loaded page, if any, without asking SoulSync. */
+    val cachedPage: DiscoverPage? get() = page
+
     /** All sections, kept for ten minutes unless [refresh]. Sections that fail are left out. */
     @Throws(Exception::class)
     suspend fun page(refresh: Boolean): DiscoverPage {

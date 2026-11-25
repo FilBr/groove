@@ -11,12 +11,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import dev.filippo.navi.NaviCore
+import dev.filippo.navi.discover.AlbumAcquire
+import dev.filippo.navi.discover.DiscoverTrack
+import dev.filippo.navi.discover.RemoteAlbum
+import dev.filippo.navi.discover.RemoteTrack
+import dev.filippo.navi.discover.SoulSyncState
+import dev.filippo.navi.discover.TrackAcquire
+import kotlin.time.Clock
 import dev.filippo.navi.subsonic.Song
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Tab(val label: String) { Home("Home"), Search("Search"), Library("Library"), Settings("Settings") }
+enum class Tab(val label: String) { Home("Home"), Discover("Discover"), Search("Search"), Library("Library"), Settings("Settings") }
 
 enum class LibrarySection(val label: String) { Albums("Albums"), Artists("Artists"), Playlists("Playlists") }
 
@@ -27,6 +34,10 @@ sealed interface Screen {
     data class Playlist(val id: String) : Screen
     data class Shelf(val type: String, val title: String) : Screen
     data class SettingsPage(val section: SettingsSection) : Screen
+    data class RemoteAlbum(val album: dev.filippo.navi.discover.RemoteAlbum) : Screen
+    data class RemoteArtist(val artist: dev.filippo.navi.discover.RemoteArtist) : Screen
+    data class DiscoverMix(val key: String) : Screen
+    data class DiscoverPlaylist(val playlist: dev.filippo.navi.discover.DiscoverPlaylist) : Screen
 }
 
 /** On-disk cache of streamed songs, where the platform engine has one. */
@@ -55,7 +66,37 @@ class AppState(val core: NaviCore, val streamCache: StreamCache? = null) {
     var offline by mutableStateOf(core.offline.value)
         private set
 
+    /** Present when a SoulSync instance is configured. */
+    var soulSync by mutableStateOf(core.soulSync.value)
+        private set
+
+    /** Whether pages show SoulSync music that isn't in the library. */
+    var showMissing by mutableStateOf(core.showMissing)
+        private set
+
+    fun updateShowMissing(on: Boolean) {
+        core.showMissing = on
+        showMissing = on
+    }
+
+    /** Offline mode hides SoulSync too: nothing it shows can be requested or played. */
+    val discoverEnabled: Boolean get() = soulSync != null && showMissing && !offline
+
+    /** Tabs shown in the navigation; Discover needs SoulSync. */
+    val tabs: List<Tab> get() = Tab.entries.filter { it != Tab.Discover || discoverEnabled }
+
+    /** SoulSync's wishlist and downloads, refreshed while a SoulSync page is on screen. */
+    var acquire by mutableStateOf<SoulSyncState?>(null)
+        private set
+    private var acquireAt = 0L
+    private var completedDownloads: Set<String>? = null
+    private var arrivalJob: Job? = null
+
+    /** Albums and tracks currently being added to the wishlist. */
+    val requesting = mutableStateListOf<String>()
+
     init {
+        core.scope.launch { core.soulSync.collect { soulSync = it; acquire = null; completedDownloads = null } }
         core.scope.launch { core.downloads.state.collect { downloads = it } }
         core.scope.launch {
             core.offline.collect { off ->
@@ -213,6 +254,103 @@ class AppState(val core: NaviCore, val streamCache: StreamCache? = null) {
         if (paletteOwner != owner) return
         paletteOwner = null
         pagePalette = null
+    }
+
+    /** Keeps wishlist and download status fresh while the calling page is on screen. */
+    suspend fun followSoulSync() {
+        while (soulSync != null) {
+            refreshSoulSync()
+            delay(if (acquire?.busy == true) 4_000 else 15_000)
+        }
+    }
+
+    suspend fun refreshSoulSync(force: Boolean = false) {
+        if (soulSync == null || offline) return
+        val now = Clock.System.now().toEpochMilliseconds()
+        if (!force && now - acquireAt < 3_000) return
+        acquireAt = now
+        val state = runCatching { core.soulSyncState() }.getOrNull() ?: return
+        acquire = state
+        val done = state.completedIds
+        if (completedDownloads?.let { !it.containsAll(done) } == true) libraryArrivals()
+        completedDownloads = done
+    }
+
+    /** Reloads now and a few more times, since Navidrome may take a while to scan new files. */
+    private fun libraryArrivals() {
+        arrivalJob?.cancel()
+        arrivalJob = core.scope.launch {
+            for (wait in listOf(0L, 15L, 45L, 120L)) {
+                delay(wait * 1000)
+                libraryVersion++
+            }
+        }
+    }
+
+    fun status(track: RemoteTrack): TrackAcquire? = acquire?.track(track)
+    fun status(album: RemoteAlbum): AlbumAcquire? = acquire?.album(album)
+
+    private fun run(keys: List<String>, block: suspend () -> String) {
+        if (keys.any { it in requesting }) return
+        requesting.addAll(keys)
+        core.scope.launch {
+            try {
+                showMessage(block())
+                refreshSoulSync(force = true)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                showMessage(e.message ?: "SoulSync request failed")
+            } finally {
+                requesting.removeAll(keys)
+            }
+        }
+    }
+
+    private fun added(n: Int, what: String) = if (n == 0) "Already in your library or wishlist" else "Added $what to the SoulSync wishlist"
+
+    /** Wishlists an album's tracks (all of them when [trackIds] is empty). */
+    fun request(album: RemoteAlbum, trackIds: List<String> = emptyList()) {
+        val ss = soulSync ?: return
+        run(listOf(if (trackIds.size == 1) trackIds[0] else album.id)) { ss.request(album, trackIds).let { added(it, tracks(it)) } }
+    }
+
+    /** Wishlists a single track, looking up its album first. */
+    fun request(track: RemoteTrack) {
+        val ss = soulSync ?: return
+        run(listOf(track.id)) {
+            val detail = ss.albumById(track.albumId, track.albumTitle, track.artist)
+            added(ss.request(detail.album, listOf(track.id)), "“${track.title}”")
+        }
+    }
+
+    /** Wishlists SoulSync recommendations; [key] marks the whole set as busy. */
+    fun requestDiscover(list: List<DiscoverTrack>, key: String? = null) {
+        val ss = soulSync ?: return
+        if (list.isEmpty()) return
+        run(listOfNotNull(key) + list.map { it.id }) {
+            val n = ss.discovery.request(list)
+            added(n, if (list.size == 1) "“${list[0].title}”" else tracks(n))
+        }
+    }
+
+    fun requestAlbums(albums: List<RemoteAlbum>) {
+        val ss = soulSync ?: return
+        if (albums.isEmpty()) return
+        run(albums.map { it.id }) {
+            val n = ss.requestAlbums(albums)
+            "Added ${tracks(n)} from ${if (albums.size == 1) albums[0].title else "${albums.size} albums"} to the SoulSync wishlist"
+        }
+    }
+
+    fun unwish(status: TrackAcquire, title: String) {
+        val ss = soulSync ?: return
+        val id = status.wishlistId ?: return
+        run(listOf(id)) { ss.removeTrack(id); "Removed “$title” from the wishlist" }
+    }
+
+    fun unwish(album: RemoteAlbum) {
+        val ss = soulSync ?: return
+        run(listOf(album.id)) { ss.removeAlbum(album); "Removed ${album.title} from the wishlist" }
     }
 
     fun logout() {

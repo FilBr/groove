@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
@@ -42,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -67,6 +69,7 @@ private val frosted = HazeBlurStyle { blurRadius(28.dp); noiseFactor(0.08f) }
 private val Tab.icon: ImageVector
     get() = when (this) {
         Tab.Home -> Icons.Default.Home
+        Tab.Discover -> Icons.Default.AutoAwesome
         Tab.Search -> Icons.Default.Search
         Tab.Library -> Icons.Default.LibraryMusic
         Tab.Settings -> Icons.Default.Settings
@@ -78,6 +81,7 @@ fun App(app: AppState) {
         val client by app.core.client.collectAsState()
         val now by app.core.nowPlaying.collectAsState()
         val c = client
+        LaunchedEffect(app.discoverEnabled) { if (!app.discoverEnabled && app.tab == Tab.Discover) app.select(Tab.Home) }
         CompositionLocalProvider(LocalApp provides app) {
             Box(Modifier.fillMaxSize().background(AppColors.background)) {
                 if (c == null) {
@@ -115,6 +119,7 @@ private fun ScreenContent(app: AppState) {
             when (screen) {
                 is Screen.Root -> when (screen.tab) {
                     Tab.Home -> HomeScreen()
+                    Tab.Discover -> DiscoverScreen()
                     Tab.Search -> SearchScreen()
                     Tab.Library -> LibraryScreen()
                     Tab.Settings -> SettingsScreen()
@@ -124,6 +129,10 @@ private fun ScreenContent(app: AppState) {
                 is Screen.Playlist -> PlaylistScreen(screen.id)
                 is Screen.Shelf -> ShelfScreen(screen.type, screen.title)
                 is Screen.SettingsPage -> SettingsPageScreen(screen.section)
+                is Screen.RemoteAlbum -> RemoteAlbumScreen(screen.album)
+                is Screen.RemoteArtist -> RemoteArtistScreen(screen.artist)
+                is Screen.DiscoverMix -> DiscoverMixScreen(screen.key)
+                is Screen.DiscoverPlaylist -> DiscoverPlaylistScreen(screen.playlist)
             }
         }
     }
@@ -179,7 +188,7 @@ private fun PhoneLayout(app: AppState, haze: HazeState) {
 @Composable
 private fun BottomTabs(app: AppState) {
     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.SpaceAround) {
-        Tab.entries.forEach { t ->
+        app.tabs.forEach { t ->
             val on = app.tab == t
             Column(
                 Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).tap { app.select(t) }.padding(vertical = 8.dp),
@@ -199,7 +208,7 @@ private fun WideLayout(app: AppState) {
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.width(210.dp).fillMaxHeight().glassCard(radius = 22.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Kicker("Navi Player", Modifier.padding(start = 10.dp, top = 8.dp, bottom = 14.dp))
-                Tab.entries.forEach { t ->
+                app.tabs.forEach { t ->
                     val on = app.tab == t
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
