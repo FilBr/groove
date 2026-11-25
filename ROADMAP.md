@@ -119,17 +119,21 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [ ] *(Optional, deferred — revisit in a few days)* Hub as a sidecar next to Navidrome for instant control (only if polling feels too slow)
 - [ ] *(Optional, deferred)* Hub: deploy Dockerfile + compose behind Pangolin (needs approval before deploy)
 
+- [x] Mac rail magnification was laggy and pushed icons off the top: now only the hovered item grows and takes real space, so rows below shift down and nothing leaves the view; no per-pointer-move redraws
+- [ ] **Check:** the rail hover feels right
+
 ### Offline
 
 - [x] Download albums / playlists for offline listening: shared `Downloads` in core saves original files (`format=raw`) two at a time, resumes after restart, retries when the network changes, keeps saved collections in sync when their page loads, and the player uses the local file instead of streaming. Mac: Download button in the header, Downloads in the sidebar, Settings → Storage. Android/desktop: download icon in the header, Library → Downloads, Settings → Storage. Pages open offline from the saved copy. Covered by `DownloadsIT`
-- [ ] **Check:** download an album on the Mac and the phone, then play it in airplane mode
+- [x] Download and play checked on the Mac and the phone
+- [ ] **Check:** play a downloaded album in airplane mode (part of offline play)
 - [x] Spotify-style download progress: header toggle (outline arrow → filling ring → solid accent circle), "Downloading 34 of 208" under the header, per-track badge (faint arrow waiting, mini ring receiving, filled arrow saved). Core reports per-song progress in ~2% steps
 - [x] Download progress UI checked on the phone; downloads work on Wi-Fi and mobile data
 - [x] Pause / resume downloads per album or playlist (tap the progress button), plus Pause all / Resume all in Settings → Storage. Paused state survives restarts; the song in flight stops and its partial file is deleted, finished songs stay. Covered by `DownloadsIT`
 - [x] Pause and resume checked on the phone
 - [x] Downloads: "Download on Wi-Fi only" (Android, Settings → Storage): holds downloads on metered connections, stops the song in flight, picks up again on Wi-Fi; "Waiting for Wi-Fi" under the header
 - [x] Downloaded songs always play from disk, even online: proper `file://` URIs (spaces on Mac, Windows drive paths), and queued songs switch to the local copy as soon as it's saved (or back to streaming if removed). Speakers still get the server stream
-- [ ] **Check:** confirm a downloaded song plays from disk on the phone and the Mac while online (open file handle), and Wi-Fi only on mobile data
+- [x] Checked: downloaded songs play from disk on the phone and the Mac, and Wi-Fi only holds downloads on mobile data
 - [x] Rolling cache of recently streamed tracks (size limit, LRU) — Android: media3 SimpleCache, 2 GB LRU keyed by song id, Settings → Storage shows usage + Clear
 - [ ] Check by hand that a replayed song comes from the Android cache (airplane mode)
 - [ ] Rolling cache on Mac (AVAssetResourceLoader or a local caching proxy) and desktop/VLC

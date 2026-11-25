@@ -11,9 +11,6 @@ struct Sidebar: View {
     let select: (SidebarItem) -> Void
     @AppStorage("playlistsExpanded") private var playlistsExpanded = true
     @State private var tip: (title: String, midY: CGFloat)?
-    @State private var dock = DockPointer()
-
-    private var magnifier: DockPointer? { compact ? dock : nil }
 
     static let fullWidth: CGFloat = 232
     static let compactWidth: CGFloat = 72
@@ -24,7 +21,7 @@ struct Sidebar: View {
                 VStack(alignment: .leading, spacing: 2) {
                     row("Home", icon: "square.grid.2x2", item: .home)
 
-                    SidebarHeading(title: "Library", compact: compact).dockShift(magnifier)
+                    SidebarHeading(title: "Library", compact: compact)
                     row("Albums", icon: "square.stack", item: .albums)
                     row("Artists", icon: "music.mic", item: .artists)
                     row("Playlists", icon: "music.note.list", item: .playlists)
@@ -47,11 +44,10 @@ struct Sidebar: View {
                         }
                         .buttonStyle(.plain)
                         .allowsHitTesting(!compact)
-                        .dockShift(magnifier)
 
                         if playlistsExpanded {
                             ForEach(playlists, id: \.id) { p in
-                                SidebarRow(title: p.name, coverArt: p.coverArt, selected: selection == .playlist(p.id), compact: compact, dock: magnifier, hoverChanged: hover) {
+                                SidebarRow(title: p.name, coverArt: p.coverArt, selected: selection == .playlist(p.id), compact: compact, hoverChanged: hover) {
                                     select(.playlist(p.id))
                                 }
                             }
@@ -64,18 +60,6 @@ struct Sidebar: View {
                 .padding(.bottom, 16)
             }
             .scrollIndicators(.never)
-            .onContinuousHover(coordinateSpace: .named(Sidebar.space)) { phase in
-                switch phase {
-                case .active(let location):
-                    if dock.y == nil {
-                        withAnimation(.easeOut(duration: 0.18)) { dock.y = location.y }
-                    } else {
-                        dock.y = location.y
-                    }
-                case .ended:
-                    withAnimation(.easeOut(duration: 0.25)) { dock.y = nil }
-                }
-            }
             .mask(VStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 12)
                 Color.black
@@ -85,7 +69,7 @@ struct Sidebar: View {
         .coordinateSpace(.named(Sidebar.space))
         .overlay(alignment: .topLeading) {
             if compact, let tip {
-                SidebarTooltip(title: tip.title, midY: tip.midY, dock: dock)
+                SidebarTooltip(title: tip.title, midY: tip.midY)
                     .transition(.opacity)
                     .id(tip.title)
             }
@@ -101,55 +85,8 @@ struct Sidebar: View {
     }
 
     private func row(_ title: String, icon: String, item: SidebarItem) -> some View {
-        SidebarRow(title: title, icon: icon, selected: selection == item, compact: compact, dock: magnifier, hoverChanged: hover) { select(item) }
+        SidebarRow(title: title, icon: icon, selected: selection == item, compact: compact, hoverChanged: hover) { select(item) }
     }
-}
-
-/// Pointer height over the rail; kept out of the sidebar's own state so moves only redraw the rows.
-@Observable final class DockPointer {
-    var y: CGFloat?
-}
-
-/// Dock-style magnification: items near the pointer grow and push their neighbours apart.
-enum DockMagnifier {
-    static let amount: CGFloat = 0.55
-    static let radius: CGFloat = 80
-    // Beyond the radius the push eases back to zero, so the ends of the list stay put.
-    static let fade: CGFloat = 110
-
-    static func scale(_ y: CGFloat, _ pointer: CGFloat?) -> CGFloat {
-        guard let pointer else { return 1 }
-        let u = abs(y - pointer) / radius
-        guard u < 1 else { return 1 }
-        let c = cos(.pi * u / 2)
-        return 1 + amount * c * c
-    }
-
-    static func offset(_ y: CGFloat, _ pointer: CGFloat?) -> CGFloat {
-        guard let pointer else { return 0 }
-        let d = y - pointer
-        let u = abs(d) / radius
-        let full = amount * radius / 2
-        let shift = u < 1
-            ? amount * radius * (u / 2 + sin(.pi * u) / (2 * .pi))
-            : full * max(0, 1 - (abs(d) - radius) / fade)
-        return d < 0 ? -shift : shift
-    }
-}
-
-private struct DockShift: ViewModifier {
-    let dock: DockPointer?
-    @State private var midY: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Sidebar.space)).midY } action: { midY = $0 }
-            .offset(y: DockMagnifier.offset(midY, dock?.y))
-    }
-}
-
-private extension View {
-    func dockShift(_ dock: DockPointer?) -> some View { modifier(DockShift(dock: dock)) }
 }
 
 /// Name label shown beside a hovered item in the compact rail.
@@ -157,7 +94,6 @@ private struct SidebarTooltip: View {
     static let height: CGFloat = 26
     let title: String
     let midY: CGFloat
-    let dock: DockPointer
 
     var body: some View {
         Text(title)
@@ -176,7 +112,7 @@ private struct SidebarTooltip: View {
             }
             .environment(\.colorScheme, .dark)
             .allowsHitTesting(false)
-            .offset(x: Sidebar.compactWidth + 6, y: midY + DockMagnifier.offset(midY, dock.y) - Self.height / 2)
+            .offset(x: Sidebar.compactWidth + 6, y: midY - Self.height / 2)
     }
 }
 
@@ -211,7 +147,6 @@ private struct SidebarRow: View {
     var coverArt: String? = nil
     let selected: Bool
     let compact: Bool
-    var dock: DockPointer? = nil
     let hoverChanged: (String, CGRect?) -> Void
     let action: () -> Void
     @State private var hover = false
@@ -222,8 +157,8 @@ private struct SidebarRow: View {
     private var textWidth: CGFloat { Sidebar.fullWidth - 50 - glyphWidth }
 
     var body: some View {
-        let pointer = dock?.y
-        let scale = DockMagnifier.scale(frame.midY, pointer)
+        // In the rail the hovered item grows and takes real space, so only the rows below move.
+        let grow = compact && hover
         Button(action: action) {
             HStack(spacing: 10) {
                 Group {
@@ -235,7 +170,7 @@ private struct SidebarRow: View {
                         CoverView(coverArt: coverArt, size: 120, corner: 5).frame(width: glyphWidth)
                     }
                 }
-                .scaleEffect(scale)
+                .scaleEffect(grow ? 1.5 : 1)
                 Text(title)
                     .font(.system(size: 13, weight: selected ? .semibold : .medium))
                     .lineLimit(1)
@@ -249,10 +184,12 @@ private struct SidebarRow: View {
             .frame(width: (compact ? Sidebar.compactWidth : Sidebar.fullWidth) - 20, height: icon == nil ? 34 : 32, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 10).fill(selected ? Color.white : Color.white.opacity(hover && !compact ? 0.07 : 0)))
             .clipShape(RoundedRectangle(cornerRadius: 10).inset(by: compact ? -20 : 0))
+            .padding(.vertical, grow ? 8 : 0)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .animation(.easeOut(duration: 0.15), value: hover)
+        .animation(.spring(duration: 0.25, bounce: 0.2), value: grow)
         .animation(.easeOut(duration: 0.2), value: selected)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Sidebar.space)) } action: {
             frame = $0
@@ -262,7 +199,6 @@ private struct SidebarRow: View {
             hover = $0
             hoverChanged(title, $0 ? frame : nil)
         }
-        .offset(y: DockMagnifier.offset(frame.midY, pointer))
     }
 }
 
