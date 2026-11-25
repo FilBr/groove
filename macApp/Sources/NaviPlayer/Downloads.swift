@@ -198,18 +198,26 @@ struct DownloadedLibrary: View {
     }
 }
 
-/// Offline Home: downloaded playlists and albums, the only things that play.
+/// Offline Home: downloaded playlists and albums plus recently played songs from the cache, the only things that play.
 struct OfflineShelves: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let state = model.downloads
         let saved = state.collections.filter { c in c.songIds.contains { state.songIds.contains($0) } }
-        if saved.isEmpty {
+        let recent = Array(model.core.downloads.cachedSongs().filter { !state.songIds.contains($0.id) }.prefix(10))
+        if !recent.isEmpty {
+            VStack(alignment: .leading, spacing: 18) {
+                SectionHeader(title: "Played Recently")
+                TrackList(songs: recent, style: .withArtwork, details: false).padding(10).glassCard()
+            }
+            .padding(.horizontal, Metrics.pagePadding)
+        }
+        if saved.isEmpty && recent.isEmpty {
             ContentUnavailableView("You're Offline", systemImage: "icloud.slash",
                                    description: Text("Download albums and playlists to listen without a connection."))
                 .padding(.top, 40)
-        } else {
+        } else if !saved.isEmpty {
             ForEach([("Downloaded Playlists", saved.filter { !$0.isAlbum }), ("Downloaded Albums", saved.filter { $0.isAlbum })], id: \.0) { title, list in
                 if !list.isEmpty {
                     VStack(alignment: .leading, spacing: 18) {
@@ -330,5 +338,26 @@ struct DownloadsSettings: View {
         .confirmationDialog("Remove all downloads?", isPresented: $confirm) {
             Button("Remove All", role: .destructive) { model.core.downloads.removeAll() }
         }
+    }
+}
+
+/// Size of the rolling cache of played and upcoming songs, and a way to empty it.
+struct SongCacheSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var limit: Int64 = 0
+    private static let gb: Int64 = 1024 * 1024 * 1024
+    private static let sizes: [Int64] = [0, 1, 2, 5, 10, 20].map { $0 * gb }
+
+    var body: some View {
+        let state = model.downloads
+        Picker("Song cache", selection: Binding(get: { limit }, set: { limit = $0; model.core.setSongCacheLimit(bytes: $0) })) {
+            ForEach(Self.sizes, id: \.self) { size in Text(size == 0 ? "Off" : "\(size / Self.gb) GB").tag(size) }
+        }
+        LabeledContent("Cached") {
+            Text(state.cached.isEmpty ? "Nothing" :
+                "\(state.cached.count) songs · \(ByteCountFormatter.string(fromByteCount: state.cacheBytes, countStyle: .file))")
+        }
+        Button("Clear Cache") { model.core.downloads.clearCache() }.disabled(state.cached.isEmpty)
+            .onAppear { limit = (model.core.songCacheLimit.value as? KotlinLong)?.int64Value ?? 0 }
     }
 }

@@ -80,6 +80,9 @@ data class NowPlaying(
     val current: Song? get() = queue.getOrNull(index)
 }
 
+/** Rolling song cache size until changed in Settings. */
+const val DEFAULT_SONG_CACHE = 2L * 1024 * 1024 * 1024
+
 @OptIn(ExperimentalUuidApi::class, ExperimentalCoroutinesApi::class)
 class NaviCore(
     private val store: KeyValueStore,
@@ -273,6 +276,16 @@ class NaviCore(
         updateDownloadsAllowed()
     }
 
+    private val _songCacheLimit = MutableStateFlow(store.read("songCacheBytes")?.toLongOrNull() ?: DEFAULT_SONG_CACHE)
+    /** Bytes of recently played songs kept on disk; 0 turns the cache off. */
+    val songCacheLimit: StateFlow<Long> = _songCacheLimit.asStateFlow()
+
+    fun setSongCacheLimit(bytes: Long) {
+        store.write("songCacheBytes", if (bytes == DEFAULT_SONG_CACHE) null else bytes.toString())
+        _songCacheLimit.value = bytes
+        downloads.cache.limit = bytes
+    }
+
     private fun updateDownloadsAllowed() {
         val wifi = _downloadsWifiOnly.value && _metered.value == true
         downloads.setAllowed(!wifi && !_offlineOnly.value, forWifi = wifi)
@@ -423,16 +436,24 @@ class NaviCore(
         }
         scope.launch {
             var saved = downloads.state.value.songIds
-            downloads.state.map { it.songIds }.distinctUntilChanged().collect { now ->
+            downloads.state.map { it.songIds + it.cached }.distinctUntilChanged().collect { now ->
                 player.localFilesChanged((now - saved) + (saved - now))
                 saved = now
             }
         }
         updateDownloadsAllowed()
+        downloads.cache.limit = _songCacheLimit.value
+        scope.launch { offline.collect { downloads.cache.setAllowed(!it) } }
+        scope.launch {
+            // The playing song and the next two; on mobile data the playing one is already streaming, so only what's next is fetched.
+            player.state.map { s -> if (s.index < 0) emptyList() else s.queue.drop(s.index).take(3) }
+                .distinctUntilChanged { a, b -> a.map { it.id } == b.map { it.id } }
+                .collect { downloads.cache.follow(it, skipFirst = _metered.value == true) }
+        }
         scope.launch {
             offline.drop(1).collect { off ->
                 if (off) {
-                    player.keepOnly { downloads.state.value.hasSong(it) }
+                    player.keepOnly { downloads.state.value.playable(it) }
                     if (!_offlineOnly.value) checkServer()
                 } else {
                     downloads.retry()
@@ -516,11 +537,11 @@ class NaviCore(
     private fun play(all: List<Song>, from: Int, shuffle: Boolean) {
         var songs = all
         var startIndex = from
-        // Offline, only downloaded songs can play: start at the first one from the chosen song on.
+        // Offline, only downloaded and cached songs can play: start at the first one from the chosen song on.
         if (offline.value && remoteTarget() == null) {
-            val saved = downloads.state.value.songIds
-            val start = (from until all.size).firstOrNull { all[it].id in saved } ?: return
-            songs = all.filter { it.id in saved }
+            val d = downloads.state.value
+            val start = (from until all.size).firstOrNull { d.playable(all[it].id) } ?: return
+            songs = all.filter { d.playable(it.id) }
             startIndex = songs.indexOf(all[start])
         }
         if (songs.isEmpty()) return

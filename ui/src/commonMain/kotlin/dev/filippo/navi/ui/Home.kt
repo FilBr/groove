@@ -75,7 +75,10 @@ fun HomeScreen() {
             item(key = "continue") { ContinueCard(song, device, playing, Modifier.padding(horizontal = Metrics.page)) }
         }
         if (app.offline) {
-            offlineShelves(app.downloads.collections.filter { c -> c.songIds.any { it in app.downloads.songIds } })
+            offlineShelves(
+                app.downloads.collections.filter { c -> c.songIds.any { it in app.downloads.songIds } },
+                app.core.downloads.cachedSongs().filter { it.id !in app.downloads.songIds }.take(10),
+            )
         } else {
             item {
                 Box(Modifier.padding(horizontal = Metrics.page)) {
@@ -92,9 +95,19 @@ fun HomeScreen() {
     }
 }
 
-/** Offline Home: downloaded playlists and albums, the only things that play. */
-private fun LazyListScope.offlineShelves(saved: List<DownloadedCollection>) {
+/** Offline Home: downloaded playlists and albums plus recently played songs from the cache, the only things that play. */
+private fun LazyListScope.offlineShelves(saved: List<DownloadedCollection>, recent: List<Song>) {
+    if (recent.isNotEmpty()) item(key = "offline-recent") {
+        val app = LocalApp.current
+        Column(Modifier.padding(horizontal = Metrics.page - 6.dp)) {
+            SectionHeader("Played recently", Modifier.padding(start = 6.dp), size = 22.sp)
+            Column(Modifier.padding(top = 14.dp).glassCard(radius = 18.dp).padding(vertical = 6.dp)) {
+                recent.forEachIndexed { i, song -> TrackRow(song, i, RowStyle.Artwork, Palette.Fallback.accent, { app.core.playSongs(recent, i) }) }
+            }
+        }
+    }
     if (saved.isEmpty()) {
+        if (recent.isNotEmpty()) return
         item(key = "offline-empty") {
             EmptyState("You're offline", "Download albums and playlists to listen without a connection.", Modifier.fillMaxWidth().padding(top = 40.dp))
         }

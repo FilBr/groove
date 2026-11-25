@@ -225,7 +225,8 @@ final class AppModel {
             },
             watch(core.downloads.state) { [unowned self] (d: DownloadsState?) in
                 guard let d else { return }
-                if d.collections != downloads.collections || d.progress != downloads.progress || d.songIds != downloads.songIds || d.bytes != downloads.bytes {
+                if d.collections != downloads.collections || d.progress != downloads.progress || d.songIds != downloads.songIds || d.bytes != downloads.bytes ||
+                    d.cached != downloads.cached || d.cacheBytes != downloads.cacheBytes {
                     downloads = d
                 }
                 let active = d.active.mapValues { Int($0.floatValue * 20) * 5 }

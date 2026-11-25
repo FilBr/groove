@@ -40,15 +40,8 @@ sealed interface Screen {
     data class DiscoverPlaylist(val playlist: dev.filippo.navi.discover.DiscoverPlaylist) : Screen
 }
 
-/** On-disk cache of streamed songs, where the platform engine has one. */
-interface StreamCache {
-    val maxBytes: Long
-    fun usedBytes(): Long
-    suspend fun clear()
-}
-
 /** Compose-side navigation and UI state around the shared core. */
-class AppState(val core: NaviCore, val streamCache: StreamCache? = null) {
+class AppState(val core: NaviCore) {
     /** Asks for the permission needed to read the Wi-Fi name (Android); null where it isn't available. */
     var requestWifiName: (() -> Unit)? = null
     private val stacks: Map<Tab, SnapshotStateList<Screen>> = Tab.entries.associateWith { mutableStateListOf<Screen>(Screen.Root(it)) }

@@ -43,8 +43,10 @@ class NaviApplication : Application() {
             scope = MainScope(),
         )
         core.downloads.enable(java.io.File(getExternalFilesDir(null) ?: filesDir, "downloads").path)
+        // The old ExoPlayer stream cache, replaced by the shared song cache.
+        java.io.File(cacheDir, "streams").takeIf { it.exists() }?.let { Thread { it.deleteRecursively() }.start() }
         core.resumeLastSession()
-        app = AppState(core, engine.streamCache)
+        app = AppState(core)
         watchNetwork(core)
         keepAwakeWhileCasting(core)
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()

@@ -86,7 +86,13 @@ data class DownloadsState(
     val active: Map<String, Float> = emptyMap(),
     /** Downloads are held because the connection is metered and Wi-Fi only is on. */
     val waitingForWifi: Boolean = false,
+    /** Recently played songs kept in the rolling cache. */
+    val cached: Set<String> = emptySet(),
+    val cacheBytes: Long = 0,
 ) {
+    /** Plays without a connection: downloaded or cached. */
+    fun playable(id: String): Boolean = id in songIds || id in cached
+
     fun collection(id: String): DownloadedCollection? = collections.firstOrNull { it.id == id }
     fun isSaved(id: String): Boolean = collections.any { it.id == id }
     fun hasSong(id: String): Boolean = id in songIds
@@ -137,6 +143,15 @@ class Downloads internal constructor(
     private val _state = MutableStateFlow(DownloadsState())
     val state: StateFlow<DownloadsState> = _state.asStateFlow()
 
+    internal val cache = SongCache(http, scope, client, { it in index.files }) { ids, bytes ->
+        _state.update { it.copy(cached = ids, cacheBytes = bytes) }
+    }
+
+    /** Recently played songs on disk, most recent first. */
+    fun cachedSongs(): List<Song> = cache.songs()
+
+    fun clearCache() = cache.clear()
+
     /** Called once at startup, before resuming playback, with a writable folder; loads what was saved and resumes unfinished songs. */
     fun enable(directory: String) {
         if (dir != null) return
@@ -154,6 +169,7 @@ class Downloads internal constructor(
         covers = runCatching { SystemFileSystem.list(Path(base, "covers")).map { it.name }.filterNot { it.endsWith(".part") }.toSet() }.getOrDefault(emptySet())
         publish()
         workers = List(2) { scope.launch { work() } }
+        cache.enable(Path(base, "cache"))
         index.collections.forEach { enqueueMissing(it) }
         syncCovers()
     }
@@ -199,7 +215,7 @@ class Downloads internal constructor(
     /** A playable file URL for a downloaded song, or null to stream it. */
     fun localUrl(songId: String): String? {
         val base = dir ?: return null
-        val name = index.files[songId] ?: return null
+        val name = index.files[songId] ?: return cache.localUrl(songId)
         return fileUri(Path(base, "tracks", name).toString())
     }
 
@@ -256,7 +272,7 @@ class Downloads internal constructor(
         return SearchResult(
             artist = artists().filter { matches(it.name) },
             album = albums().filter { matches(it.name, it.artist) },
-            song = downloadedSongs().filter { matches(it.title, it.artist, it.album) }.sortedBy { it.title.lowercase() },
+            song = (downloadedSongs() + cache.songs()).distinctBy { it.id }.filter { matches(it.title, it.artist, it.album) }.sortedBy { it.title.lowercase() },
         )
     }
 
@@ -483,6 +499,7 @@ class Downloads internal constructor(
     private class Paused : Exception()
 
     fun retry() {
+        cache.retry()
         failed.clear()
         index.collections.forEach { enqueueMissing(it) }
         syncCovers()

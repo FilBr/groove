@@ -9,16 +9,8 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
-import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
-import androidx.media3.datasource.cache.SimpleCache
-import dev.filippo.navi.ui.StreamCache
-import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import dev.filippo.navi.player.AudioEngine
@@ -30,28 +22,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 /** ExoPlayer-backed engine; the same player instance is exposed to the media session for the notification. */
 class ExoEngine(context: Context, headers: () -> Map<String, String>) : AudioEngine {
-    private val cache = SimpleCache(
-        File(context.cacheDir, "streams"),
-        LeastRecentlyUsedCacheEvictor(CACHE_BYTES),
-        StandaloneDatabaseProvider(context),
-    )
-
-    /** Recently streamed songs, keyed by song id so a changed server address still hits. */
-    val streamCache = object : StreamCache {
-        override val maxBytes = CACHE_BYTES
-        override fun usedBytes() = cache.cacheSpace
-        override suspend fun clear() = withContext(Dispatchers.IO) { cache.keys.toList().forEach(cache::removeResource) }
+    private val httpFactory = androidx.media3.datasource.DataSource.Factory {
+        DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setDefaultRequestProperties(headers())
+            .createDataSource()
     }
-
-    private val dataSourceFactory = CacheDataSource.Factory()
-        .setCache(cache)
-        .setUpstreamDataSourceFactory {
-            DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true)
-                .setDefaultRequestProperties(headers())
-                .createDataSource()
-        }
-        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setAudioAttributes(
@@ -60,8 +36,8 @@ class ExoEngine(context: Context, headers: () -> Map<String, String>) : AudioEng
         )
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
-        // DefaultDataSource reads downloaded file:// songs directly and sends http(s) through the cache.
-        .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, dataSourceFactory)))
+        // DefaultDataSource reads downloaded and cached file:// songs directly and streams the rest.
+        .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory)))
         .build()
 
     private val _state = MutableStateFlow(EngineState())
@@ -123,7 +99,6 @@ class ExoEngine(context: Context, headers: () -> Map<String, String>) : AudioEng
     private fun mediaItem(item: EngineItem) = MediaItem.Builder()
         .setMediaId(item.id)
         .setUri(item.url)
-        .setCustomCacheKey(item.id)
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(item.title)
@@ -168,4 +143,3 @@ class ExoEngine(context: Context, headers: () -> Map<String, String>) : AudioEng
     }
 }
 
-private const val CACHE_BYTES = 2L * 1024 * 1024 * 1024

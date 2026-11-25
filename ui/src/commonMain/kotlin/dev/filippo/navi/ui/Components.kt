@@ -231,7 +231,7 @@ fun TrackRow(song: Song, index: Int, style: RowStyle, accent: Color, onClick: ()
     var menu by remember { mutableStateOf(false) }
     val selecting = app.selection.isNotEmpty()
     val selected = selecting && app.selection.any { it.id == song.id }
-    val unavailable by remember(song.id) { derivedStateOf { app.offline && !app.downloads.hasSong(song.id) } }
+    val unavailable by remember(song.id) { derivedStateOf { app.offline && !app.downloads.playable(song.id) } }
     Row(
         Modifier
             .fillMaxWidth()

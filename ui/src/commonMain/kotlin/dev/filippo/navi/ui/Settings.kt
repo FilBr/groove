@@ -1,5 +1,6 @@
 package dev.filippo.navi.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -211,7 +212,7 @@ fun SettingsScreen() {
         SettingsSection.Playback -> core.skippedVariants.size.let { if (it == 0) "Nothing skipped" else "Skipping ${plural(it, "kind")} of version" }
         SettingsSection.Storage -> listOfNotNull(
             downloads.collections.size.takeIf { it > 0 }?.let { "${plural(it, "download")} · ${formatBytes(downloads.bytes)}" },
-            app.streamCache?.let { "${formatBytes(it.usedBytes())} cached" },
+            downloads.cacheBytes.takeIf { it > 0 }?.let { "${formatBytes(it)} cached" },
         ).joinToString(" · ").ifEmpty { "No downloads" }
         SettingsSection.Devices -> hub.deviceName
         SettingsSection.SoulSync -> if (soulSync != null) "Connected" else "Not set up"
@@ -450,14 +451,15 @@ private fun DownloadsCard() {
 
 @Composable
 private fun StorageCard() {
-    val cache = LocalApp.current.streamCache ?: return
-    val scope = rememberCoroutineScope()
-    var used by remember { mutableStateOf(cache.usedBytes()) }
-    SettingsCard("Storage", "Song cache", "Recently played songs are kept on the device (up to ${cache.maxBytes / GB} GB), so replays don't use data and still play offline.") {
-        StatusLine(true, "${formatBytes(used)} used")
-        OutlineButton("Clear cache", Icons.Default.Delete, enabled = used > 0) {
-            scope.launch { cache.clear(); used = cache.usedBytes() }
+    val core = LocalApp.current.core
+    val state by core.downloads.state.collectAsState()
+    val limit by core.songCacheLimit.collectAsState()
+    SettingsCard("Storage", "Song cache", "Songs you play, and the next ones up, are kept on the device so replays don't use data and still play offline. The least recently played go first when it's full.") {
+        StatusLine(state.cached.isNotEmpty(), if (limit == 0L) "Off" else "${plural(state.cached.size, "song")} · ${formatBytes(state.cacheBytes)} of ${formatBytes(limit)}")
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CACHE_SIZES.forEach { size -> FilterChip(if (size == 0L) "Off" else "${size / GB} GB", limit == size) { core.setSongCacheLimit(size) } }
         }
+        OutlineButton("Clear cache", Icons.Default.Delete, enabled = state.cached.isNotEmpty()) { core.downloads.clearCache() }
     }
 }
 
@@ -522,6 +524,7 @@ private fun SoulSyncCard() {
 }
 
 private const val GB = 1024L * 1024 * 1024
+private val CACHE_SIZES = listOf(0L, 1 * GB, 2 * GB, 5 * GB, 10 * GB, 20 * GB)
 
 private fun formatBytes(bytes: Long): String = when {
     bytes >= GB -> "${(bytes * 10 / GB) / 10.0} GB"
