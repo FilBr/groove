@@ -75,7 +75,11 @@ fun SearchScreen() {
             debounced.isEmpty() -> item { EmptyState("What do you want to play?", "Search your library for artists, albums and songs.") }
             result is Load.Loading -> item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { Spinner() } }
             r == null -> {}
-            r.artist.isEmpty() && r.album.isEmpty() && r.song.isEmpty() -> item { EmptyState("No results", "Nothing in your ${if (app.offline) "downloads" else "library"} matches “$debounced”.") }
+            r.artist.isEmpty() && r.album.isEmpty() && r.song.isEmpty() -> item {
+                // With SoulSync, its results follow right below, so keep this to one line.
+                if (app.discoverEnabled) Text("Nothing in your library matches “$debounced”.", Modifier.padding(horizontal = Metrics.page), style = body(13.sp, color = Ink.secondary))
+                else EmptyState("No results", "Nothing in your ${if (app.offline) "downloads" else "library"} matches “$debounced”.")
+            }
             else -> {
                 if (filter in setOf(SearchFilter.All, SearchFilter.Songs) && r.song.isNotEmpty()) item {
                     Column(Modifier.padding(horizontal = Metrics.page - 6.dp)) {
