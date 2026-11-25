@@ -2,6 +2,7 @@ package dev.filippo.navi.android
 
 import android.net.Uri
 import android.os.Looper
+import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -15,8 +16,11 @@ import dev.filippo.navi.player.RepeatMode
 import dev.filippo.navi.subsonic.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+
+private const val STEP = 2
 
 /** What the media session shows: the session on whichever device is playing, controlled through [NaviCore]. */
 @UnstableApi
@@ -38,6 +42,9 @@ class ConnectPlayer(private val core: NaviCore, scope: CoroutineScope) : SimpleB
             }
         }
     }
+    private val speakerJob: Job = scope.launch {
+        combine(core.cast.active, core.cast.volume) { target, volume -> target to volume }.collect { invalidateState() }
+    }
 
     private val commands = Player.Commands.Builder().addAll(
         COMMAND_PLAY_PAUSE, COMMAND_STOP,
@@ -48,9 +55,21 @@ class ConnectPlayer(private val core: NaviCore, scope: CoroutineScope) : SimpleB
         COMMAND_SET_SHUFFLE_MODE, COMMAND_SET_REPEAT_MODE,
     ).build()
 
+    private val speakerCommands = commands.buildUpon().addAll(
+        COMMAND_GET_DEVICE_VOLUME, COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS, COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS,
+    ).build()
+
+    /** Speaker volume in steps of [STEP] percent, so each volume-key press is a noticeable change. */
+    private fun speakerSteps(): Int? = core.cast.volume.value?.takeIf { core.cast.active.value != null }?.let { it / STEP }
+
     override fun getState(): State {
         val n = core.nowPlaying.value
-        val builder = State.Builder().setAvailableCommands(commands)
+        val steps = speakerSteps()
+        val builder = State.Builder().setAvailableCommands(if (steps != null) speakerCommands else commands)
+        if (steps != null) {
+            builder.setDeviceInfo(DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMinVolume(0).setMaxVolume(100 / STEP).build())
+                .setDeviceVolume(steps)
+        }
         if (n.queue.isEmpty() || n.index !in n.queue.indices) return builder.setPlaybackState(STATE_IDLE).build()
         return builder
             .setPlaylist(playlist(n))
@@ -134,7 +153,23 @@ class ConnectPlayer(private val core: NaviCore, scope: CoroutineScope) : SimpleB
         return Futures.immediateVoidFuture()
     }
 
+    override fun handleSetDeviceVolume(deviceVolume: Int, flags: Int): ListenableFuture<*> {
+        core.cast.setVolume(deviceVolume * STEP)
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleIncreaseDeviceVolume(flags: Int): ListenableFuture<*> {
+        speakerSteps()?.let { core.cast.setVolume((it + 1) * STEP) }
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleDecreaseDeviceVolume(flags: Int): ListenableFuture<*> {
+        speakerSteps()?.let { core.cast.setVolume((it - 1) * STEP) }
+        return Futures.immediateVoidFuture()
+    }
+
     override fun handleRelease(): ListenableFuture<*> {
+        speakerJob.cancel()
         job.cancel()
         return Futures.immediateVoidFuture()
     }

@@ -108,6 +108,7 @@ class PlayerController(
         album = song.album,
         artworkUrl = c.coverUrl(song.coverArt, 600),
         durationMs = song.duration * 1000L,
+        suffix = song.suffix,
     )
 
     /** Rebuilds stream URLs after the server address changed; [restartCurrent] also reloads the playing song in place. */

@@ -6,8 +6,9 @@ struct SettingsView: View {
         TabView {
             AccountSettings().tabItem { Label("Account", systemImage: "person.crop.circle") }
             PlaybackSettings().tabItem { Label("Playback", systemImage: "shuffle") }
-            NetworkSettings().tabItem { Label("Network", systemImage: "wifi") }
-            DeviceSettings().tabItem { Label("Devices", systemImage: "hifispeaker.2") }
+            NetworkSettings().tabItem { Label("Home Network", systemImage: "house") }
+            SpeakerSettings().tabItem { Label("Speakers", systemImage: "hifispeaker.2") }
+            DeviceSettings().tabItem { Label("Devices", systemImage: "laptopcomputer.and.iphone") }
             SoulSyncSettingsTab().tabItem { Label("SoulSync", systemImage: "arrow.down.circle") }
         }
         .frame(width: 480)
@@ -71,44 +72,124 @@ private struct PlaybackSettings: View {
 
 private struct NetworkSettings: View {
     @Environment(AppModel.self) private var model
-    @State private var url = ""
-    @State private var status: String?
+    @State private var haConfigured = false
 
     var body: some View {
         Form {
             Section {
-                TextField("Local address", text: $url, prompt: Text("http://192.168.1.10:4533"))
+                ForEach(model.homeWifi, id: \.self) { name in
+                    HStack {
+                        Label(name, systemImage: "wifi")
+                        Spacer()
+                        Button("Remove") { model.saveHomeWifi(model.homeWifi.filter { $0 != name }) }
+                    }
+                }
+                if let name = model.wifiName, !name.isEmpty, !model.homeWifi.contains(name) {
+                    Button("Add “\(name)”") { model.saveHomeWifi(model.homeWifi + [name]) }
+                } else if model.wifiName == nil {
+                    Button(model.wifiDenied ? "Allow Location in System Settings to read the Wi-Fi name" : "Add Current Wi-Fi…") {
+                        if model.wifiDenied {
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")!)
+                        } else {
+                            model.saveHomeWifi(model.homeWifi)
+                        }
+                    }
+                }
+            } header: {
+                Text("Home Wi-Fi")
             } footer: {
-                Text("Used instead of the public address whenever it answers, e.g. at home. Checked again when the network changes.")
+                Text(model.homeWifi.isEmpty
+                     ? "Optional. Add your home network so the local addresses below are used only there; otherwise wherever they answer. macOS needs Location access to read the Wi-Fi name."
+                     : "The local addresses below are used on these networks, the public ones everywhere else.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            HStack {
-                if let status {
-                    Text(status).font(.callout).foregroundStyle(.secondary)
-                } else if !model.localServer.isEmpty {
-                    Text(model.usingLocal ? "Connected through the local address" : "Using the public address")
-                        .font(.callout).foregroundStyle(.secondary)
+            LocalAddressSection(
+                title: "Navidrome",
+                prompt: "http://192.168.1.10:4533",
+                note: "Streams straight from the server at home instead of through the public address.",
+                saved: { model.localServer },
+                inUse: model.usingLocal,
+                save: { model.core.saveLocalServer(url: $0) },
+                test: { (try? await model.core.testLocalServer(url: $0)) ?? "Failed" }
+            )
+            if haConfigured {
+                LocalAddressSection(
+                    title: "Home Assistant",
+                    prompt: "http://192.168.0.40:8123",
+                    note: "Controls Music Assistant speakers through Home Assistant on your network instead of its public address.",
+                    saved: { model.core.cast.homeAssistant.localUrl },
+                    inUse: model.haUsingLocal,
+                    save: { model.core.cast.saveHomeAssistantLocal(url: $0) },
+                    test: { (try? await model.core.cast.testHomeAssistantLocal(url: $0)) ?? "Failed" }
+                )
+            } else {
+                Section("Home Assistant") {
+                    Text("Set up Home Assistant in the Speakers tab to add its local address.").foregroundStyle(.secondary)
                 }
-                Spacer()
-                Button("Test") {
-                    status = "Testing…"
-                    Task { status = (try? await model.core.testLocalServer(url: url)) ?? "Failed" }
-                }
-                .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty)
-                Button("Save") {
-                    model.core.saveLocalServer(url: url)
-                    status = nil
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(url.trimmingCharacters(in: .whitespaces) == model.localServer)
             }
         }
         .formStyle(.grouped)
         .scrollDisabled(true)
         .fixedSize(horizontal: false, vertical: true)
-        .onAppear { url = model.localServer }
+        .onAppear { haConfigured = model.core.cast.homeAssistant.configured }
     }
+}
+
+/** One local address with its own Save / Test / Remove and which address is in use now. */
+private struct LocalAddressSection: View {
+    let title: String
+    let prompt: String
+    let note: String
+    let saved: () -> String
+    let inUse: Bool
+    let save: (String) -> Void
+    let test: (String) async -> String
+    @State private var url = ""
+    @State private var current = ""
+    @State private var status: String?
+
+    var body: some View {
+        Section {
+            TextField("Local address", text: $url, prompt: Text(prompt))
+            HStack {
+                if let status {
+                    Text(status).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                } else if !current.isEmpty {
+                    Text(inUse ? "Now: local address" : "Now: public address").font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !current.isEmpty {
+                    Button("Remove") {
+                        save("")
+                        url = ""
+                        current = ""
+                        status = "Local address removed"
+                    }
+                }
+                Button("Test") {
+                    status = "Testing…"
+                    let u = url
+                    Task { status = await test(u) }
+                }
+                .disabled(trimmed.isEmpty)
+                Button("Save") {
+                    save(url)
+                    current = saved()
+                    url = current
+                    status = nil
+                }
+                .disabled(trimmed == current)
+            }
+        } header: {
+            Text(title)
+        } footer: {
+            Text(note).font(.footnote).foregroundStyle(.secondary)
+        }
+        .onAppear { current = saved(); url = current }
+    }
+
+    private var trimmed: String { url.trimmingCharacters(in: .whitespaces) }
 }
 
 private struct DeviceSettings: View {
@@ -150,6 +231,78 @@ private struct DeviceSettings: View {
                     .lineLimit(2)
             }
         }
+    }
+}
+
+private struct SpeakerSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var haUrl = ""
+    @State private var haToken = ""
+    @State private var haMessage: String?
+    @State private var haSaved = false
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Public address", text: $haUrl, prompt: Text("https://home.example.com"))
+                SecureField("Token", text: $haToken)
+                HStack {
+                    if let haMessage { Text(haMessage).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
+                    Spacer()
+                    if haSaved {
+                        Button("Remove") {
+                            model.core.cast.saveHomeAssistant(url: "", token: "")
+                            haUrl = ""
+                            haToken = ""
+                            haSaved = false
+                            haMessage = "Home Assistant removed"
+                        }
+                    }
+                    Button("Test & Save") {
+                        haMessage = "Testing…"
+                        Task {
+                            haMessage = (try? await model.core.cast.testHomeAssistant(url: haUrl, token: haToken)) ?? "Failed"
+                            model.core.cast.saveHomeAssistant(url: haUrl, token: haToken)
+                            haSaved = true
+                        }
+                    }
+                    .disabled(blank(haUrl, haToken))
+                }
+            } header: {
+                Text("Music Assistant via Home Assistant")
+            } footer: {
+                Text("Optional. At home, speakers that support DLNA are played directly from Navidrome's local address. Music Assistant speakers can also be played through Home Assistant, which also works away from home. Create a long-lived token in Home Assistant under your profile → Security. Its local address is in the Home Network tab.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                if model.castTargets.isEmpty {
+                    Text(model.castSearching ? "Looking for speakers…" : "No speakers found. DLNA speakers show up on the home network; others need Home Assistant.").foregroundStyle(.secondary)
+                }
+                ForEach(model.castTargets, id: \.id) { target in
+                    LabeledContent(target.name, value: target.detail)
+                }
+                HStack {
+                    Spacer()
+                    Button("Look Again") { model.findSpeakers() }.disabled(model.castSearching)
+                }
+            } header: {
+                Text("Speakers")
+            }
+        }
+        .formStyle(.grouped)
+        .scrollDisabled(true)
+        .fixedSize(horizontal: false, vertical: true)
+        .onAppear {
+            let ha = model.core.cast.homeAssistant
+            haUrl = ha.url
+            haToken = ha.token
+            haSaved = ha.configured
+        }
+    }
+
+    private func blank(_ a: String, _ b: String) -> Bool {
+        a.trimmingCharacters(in: .whitespaces).isEmpty || b.trimmingCharacters(in: .whitespaces).isEmpty
     }
 }
 

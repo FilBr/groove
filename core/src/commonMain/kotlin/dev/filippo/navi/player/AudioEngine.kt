@@ -8,6 +8,7 @@ data class EngineItem(
     val album: String?,
     val artworkUrl: String?,
     val durationMs: Long,
+    val suffix: String? = null,
 )
 
 data class EngineState(

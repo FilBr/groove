@@ -3,7 +3,13 @@ package dev.filippo.navi.android
 import android.app.Application
 import android.content.ComponentName
 import android.net.ConnectivityManager
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
+import android.os.PowerManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +19,9 @@ import com.google.common.util.concurrent.ListenableFuture
 import dev.filippo.navi.NaviCore
 import dev.filippo.navi.ui.AppState
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 class NaviApplication : Application() {
     lateinit var engine: ExoEngine
@@ -34,11 +43,66 @@ class NaviApplication : Application() {
             scope = MainScope(),
         )
         core.resumeLastSession()
-        val main = Handler(Looper.getMainLooper())
-        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { main.post { core.networkChanged() } }
-        })
         app = AppState(core, engine.streamCache)
+        watchNetwork(core)
+        keepAwakeWhileCasting(core)
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
+    }
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    /** Re-checks the server address on network changes and reports the Wi-Fi name; call again once Location is granted. */
+    fun watchNetwork(core: NaviCore = app.core) {
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        networkCallback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }
+        val main = Handler(Looper.getMainLooper())
+        val located = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val callback = if (Build.VERSION.SDK_INT >= 31) {
+            object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+                override fun onAvailable(network: Network) { main.post { core.networkChanged() } }
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    val name = wifiName(caps, located)
+                    main.post { core.wifiChanged(name) }
+                }
+                override fun onLost(network: Network) { main.post { core.wifiChanged("") } }
+            }
+        } else {
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) { main.post { core.networkChanged() } }
+                @Suppress("DEPRECATION")
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    val name = when {
+                        !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> ""
+                        !located -> null
+                        else -> getSystemService(WifiManager::class.java).connectionInfo?.ssid?.let(::cleanSsid)
+                    }
+                    main.post { core.wifiChanged(name) }
+                }
+                override fun onLost(network: Network) { main.post { core.wifiChanged("") } }
+            }
+        }
+        networkCallback = callback
+        connectivity.registerDefaultNetworkCallback(callback)
+    }
+
+    private fun wifiName(caps: NetworkCapabilities, located: Boolean): String? {
+        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return ""
+        if (!located || Build.VERSION.SDK_INT < 29) return null
+        return (caps.transportInfo as? WifiInfo)?.ssid?.let(::cleanSsid)
+    }
+
+    /** "\"Home\"" → Home; Android redacts the name as "<unknown ssid>" without Location access. */
+    private fun cleanSsid(raw: String): String? = raw.removeSurrounding("\"").takeIf { it.isNotBlank() && it != WifiManager.UNKNOWN_SSID.removeSurrounding("\"") && it != "<unknown ssid>" }
+
+    /** ExoPlayer is idle while a speaker plays, so the CPU and Wi-Fi are held here for the polling. */
+    @Suppress("DEPRECATION")
+    private fun keepAwakeWhileCasting(core: NaviCore) {
+        val wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "navi:cast").apply { setReferenceCounted(false) }
+        val wifi = getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "navi:cast").apply { setReferenceCounted(false) }
+        MainScope().launch {
+            combine(core.cast.active, core.player.state) { target, s -> target != null && s.playing }.distinctUntilChanged().collect { on ->
+                if (on) { wake.acquire(); wifi.acquire() } else { wake.release(); wifi.release() }
+            }
+        }
     }
 }

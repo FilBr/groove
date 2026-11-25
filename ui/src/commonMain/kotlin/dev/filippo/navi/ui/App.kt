@@ -117,6 +117,7 @@ private fun ScreenContent(app: AppState) {
                 is Screen.Artist -> ArtistScreen(screen.id)
                 is Screen.Playlist -> PlaylistScreen(screen.id)
                 is Screen.Shelf -> ShelfScreen(screen.type, screen.title)
+                is Screen.SettingsPage -> SettingsPageScreen(screen.section)
             }
         }
     }

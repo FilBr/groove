@@ -92,6 +92,7 @@ final class AVEngine: NSObject, AudioEngine {
         pendingSeekMs = ms
         player.seek(to: CMTime(value: ms, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             DispatchQueue.main.async {
+                print("NaviEngine seek to \(ms)ms finished=\(finished) now=\(Int((self?.player.currentTime().seconds ?? -1) * 1000))ms current=\(self?.pendingSeekMs == ms)")
                 guard let self, self.pendingSeekMs == ms else { return }
                 self.pendingSeekMs = nil
                 if self.playAfterSeek {
@@ -132,6 +133,7 @@ final class AVEngine: NSObject, AudioEngine {
 
     private func start(_ newIndex: Int32, positionMs: Int64, play: Bool) {
         guard items.indices.contains(Int(newIndex)), let url = URL(string: items[Int(newIndex)].url) else { return }
+        print("NaviEngine start index=\(newIndex) at=\(positionMs)ms play=\(play)")
         index = newIndex
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers()])
         let item = AVPlayerItem(asset: asset)
@@ -151,6 +153,7 @@ final class AVEngine: NSObject, AudioEngine {
         readyObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             guard item.status != .unknown else { return }
             DispatchQueue.main.async {
+                print("NaviEngine item status=\(item.status.rawValue) error=\(item.error?.localizedDescription ?? "none")")
                 guard let self, self.player.currentItem === item, self.readyObservation != nil else { return }
                 self.readyObservation = nil
                 self.seek(self.pendingSeekMs ?? positionMs)

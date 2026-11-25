@@ -30,6 +30,7 @@ kotlin {
             api(libs.coroutines.core)
             implementation(libs.serialization.json)
             implementation(libs.ktor.client.core)
+            implementation(libs.ktor.network)
             implementation(libs.ktor.client.websockets)
         }
         commonTest.dependencies {

@@ -95,7 +95,7 @@ private struct SongColumn: View {
         VStack(alignment: .leading, spacing: 0) {
             CoverView(coverArt: song.coverArt, size: 600, corner: 14)
                 .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
-            Kicker(text: model.now.remoteDeviceName.map { "Playing on \($0)" } ?? "Now playing")
+            Kicker(text: model.playingOn.map { "Playing on \($0)" } ?? "Now playing")
                 .foregroundStyle(.tint)
                 .padding(.top, 26)
             Text(song.title)

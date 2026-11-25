@@ -519,7 +519,7 @@ struct QueueView: View {
             VStack(alignment: .leading, spacing: 20) {
                 if let song = model.current {
                     VStack(alignment: .leading, spacing: 10) {
-                        Kicker(text: model.now.remoteDeviceName.map { "Playing on \($0)" } ?? "Now playing")
+                        Kicker(text: model.playingOn.map { "Playing on \($0)" } ?? "Now playing")
                             .foregroundStyle(model.palette.accentColor)
                         HStack(spacing: 12) {
                             CoverView(coverArt: song.coverArt, size: 300, corner: 4).frame(width: 64)

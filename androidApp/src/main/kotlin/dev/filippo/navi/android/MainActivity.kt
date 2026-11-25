@@ -1,6 +1,8 @@
 package dev.filippo.navi.android
 
+import android.Manifest
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -17,6 +19,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = (application as NaviApplication).app
+        val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            (application as NaviApplication).watchNetwork()
+        }
+        app.requestWifiName = {
+            askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        }
         setContent {
             BackHandler(enabled = app.canGoBack) { app.back() }
             Box(Modifier.fillMaxSize().background(AppColors.background)) {

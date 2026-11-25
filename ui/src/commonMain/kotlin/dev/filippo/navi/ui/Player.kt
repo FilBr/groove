@@ -5,6 +5,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,6 +55,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import dev.filippo.navi.cast.CastTarget
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -122,8 +126,9 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
             Cover(song.coverArt, Modifier.size(44.dp), size = 120, corner = 8.dp)
             Column(Modifier.weight(1f)) {
                 Text(song.title, style = body(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val sub = now.remoteDeviceName?.let { "Playing on $it" } ?: song.artist.orEmpty()
-                Text(sub, style = body(12.sp, color = if (now.remoteDeviceName != null) p.accent else Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val elsewhere = playingOn()
+                val sub = elsewhere?.let { "Playing on $it" } ?: song.artist.orEmpty()
+                Text(sub, style = body(12.sp, color = if (elsewhere != null) p.accent else Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             DeviceButton(size = 40.dp)
             CircleIconButton(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", size = 40.dp) { app.core.toggle() }
@@ -161,7 +166,8 @@ fun NowPlayingScreen(modifier: Modifier = Modifier) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             CircleIconButton(Icons.Default.KeyboardArrowDown, "Close") { app.playerOpen = false }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Kicker(now.remoteDeviceName?.let { "Playing on $it" } ?: "Now playing", color = if (now.remoteDeviceName != null) p.accent else Ink.secondary)
+                val elsewhere = playingOn()
+                Kicker(elsewhere?.let { "Playing on $it" } ?: "Now playing", color = if (elsewhere != null) p.accent else Ink.secondary)
                 song.album?.let { Text(it, Modifier.padding(top = 2.dp), style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
             DeviceButton()
@@ -335,65 +341,137 @@ fun QueuePane(modifier: Modifier = Modifier) {
 }
 
 
-/** Opens the device list when the hub is configured; lights up while playing elsewhere. */
+/** Where this session plays when it's not this device: another device or a speaker. */
+@Composable
+fun playingOn(): String? {
+    val app = LocalApp.current
+    val remote = app.core.nowPlaying.collectAsState().value.remoteDeviceName
+    val cast by app.core.cast.active.collectAsState()
+    return remote ?: cast?.name
+}
+
+/** Opens the device and speaker list; lights up while playing elsewhere. */
 @Composable
 fun DeviceButton(size: androidx.compose.ui.unit.Dp = 40.dp) {
     val app = LocalApp.current
-    val continuity by app.core.continuity.collectAsState()
-    val c = continuity ?: return
-    val active by c.activeDeviceId.collectAsState()
     val p = rememberNowPalette() ?: Palette.Fallback
     var open by remember { mutableStateOf(false) }
-    val remote = active != null && active != app.core.deviceId
-    CircleIconButton(Icons.Default.Devices, "Play on", size = size, tint = if (remote) p.accent else Color.White) { open = true }
+    val elsewhere = playingOn() != null
+    CircleIconButton(Icons.Default.Devices, "Play on", size = size, tint = if (elsewhere) p.accent else Color.White) {
+        open = true
+        app.core.cast.refresh()
+    }
     if (open) DeviceSheet { open = false }
 }
 
 @Composable
 private fun DeviceSheet(onDismiss: () -> Unit) {
     val app = LocalApp.current
-    val c = app.core.continuity.collectAsState().value ?: return
-    val devices by c.devices.collectAsState()
-    val active by c.activeDeviceId.collectAsState()
-    val connected by c.connected.collectAsState()
+    val c = app.core.continuity.collectAsState().value
+    val devices = c?.devices?.collectAsState()?.value.orEmpty()
+    val active = c?.activeDeviceId?.collectAsState()?.value
+    val connected = c?.connected?.collectAsState()?.value ?: false
     val localPlaying = app.core.player.state.collectAsState().value.playing
+    val speakers by app.core.cast.targets.collectAsState()
+    val casting by app.core.cast.active.collectAsState()
+    val searching by app.core.cast.searching.collectAsState()
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().glassCard(radius = 24.dp, tint = Color.Black.copy(alpha = 0.6f)).padding(20.dp)) {
+        Column(
+            Modifier.widthIn(max = 420.dp).fillMaxWidth().glassCard(radius = 24.dp, tint = Color.Black.copy(alpha = 0.6f))
+                .verticalScroll(rememberScrollState()).padding(20.dp),
+        ) {
             Kicker("Continuity")
             Text("Play on", Modifier.padding(top = 6.dp), style = display(26.sp, FontWeight.Black))
             TitleRule(Modifier.padding(top = 10.dp, bottom = 14.dp))
-            if (!connected) {
+            if (c != null && !connected) {
                 Text("Can't reach your server right now.", Modifier.padding(bottom = 8.dp), style = body(14.sp, color = Ink.secondary))
-            } else if (devices.size <= 1) {
+            } else if (c != null && devices.size <= 1) {
                 Text("Open Navi Player on another device signed in to this server and it shows up here.", Modifier.padding(bottom = 8.dp), style = body(14.sp, color = Ink.secondary))
             }
+            val selfListed = devices.any { it.id == app.core.deviceId }
+            if (!selfListed && casting != null) {
+                DeviceRow(Icons.Default.PhoneAndroid, "This device", "Bring playback back", active = false, playing = false) { onDismiss(); app.core.cast.stopCasting() }
+            }
             devices.sortedByDescending { it.id == app.core.deviceId }.forEach { d ->
-                val isActive = d.id == active || (active == null && d.id == app.core.deviceId)
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .background(if (isActive) Color.White.copy(alpha = 0.1f) else Color.Transparent)
-                        .tap { onDismiss(); app.core.playOn(d.id) }
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Icon(if (d.platform == "android") Icons.Default.PhoneAndroid else Icons.Default.Computer, null, tint = Color.White)
-                    Column(Modifier.weight(1f)) {
-                        Text(if (d.id == app.core.deviceId) "This device" else d.name, style = body(15.sp, FontWeight.SemiBold))
-                        val self = d.id == app.core.deviceId
-                        val kind = when (d.platform) { "android" -> "Android"; "macos" -> "Mac"; "windows" -> "Windows"; else -> "Computer" }
-                        val status = when {
-                            self && localPlaying -> "Playing"
-                            self -> d.name
-                            isActive -> "Playing · $kind"
-                            else -> kind
-                        }
-                        Text(status, style = body(12.sp, color = Ink.secondary))
-                    }
-                    if (isActive && (d.id != app.core.deviceId || localPlaying)) Equalizer(true, Color.White)
+                val self = d.id == app.core.deviceId
+                val isActive = casting == null && (d.id == active || (active == null && self))
+                val kind = when (d.platform) { "android" -> "Android"; "macos" -> "Mac"; "windows" -> "Windows"; else -> "Computer" }
+                val status = when {
+                    self && isActive && localPlaying -> "Playing"
+                    self -> d.name
+                    isActive -> "Playing · " + (app.core.nowPlaying.value.remote?.state?.speaker?.let { "on $it" } ?: kind)
+                    else -> kind
                 }
+                DeviceRow(
+                    if (d.platform == "android") Icons.Default.PhoneAndroid else Icons.Default.Computer,
+                    if (self) "This device" else d.name, status, isActive, playing = isActive && (!self || localPlaying),
+                ) { onDismiss(); app.core.playOn(d.id) }
+            }
+            Kicker("Speakers", Modifier.padding(top = 18.dp, bottom = 6.dp))
+            if (speakers.isEmpty()) {
+                Text(if (searching) "Looking for speakers…" else if (app.core.cast.homeAssistant.configured) "No speakers found." else "No speakers found on this network. Set up Home Assistant in Settings → Speakers for Music Assistant speakers.", Modifier.padding(vertical = 8.dp), style = body(14.sp, color = Ink.secondary))
+            }
+            speakers.forEach { t ->
+                val on = t.id == casting?.id
+                val how = t.detail
+                DeviceRow(Icons.Default.Speaker, t.name, if (on) "Playing · $how" else how, on, playing = on && localPlaying) {
+                    onDismiss()
+                    if (on) app.core.cast.stopCasting() else app.core.cast.castTo(t)
+                }
+                if (on) SpeakerVolume()
             }
         }
+    }
+}
+
+/** Drag-only volume slider for the speaker being cast to (the phone's volume keys work too). */
+@Composable
+private fun SpeakerVolume() {
+    val app = LocalApp.current
+    val volume by app.core.cast.volume.collectAsState()
+    val level = volume ?: return
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val fraction = drag ?: (level / 100f)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        BoxWithConstraints(
+            Modifier.weight(1f).height(28.dp).pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { drag = level / 100f },
+                    onDragEnd = { drag = null },
+                    onDragCancel = { drag = null },
+                ) { change, dx ->
+                    val next = ((drag ?: 0f) + dx / size.width).coerceIn(0f, 1f)
+                    drag = next
+                    app.core.cast.setVolume((next * 100).toInt())
+                    change.consume()
+                }
+            },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(Modifier.fillMaxWidth().height(if (drag != null) 6.dp else 4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f))) {
+                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.White))
+            }
+        }
+        Text("${(fraction * 100).toInt()}", style = body(12.sp, FontWeight.Medium, Ink.secondary))
+    }
+}
+
+@Composable
+private fun DeviceRow(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, status: String, active: Boolean, playing: Boolean, onTap: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(if (active) Color.White.copy(alpha = 0.1f) else Color.Transparent)
+            .tap(onClick = onTap)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Icon(icon, null, tint = Color.White)
+        Column(Modifier.weight(1f)) {
+            Text(name, style = body(15.sp, FontWeight.SemiBold))
+            Text(status, style = body(12.sp, color = Ink.secondary))
+        }
+        if (playing) Equalizer(true, Color.White)
     }
 }
 
@@ -427,7 +505,7 @@ fun DesktopPlayerBar(modifier: Modifier = Modifier) {
             Cover(song.coverArt, Modifier.size(52.dp), size = 160, corner = 8.dp)
             Column {
                 Text(song.title, style = body(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(now.remoteDeviceName?.let { "Playing on $it" } ?: song.artist.orEmpty(), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(playingOn()?.let { "Playing on $it" } ?: song.artist.orEmpty(), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Column(Modifier.weight(1.4f), horizontalAlignment = Alignment.CenterHorizontally) {

@@ -93,7 +93,7 @@ private struct NowPlayingInfo: View {
                 .disabled(song.albumId == nil)
 
                 if let artist = song.artist {
-                    ArtistLink(name: artist, device: model.now.remoteDeviceName) { openArtist(song) }
+                    ArtistLink(name: artist, device: model.playingOn) { openArtist(song) }
                         .layoutPriority(1)
                 }
             }
@@ -336,7 +336,7 @@ private struct VolumeControl: View {
     @State private var dragging = false
 
     private var icon: String {
-        switch model.volume {
+        switch model.outputVolume {
         case 0: "speaker.slash.fill"
         case ..<0.34: "speaker.wave.1.fill"
         case ..<0.67: "speaker.wave.2.fill"
@@ -364,8 +364,8 @@ private struct VolumeControl: View {
             }
         }
         .onChange(of: dragging) { updateOpen() }
-        .disabled(model.isRemote)
-        .help(model.isRemote ? "Volume is controlled on the playing device" : "")
+        .disabled(model.isRemote || (model.castTarget != nil && model.castVolume == nil))
+        .help(model.isRemote ? "Volume is controlled on the playing device" : model.castTarget.map { "\($0.name) volume" } ?? "")
     }
 
     private func updateOpen() {
@@ -388,12 +388,12 @@ private struct VolumePanel: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Text("\(Int((model.volume * 100).rounded()))")
+            Text("\(Int((model.outputVolume * 100).rounded()))")
                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.6))
             ZStack(alignment: .bottom) {
                 Capsule().fill(.white.opacity(0.14))
-                Capsule().fill(.white).frame(height: max(6, trackHeight * model.volume))
+                Capsule().fill(.white).frame(height: max(6, trackHeight * model.outputVolume))
             }
             .frame(width: 6, height: trackHeight)
             .padding(.horizontal, 12)
@@ -401,7 +401,7 @@ private struct VolumePanel: View {
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { g in
                     dragging = true
-                    model.volume = min(1, max(0, 1 - g.location.y / trackHeight))
+                    model.outputVolume = min(1, max(0, 1 - g.location.y / trackHeight))
                 }
                 .onEnded { _ in dragging = false })
         }
@@ -430,22 +430,34 @@ struct DevicePicker: View {
             } else {
                 Section("Play On") {
                     ForEach(model.devices.sorted { a, _ in a.id == model.deviceId }, id: \.id) { device in
-                        Toggle(isOn: Binding(get: { device.id == model.activeDeviceId }, set: { _ in model.playOn(device) })) {
+                        Toggle(isOn: Binding(get: { device.id == model.activeDeviceId && model.castTarget == nil }, set: { _ in model.playOn(device) })) {
                             Label(device.id == model.deviceId ? "This Mac" : device.name, systemImage: icon(device.platform))
                         }
                     }
                 }
             }
+            Section("Speakers") {
+                if model.castTarget != nil, model.devices.count <= 1 || !model.hubConnected {
+                    Button("Play on This Mac") { model.stopCasting() }
+                }
+                ForEach(model.castTargets, id: \.id) { target in
+                    Toggle(isOn: Binding(get: { target.id == model.castTarget?.id }, set: { on in on ? model.castTo(target) : model.stopCasting() })) {
+                        Label(target.detail.isEmpty ? target.name : "\(target.name) · \(target.detail)", systemImage: "hifispeaker")
+                    }
+                }
+                Button(model.castSearching ? "Looking for Speakers…" : model.castTargets.isEmpty ? "Find Speakers" : "Look Again") { model.findSpeakers() }
+                    .disabled(model.castSearching)
+            }
         } label: {
-            Image(systemName: "airplayaudio")
+            Image(systemName: model.castTarget != nil ? "hifispeaker.fill" : "airplayaudio")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(model.isRemote ? model.palette.accentColor : .secondary)
+                .foregroundStyle(model.isRemote || model.castTarget != nil ? model.palette.accentColor : .secondary)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Play on another device")
+        .help(model.castTarget.map { "Playing on \($0.name)" } ?? "Play on another device or speaker")
     }
 
     private func icon(_ platform: String) -> String {

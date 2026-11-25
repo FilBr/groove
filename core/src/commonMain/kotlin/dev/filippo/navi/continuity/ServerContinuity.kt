@@ -57,6 +57,8 @@ internal data class DeviceStatus(
     val focus: Boolean = false,
     val shuffle: Boolean = false,
     val repeat: Int = 0,
+    /** Speaker this device is casting to. */
+    val speaker: String? = null,
     val cmds: List<ServerCommand> = emptyList(),
 )
 
@@ -98,6 +100,7 @@ class ServerContinuity internal constructor(
     private val platform: String,
     private val foreground: StateFlow<Boolean>,
     private val focused: StateFlow<Boolean> = foreground,
+    private val speaker: StateFlow<String?> = MutableStateFlow(null),
 ) : Continuity {
     private val _connected = MutableStateFlow(false)
     override val connected: StateFlow<Boolean> = _connected.asStateFlow()
@@ -365,7 +368,7 @@ class ServerContinuity internal constructor(
         remoteKey = key
         val index = queueSongs.indexOfFirst { it.id == song.id }
         val (queue, i) = if (index >= 0) queueSongs to index else listOf(song) to 0
-        _remote.value = RemoteSession(SessionState(active.id, queue, i, livePosition(active), active.playing, active.shuffle, active.repeat), TimeSource.Monotonic.markNow())
+        _remote.value = RemoteSession(SessionState(active.id, queue, i, livePosition(active), active.playing, active.shuffle, active.repeat, active.speaker), TimeSource.Monotonic.markNow())
     }
 
     private fun execute(command: ServerCommand) {
@@ -408,7 +411,7 @@ class ServerContinuity internal constructor(
         }
         val changes = player.state.map { listOf(it.current?.id, it.playing, it.index, it.buffering, it.shuffle, it.repeat) }.distinctUntilChanged().drop(1).map { }
         val focusChanges = combine(focused, foreground) { f, fg -> f && fg }.distinctUntilChanged().drop(1).map { }
-        merge(flow { emit(Unit) }, changes, focusChanges, player.userActions, queueMemory.queueRev.drop(1).map { }, publishRequests, heartbeat)
+        merge(flow { emit(Unit) }, changes, focusChanges, player.userActions, queueMemory.queueRev.drop(1).map { }, speaker.drop(1).map { }, publishRequests, heartbeat)
             .debounce(300)
             .collect { runCatching { publish() }.onFailure { if (it is CancellationException) throw it; _lastError.value = it.message } }
     }
@@ -439,6 +442,7 @@ class ServerContinuity internal constructor(
             focus = focused.value && foreground.value && !offline,
             shuffle = s.shuffle,
             repeat = s.repeat,
+            speaker = speaker.value.takeIf { !offline },
             cmds = outbox,
         )
         val comment = CONTINUITY_MARKER + json.encodeToString(DeviceStatus.serializer(), status)

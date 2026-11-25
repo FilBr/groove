@@ -7,6 +7,8 @@ struct NaviPlayerApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = AppModel()
 
+    init() { setvbuf(stdout, nil, _IOLBF, 0) }
+
     var body: some Scene {
         Window("Navi Player", id: "main") {
             RootView()
@@ -46,8 +48,15 @@ struct NaviPlayerApp: App {
                             set: { _ in model.playOn(device) }
                         ))
                     }
+                    if !model.castTargets.isEmpty { Divider() }
+                    ForEach(model.castTargets, id: \.id) { target in
+                        Toggle(target.name, isOn: Binding(
+                            get: { target.id == model.castTarget?.id },
+                            set: { on in on ? model.castTo(target) : model.stopCasting() }
+                        ))
+                    }
                 }
-                .disabled(model.devices.count <= 1)
+                .disabled(model.devices.count <= 1 && model.castTargets.isEmpty)
             }
         }
 

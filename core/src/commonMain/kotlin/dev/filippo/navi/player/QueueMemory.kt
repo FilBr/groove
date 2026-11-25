@@ -103,7 +103,7 @@ internal class QueueMemory(
         if (q.songs.isEmpty()) return
         val index = q.index.coerceIn(q.songs.indices)
         lastId = q.songs[index].id
-        val duration = (q.songs[index].duration ?: 0) * 1000L
+        val duration = q.songs[index].duration * 1000L
         val position = if (duration > 0 && q.positionMs >= duration - 2_000) 0 else q.positionMs
         player.load(q.songs, index, position, play = false)
     }

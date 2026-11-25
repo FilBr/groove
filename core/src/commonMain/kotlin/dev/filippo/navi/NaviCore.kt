@@ -1,5 +1,7 @@
 package dev.filippo.navi
 
+import dev.filippo.navi.cast.CastManager
+import dev.filippo.navi.cast.SwitchingEngine
 import dev.filippo.navi.continuity.Continuity
 import dev.filippo.navi.continuity.ContinuityClient
 import dev.filippo.navi.continuity.ServerContinuity
@@ -96,6 +98,37 @@ class NaviCore(
     private val _usingLocal = MutableStateFlow(store.read("usingLocal") == "1" && _localServer.value.isNotBlank())
     val usingLocal: StateFlow<Boolean> = _usingLocal.asStateFlow()
 
+    private val _homeWifi = MutableStateFlow(store.read("homeWifi")?.split('\n')?.filter { it.isNotBlank() }.orEmpty())
+    /** Wi-Fi names where the local address is used; empty means wherever it answers. */
+    val homeWifi: StateFlow<List<String>> = _homeWifi.asStateFlow()
+
+    private val _wifiName = MutableStateFlow<String?>(null)
+    /** The Wi-Fi this device is on: null when unknown (no permission), "" when not on Wi-Fi. */
+    val wifiName: StateFlow<String?> = _wifiName.asStateFlow()
+
+    fun saveHomeWifi(names: List<String>) {
+        val clean = names.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        store.write("homeWifi", clean.joinToString("\n").ifEmpty { null })
+        _homeWifi.value = clean
+        probeLocal()
+        cast.recheckHomeAssistant()
+    }
+
+    /** Platforms report the current Wi-Fi name here (null if it can't be read, "" when not on Wi-Fi). */
+    fun wifiChanged(name: String?) {
+        if (name == _wifiName.value) return
+        _wifiName.value = name
+        probeLocal()
+        cast.recheckHomeAssistant()
+    }
+
+    /** Whether the local address should be tried on this network. */
+    private fun atHome(): Boolean {
+        val homes = _homeWifi.value
+        val wifi = _wifiName.value
+        return homes.isEmpty() || wifi == null || wifi in homes
+    }
+
     private fun baseUrl(c: Credentials, local: Boolean) = _localServer.value.takeIf { local && it.isNotBlank() } ?: c.serverUrl
 
     // Reuses the client for unchanged credentials so screens don't reload twice at startup.
@@ -112,12 +145,17 @@ class NaviCore(
 
     /** Call when the network changes: re-checks whether the local address is reachable. */
     fun networkChanged() {
+        probeLocal()
+        cast.refresh()
+    }
+
+    private fun probeLocal() {
         probeJob?.cancel()
         probeJob = scope.launch {
             delay(800)
             val c = _credentials.value ?: return@launch
             val local = _localServer.value.trim().takeIf { it.isNotBlank() }
-            val reachable = local != null && withTimeoutOrNull(2_500) {
+            val reachable = local != null && atHome() && withTimeoutOrNull(2_500) {
                 runCatching { SubsonicClient(http, c, null, local).ping() }.isSuccess
             } == true
             if (reachable == _usingLocal.value) return@launch
@@ -157,7 +195,17 @@ class NaviCore(
         }
     }
 
-    val player = PlayerController(engine, { client.value }, scope)
+    private val engines = SwitchingEngine(engine)
+
+    val player = PlayerController(engines, { client.value }, scope)
+
+    /** Speakers to play through: Music Assistant players, via Home Assistant. */
+    val cast = CastManager(http, store, scope, engines, player, { client.value }, pullSession = {
+        if (nowPlaying.value.remote != null) {
+            playOn(deviceId)
+            withTimeoutOrNull(10_000) { player.state.first { it.current != null } }
+        }
+    }, atHome = { atHome() })
 
     private val queueMemory = QueueMemory(store, player, { client.value }, scope)
     private var resuming = false
@@ -241,11 +289,13 @@ class NaviCore(
         get() = focusedFlow.value
         set(value) { focusedFlow.value = value }
 
+    private val castingTo: StateFlow<String?> = cast.active.map { it?.name }.stateIn(scope, SharingStarted.Eagerly, null)
+
     private val remoteInfo = _continuity.flatMapLatest { c ->
         if (c == null) flowOf(null)
         else combine(c.activeDeviceId, c.devices, c.remote) { active, devices, remote ->
             val device = devices.firstOrNull { it.id == active && it.id != deviceId }
-            if (device != null && remote != null) device.name to remote else null
+            if (device != null && remote != null) (remote.state.speaker?.let { "$it via ${device.name}" } ?: device.name) to remote else null
         }
     }
 
@@ -267,9 +317,10 @@ class NaviCore(
         }
         restartContinuity()
         watchScrobbles()
+        cast.refresh()
         scope.launch {
             while (true) {
-                if (_localServer.value.isNotBlank()) networkChanged()
+                if (_localServer.value.isNotBlank()) probeLocal()
                 delay(120_000)
             }
         }
@@ -367,6 +418,12 @@ class NaviCore(
     fun skipTo(index: Int) = control(RemoteCommand("skipTo", index.toLong())) { player.skipTo(index) }
 
     fun playOn(targetDeviceId: String) {
+        if (cast.active.value != null) {
+            // Leaving a speaker: stop it quietly before handing the session to the chosen device.
+            if (targetDeviceId != deviceId) player.pause()
+            cast.stopCasting { if (targetDeviceId != deviceId) _continuity.value?.transferTo(targetDeviceId) }
+            return
+        }
         _continuity.value?.transferTo(targetDeviceId)
     }
 
@@ -376,7 +433,7 @@ class NaviCore(
         val hub = _hub.value
         if (_credentials.value == null) return
         if (hub.url.isBlank() || hub.token.isBlank()) {
-            _continuity.value = ServerContinuity(scope, player, queueMemory, { client.value }, store, deviceId, hub.deviceName, platform, foregroundFlow, focusedFlow)
+            _continuity.value = ServerContinuity(scope, player, queueMemory, { client.value }, store, deviceId, hub.deviceName, platform, foregroundFlow, focusedFlow, castingTo)
                 .also { it.start() }
             return
         }

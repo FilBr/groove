@@ -40,8 +40,40 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 - [x] Per-network server address: optional local URL (Settings → Home network / Mac Settings → Network), used whenever it answers a ping; re-checked on network change and every 2 min; queue stream URLs swap over (playing song restarts in place when leaving home). Reachability instead of SSID, so no location permission
 - [ ] Try the local address at home: set it in Settings on each device and confirm the status line says "Connected through the local address"
-- [ ] Casting to the Yamaha RX-V4A — must work reliably (investigate MusicCast API, DLNA/UPnP AVTransport, AirPlay 2 from Mac; compare with what Symfonium uses)
-- [ ] Device picker integration: cast targets alongside Continuity devices
+- [x] Casting core (`core/.../cast/`): `SwitchingEngine` moves the queue, index, position and repeat between this device's engine and a speaker; Continuity, the notification and remotes are unchanged (the session plays "on" this device, through the speaker)
+- [x] ~~Direct Music Assistant route (MA URL + token)~~ removed: Music Assistant is reached only through Home Assistant (local or public address); songs are queued as `opensubsonic://track/<id>` so MA fetches from Navidrome itself
+- [x] ~~Direct DLNA route~~ removed once casting via HA worked: SSDP discovery (renderers seen once are remembered and re-checked over HTTP if multicast replies are blocked), AVTransport SetAVTransportURI/Play/Pause/Seek with DIDL-Lite metadata, SetNextAVTransportURI for gapless (falls back to advancing on STOPPED)
+- [x] ~~In-app relay for DLNA~~ removed with DLNA: Navidrome is HTTPS-only and off-site, so a tiny HTTP server re-serves each stream on the LAN (Range, DLNA headers); the server's own URL is used directly when it's plain http
+- [x] Device picker integration: "Speakers" section under the Continuity devices (Mac player bar + Playback › Play On; Compose device sheet); "Playing on Living Room" labels; choosing a device stops the cast
+- [x] Android holds a wake lock + Wi-Fi lock while a speaker plays (ExoPlayer is idle then, so nothing else keeps the polling awake)
+- [x] Tests: HA command sequence (mock)
+- [ ] **Check:** Mac — the player bar's speaker menu lists "Living Room · Music Assistant"; play on it, then pause, seek, skip, let a song end, and switch back to This Mac
+- [ ] **Check:** Android — same from the device sheet, with the screen off for a few songs
+- [x] Speaker volume while casting: Mac volume control drives the speaker; Android volume keys / system panel control it (media session as remote playback, 2% steps) plus a drag-only slider in the device sheet; HA `media_player.volume_set`, latest value only while dragging; increases capped at +15 per step so a stray click can't blast it; never changed automatically
+- [ ] **Check:** speaker volume from the Mac control and the phone's volume keys
+- [x] Home Wi-Fi: optional list of Wi-Fi names (Mac Settings → Network, Compose Settings → Home network, "Add <current Wi-Fi>"); on them the local address is used (after a ping), elsewhere the public one; falls back to "wherever it answers" when the name can't be read. Mac reads it via CoreWLAN (needs Location), Android via the network callback (needs Location; redacted in the background, so falls back then)
+- [x] Speaker keeps playing when the app quits and is picked up again on the next launch (remembered `castActive`; matches the speaker's current track to the restored queue by the Navidrome id in MA's provider mappings, since MA reports `library://track/<n>`). Verified: Mac relaunch re-attached to Living Room
+- [x] **Check:** cast, quit/relaunch the Mac app → the receiver keeps playing and the app shows "Playing on Living Room" with working controls
+- [x] Music Assistant away from home through Home Assistant's public URL (Settings → Speakers: HA URL + long-lived token). MA players come from HA's media players (`mass_player_type`); `music_assistant.play_media` (replace / add / replace_next with the queue from the current song on), `get_queue` for the current index, media_player actions for play/pause/seek/next/volume/repeat; the Yamaha is listed once, via MA
+- [x] Casting through HA confirmed at home (Mac → Living Room)
+- [ ] **Check:** cast to Living Room over mobile data (phone off Wi-Fi)
+- [x] Direct DLNA and the in-app relay removed: Music Assistant via HA is the only casting route
+- [x] DLNA brought back (rewritten; the first version was never committed) as the at-home route, with MA via HA as the fallback: MA's positions lag and it can't start mid-track. SSDP via ktor-network UDP in common code (no per-platform code) + remembered description URLs; a speaker known to both is listed once ("Music Assistant · DLNA at home"); DLNA is used whenever Navidrome's plain-http local address is active, so no relay is needed; DLNA-only speakers (e.g. Home TV) work at home only
+- [x] DLNA engine: Seek before Play where the renderer allows it (else muted until the seek lands), gapless via SetNextAVTransportURI, end-of-song fallback, repeat, renderer's own position, exact stop position on hand-back, volume via RenderingControl, re-attach (`castRoute`)
+- [ ] **Check:** cast mid-song to Living Room at home → no 0:00 blip; switch back → the Mac continues exactly where the receiver stopped; let a song end (gapless?); volume
+- [x] Bug: Mac position fell behind the receiver while casting via HA, and switching back to the Mac restarted the song at 0:00. HA's `media_position` lags (stayed 0 after a seek, 4 s while MA was at 9 s); the position now comes from MA's queue `elapsed_time` (HA's only as fallback), keeping the running position when within 1.5 s
+- [x] Switching back from a speaker now pauses it first, reads where it actually stopped from MA's queue (up to 3 s), and resumes there; handing over to another device waits for this too
+- [ ] Bug (MA route): switching back to the Mac lands ~5 s behind the receiver (MA reported 62.0 s right after the pause); at home DLNA now avoids it
+- [x] Starting mid-track on a speaker briefly played 0:00 before the seek (MA can't start at an offset): the speaker is now muted until the seek lands, if it supports mute
+- [ ] MA route still blips 0:00 when casting mid-song even with the mute (receiver applies it late); at home DLNA now avoids it
+- [ ] **Check:** Mac position stays in sync with the receiver over a whole song, and switching back to the Mac resumes at the same spot; then remove the `NaviCast HA position` / `NaviCast reattach:` traces
+- [x] Home Assistant local address: used on the home Wi-Fi (same list as Navidrome) when it answers, public URL elsewhere; re-checked on Wi-Fi/network changes and followed mid-cast
+- [ ] **Check:** HA local `http://192.168.0.40:8123` at home ("Now: local address"), public on mobile data
+- [x] Settings reorganised: "Home network" holds the home Wi-Fi list plus one local-address block each for Navidrome and Home Assistant (own Save / Test / Remove and "Now: local/public address"); "Speakers" holds only Home Assistant's public URL + token and the speaker list. Android/desktop Settings is a menu of sections (Server, Home network, Speakers, Playback, Storage, Devices, SoulSync), each opening its own page with back navigation
+- [ ] **Check:** walk through the new Settings on Mac and phone (sub-pages, back gesture, each Remove)
+- [x] Every saved setting can be removed: local address, each home Wi-Fi, Home Assistant, SoulSync (Mac + Compose)
+- [ ] Windows: read the Wi-Fi name (`netsh wlan show interfaces`, needs Location on Windows 11 24H2); until then reachability only
+- [x] Other devices show "Living Room via <device>" (speaker published in the Continuity status; player bar, device sheet, Home card, Android notification)
 
 ### Device switching (Spotify Connect–style)
 
@@ -67,8 +99,8 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] "Continue on this device" card on Home when another device is playing (Mac + Android/desktop; "Play here" pulls the session)
 - [x] Idle devices in the background used to stop polling entirely; they now look every 60 s, so one that starts playing elsewhere shows up (Android may still freeze a cached app; then it shows on open)
 - [ ] Mac: find why AVPlayer misses the end of some streamed FLACs (watchdog covers it for now)
-- [ ] Optional hub as a sidecar next to Navidrome for instant control (only if polling feels too slow)
-- [ ] Hub: deploy Dockerfile + compose behind Pangolin (needs approval before deploy)
+- [ ] *(Optional, deferred — revisit in a few days)* Hub as a sidecar next to Navidrome for instant control (only if polling feels too slow)
+- [ ] *(Optional, deferred)* Hub: deploy Dockerfile + compose behind Pangolin (needs approval before deploy)
 
 ### Offline
 

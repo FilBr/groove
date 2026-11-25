@@ -25,6 +25,29 @@ final class AppModel {
     private(set) var hubConnected = false
     private(set) var hubError: String?
     private(set) var hubEnabled = false
+    /** Speakers found on the network, the one playing now, and the last casting problem. */
+    private(set) var castTargets: [CastTarget] = []
+    private(set) var castTarget: CastTarget?
+    private(set) var castSearching = false
+    private(set) var castError: String?
+    /** The speaker's volume (0–100) while casting, once it's known. */
+    private(set) var castVolume: Int?
+    private(set) var haUsingLocal = false
+    /** The volume the controls show and change: the speaker's while casting, this Mac's otherwise. */
+    var outputVolume: Double {
+        get { castTarget != nil ? Double(castVolume ?? 0) / 100 : volume }
+        set {
+            if castTarget != nil {
+                // A stray click high on the slider shouldn't blast the speaker; dragging still gets there.
+                let target = Int((newValue * 100).rounded())
+                let next = min(target, (castVolume ?? 0) + 15)
+                castVolume = next
+                core.cast.setVolume(percent: Int32(next))
+            } else {
+                volume = newValue
+            }
+        }
+    }
     var autoplay = false {
         didSet { core.autoplay = autoplay }
     }
@@ -69,6 +92,11 @@ final class AppModel {
     @ObservationIgnored private var watches: [Watch] = []
     @ObservationIgnored private let pathMonitor = NWPathMonitor()
     private(set) var localServer = ""
+    private(set) var homeWifi: [String] = []
+    /** Current Wi-Fi name: nil when unknown, "" when not on Wi-Fi. */
+    private(set) var wifiName: String?
+    private(set) var wifiDenied = false
+    @ObservationIgnored let wifi = WifiName()
     private(set) var usingLocal = false
     @ObservationIgnored private var hubWatches: [Watch] = []
     @ObservationIgnored private var ticker: Timer?
@@ -80,6 +108,8 @@ final class AppModel {
     var deviceId: String { core.deviceId }
     var current: Song? { now.current }
     var isRemote: Bool { now.remoteDeviceName != nil }
+    /** Another device or a speaker playing this session, for "Playing on …" labels. */
+    var playingOn: String? { now.remoteDeviceName ?? castTarget?.name }
     var ambientPalette: Palette { pagePalette ?? palette }
 
     func setPagePalette(_ palette: Palette, owner: UUID) {
@@ -110,12 +140,17 @@ final class AppModel {
         showMissing = core.showMissing
 
         var firstPath = true
-        pathMonitor.pathUpdateHandler = { [weak core] _ in
+        pathMonitor.pathUpdateHandler = { [weak self] _ in
             DispatchQueue.main.async {
-                // The monitor reports the current path right away; startup already checks it.
-                if firstPath { firstPath = false } else { core?.networkChanged() }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.readWifi()
+                    // The monitor reports the current path right away; startup already checks it.
+                    if firstPath { firstPath = false } else { self.core.networkChanged() }
+                }
             }
         }
+        wifi.onAuthorizationChange = { [weak self] in self?.readWifi() }
         pathMonitor.start(queue: .main)
 
         for (name, active) in [(NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false)] {
@@ -144,8 +179,21 @@ final class AppModel {
             },
             watch(core.hub) { [unowned self] (h: HubSettings?) in if let h { hub = h } },
             watch(core.localServer) { [unowned self] (s: String?) in localServer = s ?? "" },
+            watch(core.homeWifi) { [unowned self] (w: [String]?) in
+                homeWifi = w ?? []
+                if !homeWifi.isEmpty { wifi.requestAccess() }
+            },
             watch(core.usingLocal) { [unowned self] (b: KotlinBoolean?) in usingLocal = b?.boolValue ?? false },
             watch(core.continuity) { [unowned self] (c: Continuity?) in bindHub(c) },
+            watch(core.cast.targets) { [unowned self] (t: [CastTarget]?) in castTargets = t ?? [] },
+            watch(core.cast.active) { [unowned self] (t: CastTarget?) in castTarget = t },
+            watch(core.cast.haUsingLocal) { [unowned self] (v: KotlinBoolean?) in haUsingLocal = v?.boolValue ?? false },
+            watch(core.cast.volume) { [unowned self] (v: KotlinInt?) in castVolume = v?.intValue },
+            watch(core.cast.searching) { [unowned self] (b: KotlinBoolean?) in castSearching = b?.boolValue ?? false },
+            watch(core.cast.error) { [unowned self] (e: String?) in
+                castError = e
+                if let e { showToast(e) }
+            },
             watch(core.soulSync) { [unowned self] (c: SoulSyncClient?) in
                 soulSync = c
                 acquire = nil
@@ -272,7 +320,22 @@ final class AppModel {
         updateLyricLine()
     }
     func skip(to index: Int) { core.skipTo(index: Int32(index)) }
+    func readWifi() {
+        wifiDenied = wifi.denied
+        wifiName = wifi.current()
+        core.wifiChanged(name: wifiName)
+    }
+
+    func saveHomeWifi(_ names: [String]) {
+        core.saveHomeWifi(names: names)
+        wifi.requestAccess()
+        readWifi()
+    }
+
     func playOn(_ device: DeviceInfo) { core.playOn(targetDeviceId: device.id) }
+    func castTo(_ target: CastTarget) { core.cast.castTo(target: target) }
+    func stopCasting() { core.cast.stopCasting(then: {}) }
+    func findSpeakers() { core.cast.refresh() }
 
     private var ratingOverrides: [String: Int] = [:]
     private var starOverrides: [String: Bool] = [:]

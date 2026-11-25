@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.platform.LocalAutofillManager
@@ -30,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
@@ -53,6 +55,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import dev.filippo.navi.cast.CastTarget
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -173,120 +177,298 @@ private fun StatusLine(ok: Boolean, text: String) {
     }
 }
 
+enum class SettingsSection(val title: String) {
+    Server("Server"), HomeNetwork("Home network"), Speakers("Speakers"), Playback("Playback"),
+    Storage("Storage"), Devices("Devices"), SoulSync("SoulSync"),
+}
+
+/** Settings menu: one row per section, each opening its own page. */
 @Composable
 fun SettingsScreen() {
     val app = LocalApp.current
     val core = app.core
     val creds by core.credentials.collectAsState()
     val hub by core.hub.collectAsState()
-    val continuity by core.continuity.collectAsState()
-    val name = remember(hub) { TextFieldState(hub.deviceName) }
-    val ss = remember { core.soulSyncSettings }
-    val ssUrl = remember { TextFieldState(ss.url) }
-    val ssKey = remember { TextFieldState(ss.apiKey) }
-    var ssStatus by remember { mutableStateOf<String?>(null) }
-    var showMissing by remember { mutableStateOf(core.showMissing) }
-    var skipped by remember { mutableStateOf(core.skippedVariants) }
     val localSaved by core.localServer.collectAsState()
     val usingLocal by core.usingLocal.collectAsState()
-    val local = remember(localSaved) { TextFieldState(localSaved) }
-    var localStatus by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
+    val homeWifi by core.homeWifi.collectAsState()
+    val speakers by core.cast.targets.collectAsState()
+    val soulSync by core.soulSync.collectAsState()
     val pad = LocalPagePadding.current
-
-    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    fun summary(section: SettingsSection): String = when (section) {
+        SettingsSection.Server -> creds?.let { "${it.username} · ${it.serverUrl.substringAfter("://")}" } ?: "Not signed in"
+        SettingsSection.HomeNetwork -> when {
+            localSaved.isBlank() && core.cast.homeAssistant.localUrl.isBlank() -> "No local addresses"
+            usingLocal -> "Using the local address"
+            else -> "Using the public address"
+        } + if (homeWifi.isNotEmpty()) " · ${homeWifi.joinToString(", ")}" else ""
+        SettingsSection.Speakers -> if (speakers.isEmpty() && !core.cast.homeAssistant.configured) "None found" else plural(speakers.size, "speaker")
+        SettingsSection.Playback -> core.skippedVariants.size.let { if (it == 0) "Nothing skipped" else "Skipping ${plural(it, "kind")} of version" }
+        SettingsSection.Storage -> app.streamCache?.let { "${formatBytes(it.usedBytes())} cached" }.orEmpty()
+        SettingsSection.Devices -> hub.deviceName
+        SettingsSection.SoulSync -> if (soulSync != null) "Connected" else "Not set up"
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item { PageHeader("Preferences", "Settings", Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) }
         item {
-            Box(Modifier.padding(horizontal = Metrics.page)) {
-                SettingsCard("Server", creds?.username ?: "Not signed in", creds?.serverUrl) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlineButton("Refresh library", Icons.Default.Refresh) { app.refresh() }
-                        OutlineButton("Sign out", Icons.AutoMirrored.Filled.Logout) { app.logout() }
+            Column(Modifier.padding(horizontal = Metrics.page).fillMaxWidth().glassCard(radius = 22.dp).padding(vertical = 6.dp)) {
+                SettingsSection.entries.filter { it != SettingsSection.Storage || app.streamCache != null }.forEach { section ->
+                    Row(
+                        Modifier.fillMaxWidth().tap { app.navigate(Screen.SettingsPage(section)) }.padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(section.title, style = display(19.sp, FontWeight.Black))
+                            Text(summary(section), Modifier.padding(top = 2.dp), style = body(13.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(22.dp), tint = Ink.secondary)
                     }
                 }
             }
         }
-        item {
-            Box(Modifier.padding(horizontal = Metrics.page)) {
-                SettingsCard("Home network", "Local address", "Used instead of the public address whenever it answers, e.g. at home on Wi-Fi. Checked again when the network changes.") {
-                    GlassField("Local address", local, placeholder = "http://192.168.1.10:4533", keyboard = KeyboardType.Uri)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        AccentButton("Save", Icons.Default.Check, enabled = local.text.toString().trim() != localSaved) {
-                            core.saveLocalServer(local.text.toString()); localStatus = null
-                        }
-                        OutlineButton("Test", null, enabled = local.text.isNotBlank()) {
-                            localStatus = "Testing…"
-                            scope.launch { localStatus = core.testLocalServer(local.text.toString()) }
-                        }
-                    }
-                    if (localSaved.isNotBlank()) StatusLine(true, if (usingLocal) "Connected through the local address" else "Using the public address")
-                    localStatus?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
+    }
+}
+
+@Composable
+fun SettingsPageScreen(section: SettingsSection) {
+    val pad = LocalPagePadding.current
+    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        item { PageHeader("Settings", section.title, Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) }
+        val cards: List<@Composable () -> Unit> = when (section) {
+            SettingsSection.Server -> listOf({ ServerCard() })
+            SettingsSection.HomeNetwork -> listOf({ HomeWifiCard() }, { NavidromeLocalCard() }, { HomeAssistantLocalCard() })
+            SettingsSection.Speakers -> listOf({ HomeAssistantCard() }, { SpeakersFoundCard() })
+            SettingsSection.Playback -> listOf({ PlaybackCard() })
+            SettingsSection.Storage -> listOf({ StorageCard() })
+            SettingsSection.Devices -> listOf({ DevicesCard() })
+            SettingsSection.SoulSync -> listOf({ SoulSyncCard() })
+        }
+        cards.forEach { card -> item { Box(Modifier.padding(horizontal = Metrics.page)) { card() } } }
+    }
+}
+
+@Composable
+private fun ServerCard() {
+    val app = LocalApp.current
+    val creds by app.core.credentials.collectAsState()
+    SettingsCard("Account", creds?.username ?: "Not signed in", creds?.serverUrl) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlineButton("Refresh library", Icons.Default.Refresh) { app.refresh() }
+            OutlineButton("Sign out", Icons.AutoMirrored.Filled.Logout) { app.logout() }
+        }
+    }
+}
+
+@Composable
+private fun HomeWifiCard() {
+    val app = LocalApp.current
+    val core = app.core
+    val homeWifi by core.homeWifi.collectAsState()
+    val wifiName by core.wifiName.collectAsState()
+    SettingsCard("Home Wi-Fi", "Where you're home", "The local addresses below are used only on these networks, the public ones everywhere else. Leave empty to use them wherever they answer.") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            homeWifi.forEach { name -> FilterChip("$name  ✕", true) { core.saveHomeWifi(homeWifi - name) } }
+            val current = wifiName
+            when {
+                !current.isNullOrEmpty() && current !in homeWifi -> FilterChip("+ Add \"$current\"", false) { core.saveHomeWifi(homeWifi + current) }
+                current == null && app.requestWifiName != null -> FilterChip("+ Add current Wi-Fi", false) { app.requestWifiName?.invoke() }
+            }
+        }
+        when {
+            wifiName == null -> Text("Allow Location access so the Wi-Fi name can be read; until then local addresses are used wherever they answer.", style = body(12.sp, color = Ink.secondary))
+            wifiName == "" -> StatusLine(false, "Not on Wi-Fi")
+            else -> StatusLine(wifiName in homeWifi || homeWifi.isEmpty(), "On \"$wifiName\"" + if (wifiName in homeWifi) " · home" else "")
+        }
+    }
+}
+
+@Composable
+private fun NavidromeLocalCard() {
+    val core = LocalApp.current.core
+    val saved by core.localServer.collectAsState()
+    val usingLocal by core.usingLocal.collectAsState()
+    val field = remember(saved) { TextFieldState(saved) }
+    var status by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    SettingsCard("Navidrome", "Local address", "Streams straight from the server at home instead of through the public address.") {
+        GlassField("Local address", field, placeholder = "http://192.168.1.10:4533", keyboard = KeyboardType.Uri)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccentButton("Save", Icons.Default.Check, enabled = field.text.toString().trim() != saved) { core.saveLocalServer(field.text.toString()); status = null }
+            OutlineButton("Test", null, enabled = field.text.isNotBlank()) {
+                status = "Testing…"
+                scope.launch { status = core.testLocalServer(field.text.toString()) }
+            }
+            if (saved.isNotBlank()) OutlineButton("Remove", null) { core.saveLocalServer(""); status = "Local address removed" }
+        }
+        if (saved.isNotBlank()) StatusLine(true, if (usingLocal) "Now: local address" else "Now: public address")
+        status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
+    }
+}
+
+@Composable
+private fun HomeAssistantLocalCard() {
+    val app = LocalApp.current
+    val core = app.core
+    val usingLocal by core.cast.haUsingLocal.collectAsState()
+    var saved by remember { mutableStateOf(core.cast.homeAssistant.localUrl) }
+    val configured = remember { core.cast.homeAssistant.configured }
+    val field = remember(saved) { TextFieldState(saved) }
+    var status by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    SettingsCard("Home Assistant", "Local address", "Controls Music Assistant speakers through Home Assistant on your network instead of its public address.") {
+        if (!configured) {
+            Text("Set up Home Assistant under Speakers first.", style = body(13.sp, color = Ink.secondary))
+            OutlineButton("Open Speakers", null) { app.navigate(Screen.SettingsPage(SettingsSection.Speakers)) }
+            return@SettingsCard
+        }
+        GlassField("Local address", field, placeholder = "http://192.168.0.40:8123", keyboard = KeyboardType.Uri)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccentButton("Save", Icons.Default.Check, enabled = field.text.toString().trim() != saved) {
+                core.cast.saveHomeAssistantLocal(field.text.toString()); saved = core.cast.homeAssistant.localUrl; status = null
+            }
+            OutlineButton("Test", null, enabled = field.text.isNotBlank()) {
+                status = "Testing…"
+                scope.launch { status = core.cast.testHomeAssistantLocal(field.text.toString()) }
+            }
+            if (saved.isNotBlank()) OutlineButton("Remove", null) { core.cast.saveHomeAssistantLocal(""); saved = ""; status = "Local address removed" }
+        }
+        if (saved.isNotBlank()) StatusLine(true, if (usingLocal) "Now: local address" else "Now: public address")
+        status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
+    }
+}
+
+@Composable
+private fun HomeAssistantCard() {
+    val core = LocalApp.current.core
+    val ha = remember { core.cast.homeAssistant }
+    val url = rememberTextFieldState(ha.url)
+    val token = rememberTextFieldState(ha.token)
+    var status by remember { mutableStateOf<String?>(null) }
+    var saved by remember { mutableStateOf(ha.configured) }
+    val scope = rememberCoroutineScope()
+    SettingsCard("Music Assistant", "Home Assistant", "Optional. At home, speakers that support DLNA are played directly from Navidrome's local address. Music Assistant speakers can also be played through Home Assistant, which also works away from home. Create a long-lived token in Home Assistant under your profile → Security. Its local address is under Home network.") {
+        GlassField("Public address", url, placeholder = "https://home.example.com", keyboard = KeyboardType.Uri)
+        GlassField("Token", token, secret = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccentButton("Test & save", Icons.Default.Check, enabled = url.text.isNotBlank() && token.text.isNotBlank()) {
+                status = "Testing…"
+                scope.launch {
+                    status = core.cast.testHomeAssistant(url.text.toString().trim(), token.text.toString().trim())
+                    core.cast.saveHomeAssistant(url.text.toString().trim(), token.text.toString().trim())
+                    saved = true
+                }
+            }
+            if (saved) OutlineButton("Remove", null) {
+                core.cast.saveHomeAssistant("", "")
+                url.clearText()
+                token.clearText()
+                saved = false
+                status = "Home Assistant removed"
+            }
+        }
+        status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
+    }
+}
+
+@Composable
+private fun SpeakersFoundCard() {
+    val core = LocalApp.current.core
+    val speakers by core.cast.targets.collectAsState()
+    val searching by core.cast.searching.collectAsState()
+    SettingsCard("Found", "Speakers", null) {
+        if (speakers.isEmpty()) StatusLine(false, if (searching) "Looking for speakers…" else "No speakers found")
+        speakers.forEach { t ->
+            StatusLine(true, "${t.name} · ${t.detail}")
+        }
+        OutlineButton(if (searching) "Looking…" else "Look again", Icons.Default.Refresh, enabled = !searching) { core.cast.refresh() }
+    }
+}
+
+@Composable
+private fun PlaybackCard() {
+    val core = LocalApp.current.core
+    var skipped by remember { mutableStateOf(core.skippedVariants) }
+    SettingsCard("Shuffle & autoplay", "Skip versions", "Leave these versions out when shuffling and when autoplay picks similar songs. Recognised from the title, e.g. \"(Live)\".") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TrackVariant.entries.forEach { v ->
+                FilterChip(v.label, v in skipped) {
+                    core.setVariantSkipped(v, v !in skipped)
+                    skipped = core.skippedVariants
                 }
             }
         }
-        item {
-            Box(Modifier.padding(horizontal = Metrics.page)) {
-                SettingsCard("Playback", "Shuffle & autoplay", "Leave these versions out when shuffling and when autoplay picks similar songs. Recognised from the title, e.g. \"(Live)\".") {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TrackVariant.entries.forEach { v ->
-                            FilterChip(v.label, v in skipped) {
-                                core.setVariantSkipped(v, v !in skipped)
-                                skipped = core.skippedVariants
-                            }
-                        }
-                    }
+    }
+}
+
+@Composable
+private fun StorageCard() {
+    val cache = LocalApp.current.streamCache ?: return
+    val scope = rememberCoroutineScope()
+    var used by remember { mutableStateOf(cache.usedBytes()) }
+    SettingsCard("Storage", "Song cache", "Recently played songs are kept on the device (up to ${cache.maxBytes / GB} GB), so replays don't use data and still play offline.") {
+        StatusLine(true, "${formatBytes(used)} used")
+        OutlineButton("Clear cache", Icons.Default.Delete, enabled = used > 0) {
+            scope.launch { cache.clear(); used = cache.usedBytes() }
+        }
+    }
+}
+
+@Composable
+private fun DevicesCard() {
+    val core = LocalApp.current.core
+    val hub by core.hub.collectAsState()
+    val continuity by core.continuity.collectAsState()
+    val name = remember(hub) { TextFieldState(hub.deviceName) }
+    SettingsCard("Continuity", "Play on other devices", "Devices signed in to the same server can hand playback to each other and act as remotes.") {
+        GlassField("This device's name", name)
+        AccentButton("Save", Icons.Default.Check, enabled = name.text.isNotBlank() && name.text.toString().trim() != hub.deviceName) {
+            core.saveHub(hub.copy(deviceName = name.text.toString().trim()))
+        }
+        continuity?.let { c ->
+            val connected by c.connected.collectAsState()
+            val error by c.lastError.collectAsState()
+            val devices by c.devices.collectAsState()
+            val others = devices.size - 1
+            StatusLine(connected, if (connected) (if (others == 0) "No other devices online" else "${plural(others, "other device")} online") else "Not connected" + (error?.let { ": $it" } ?: ""))
+        }
+    }
+}
+
+@Composable
+private fun SoulSyncCard() {
+    val core = LocalApp.current.core
+    val ss = remember { core.soulSyncSettings }
+    val url = remember { TextFieldState(ss.url) }
+    val key = remember { TextFieldState(ss.apiKey) }
+    var status by remember { mutableStateOf<String?>(null) }
+    val soulSync by core.soulSync.collectAsState()
+    var showMissing by remember { mutableStateOf(core.showMissing) }
+    val scope = rememberCoroutineScope()
+    SettingsCard("SoulSync", "Find missing music", "Shows releases you don't own yet and lets you request them.") {
+        GlassField("SoulSync URL", url, placeholder = "https://soulsync.example.com", keyboard = KeyboardType.Uri)
+        GlassField("API key", key, secret = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccentButton("Test & save", Icons.Default.Check, enabled = url.text.isNotBlank() && key.text.isNotBlank()) {
+                status = "Testing…"
+                scope.launch {
+                    status = runCatching {
+                        val version = core.testSoulSync(url.text.toString().trim(), key.text.toString().trim())
+                        core.saveSoulSync(url.text.toString().trim(), key.text.toString().trim())
+                        if (version.isEmpty()) "Connected" else "Connected · SoulSync $version"
+                    }.getOrElse { it.message ?: "Failed" }
                 }
+            }
+            if (soulSync != null) OutlineButton("Remove", null) {
+                core.saveSoulSync("", "")
+                url.clearText()
+                key.clearText()
+                status = "SoulSync removed"
             }
         }
-        app.streamCache?.let { cache ->
-            item {
-                Box(Modifier.padding(horizontal = Metrics.page)) {
-                    var used by remember { mutableStateOf(cache.usedBytes()) }
-                    SettingsCard("Storage", "Song cache", "Recently played songs are kept on the device (up to ${cache.maxBytes / GB} GB), so replays don't use data and still play offline.") {
-                        StatusLine(true, "${formatBytes(used)} used")
-                        OutlineButton("Clear cache", Icons.Default.Delete, enabled = used > 0) {
-                            scope.launch { cache.clear(); used = cache.usedBytes() }
-                        }
-                    }
-                }
-            }
-        }
-        item {
-            Box(Modifier.padding(horizontal = Metrics.page)) {
-                SettingsCard("Continuity", "Play on other devices", "Devices signed in to the same server can hand playback to each other and act as remotes.") {
-                    GlassField("This device's name", name)
-                    AccentButton("Save", Icons.Default.Check, enabled = name.text.isNotBlank() && name.text.toString().trim() != hub.deviceName) {
-                        core.saveHub(hub.copy(deviceName = name.text.toString().trim()))
-                    }
-                    continuity?.let { c ->
-                        val connected by c.connected.collectAsState()
-                        val error by c.lastError.collectAsState()
-                        val devices by c.devices.collectAsState()
-                        val others = devices.size - 1
-                        StatusLine(connected, if (connected) (if (others == 0) "No other devices online" else "${plural(others, "other device")} online") else "Not connected" + (error?.let { ": $it" } ?: ""))
-                    }
-                }
-            }
-        }
-        item {
-            Box(Modifier.padding(horizontal = Metrics.page)) {
-                SettingsCard("SoulSync", "Find missing music", "Shows releases you don't own yet and lets you request them.") {
-                    GlassField("SoulSync URL", ssUrl, placeholder = "https://soulsync.example.com", keyboard = KeyboardType.Uri)
-                    GlassField("API key", ssKey, secret = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        AccentButton("Save", Icons.Default.Check) { core.saveSoulSync(ssUrl.text.toString().trim(), ssKey.text.toString().trim()); ssStatus = "Saved" }
-                        OutlineButton("Test", null, enabled = ssUrl.text.isNotBlank()) {
-                            ssStatus = "Testing…"
-                            scope.launch { ssStatus = runCatching { core.testSoulSync(ssUrl.text.toString().trim(), ssKey.text.toString().trim()) }.getOrElse { it.message ?: "Failed" } }
-                        }
-                    }
-                    ssStatus?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Show missing music on pages", Modifier.weight(1f), style = body(14.sp, FontWeight.Medium))
-                        FilterChip(if (showMissing) "On" else "Off", showMissing) { showMissing = !showMissing; core.showMissing = showMissing }
-                    }
-                }
-            }
+        status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
+        if (soulSync != null) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Show missing music on pages", Modifier.weight(1f), style = body(14.sp, FontWeight.Medium))
+            FilterChip(if (showMissing) "On" else "Off", showMissing) { showMissing = !showMissing; core.showMissing = showMissing }
         }
     }
 }

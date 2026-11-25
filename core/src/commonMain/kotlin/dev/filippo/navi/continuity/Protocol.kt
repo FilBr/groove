@@ -14,6 +14,8 @@ data class SessionState(
     val playing: Boolean,
     val shuffle: Boolean = false,
     val repeat: Int = 0,
+    /** Speaker the device is casting to, if any. */
+    val speaker: String? = null,
 )
 
 @Serializable
