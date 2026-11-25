@@ -144,7 +144,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [ ] Search while offline: search downloaded songs locally instead of the server
 - [x] Covers and album artists' pictures of downloads are saved under `downloads/covers` (removed with the download), so they show offline on Android, desktop and Mac. Cover cache keys no longer depend on the server address (LAN vs public). Covered by `DownloadsIT`
 - [x] Android: "Downloaded" chip was clipped; the Library chip row now scrolls
-- [ ] **Check:** artist pictures and covers offline on the phone and the Mac
+- [ ] **Check:** artist pictures and covers offline on the Mac (phone confirmed)
 - [ ] **Check:** airplane mode and Offline mode on the phone and the Mac (indicator, dimmed tracks, downloads play, back online reloads)
 - [ ] Offline: queue scrobbles made while offline and send them when back online
 
