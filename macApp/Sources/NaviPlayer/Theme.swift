@@ -303,6 +303,8 @@ final class AmbientView: NSView {
         a.repeatCount = .infinity
         a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         a.isRemovedOnCompletion = false
+        // The motion is too slow to need more; each frame recomposites the whole window, blurs included.
+        a.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12)
         return a
     }
 
@@ -316,6 +318,8 @@ final class AmbientView: NSView {
         a.calculationMode = .cubic
         a.repeatCount = .infinity
         a.isRemovedOnCompletion = false
+        // The motion is too slow to need more; each frame recomposites the whole window, blurs included.
+        a.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12)
         return a
     }
 

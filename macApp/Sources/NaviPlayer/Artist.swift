@@ -131,22 +131,17 @@ private struct ArtistPage: View {
                     }
                 }
             }
-            LazyVGrid(columns: albumGrid, spacing: 32) {
-                ForEach(shown, id: \.id) { album in
-                    AlbumTile(album: album, subtitle: [album.year.map { "\($0.intValue)" }, filter == .appearsOn ? album.artist : ReleaseKind(album).label]
-                        .compactMap { $0 }.joined(separator: " · "))
-                }
+            TileRows(items: shown) { album, hover in
+                AlbumTile(album: album, subtitle: [album.year.map { "\($0.intValue)" }, filter == .appearsOn ? album.artist : ReleaseKind(album).label]
+                    .compactMap { $0 }.joined(separator: " · "), hovered: hover)
             }
         }
     }
 
     private func similarSection(_ similar: [Artist]) -> some View {
-        let count = max(1, Int((width + 24) / (150 + 24)))
-        return VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 18) {
             SectionHeader(title: "Fans also like")
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24, alignment: .top), count: count), spacing: 24) {
-                ForEach(similar.prefix(count), id: \.id) { ArtistTile(artist: $0) }
-            }
+            TileRows(items: similar, minWidth: 150, oneRow: true) { ArtistTile(artist: $0, hovered: $1) }
         }
     }
 

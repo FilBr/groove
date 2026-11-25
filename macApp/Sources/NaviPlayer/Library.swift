@@ -67,39 +67,48 @@ extension View {
 
 struct AlbumTile: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.router) private var router
     let album: Album
     var subtitle: String? = nil
-    @State private var hover = false
+    /// Passed in by grids that track the pointer once for all tiles; nil tracks it per tile.
+    var hovered: Bool? = nil
+    @State private var ownHover = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .bottomTrailing) {
-                NavigationLink(value: Route.album(album.id)) {
-                    CoverView(coverArt: album.coverArt, size: 400, corner: 10)
-                        .shadow(color: .black.opacity(hover ? 0.4 : 0), radius: 10, y: 5)
-                        .scaleEffect(hover ? 1.02 : 1)
+        let hover = hovered ?? ownHover
+        let tile = VStack(alignment: .leading, spacing: 0) {
+            CoverView(coverArt: album.coverArt, size: 400, corner: 10)
+                .background { if hover { TileShadow(corner: 10, y: 5) } }
+                .overlay(alignment: .bottomTrailing) {
+                    if hover {
+                        HoverPlayButton { model.playAlbum(album.id) }
+                            .padding(10)
+                            .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                    }
                 }
-                .buttonStyle(.plain)
-                if hover {
-                    HoverPlayButton { model.playAlbum(album.id) }
-                        .padding(10)
-                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
-                }
-            }
-            NavigationLink(value: Route.album(album.id)) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(album.name).font(.display(15, weight: .semibold)).foregroundStyle(.primary)
-                    Text(subtitle ?? album.artist ?? "").font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 10)
+                .scaleEffect(hover ? 1.02 : 1)
+            Text(album.name).font(.display(15, weight: .semibold)).padding(.top, 10)
+            Text(tileLine(subtitle ?? album.artist)).font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 3)
         }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { router.open(.album(album.id)) }
         .animation(.easeOut(duration: 0.18), value: hover)
-        .onHover { hover = $0 }
+        if hovered == nil { tile.onHover { ownHover = $0 } } else { tile }
+    }
+}
+
+/// Keeps a tile's text line even when empty, so every tile in a grid is the same height.
+func tileLine(_ text: String?) -> String { (text ?? "").isEmpty ? " " : text! }
+
+/// Hover shadow drawn only while hovered; a zero-opacity .shadow still costs on every tile.
+struct TileShadow: View {
+    var corner: CGFloat
+    var y: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: corner).fill(.black).shadow(color: .black.opacity(0.4), radius: 10, y: y)
     }
 }
 
@@ -115,26 +124,27 @@ struct AlbumTileSkeleton: View {
 }
 
 struct ArtistTile: View {
+    @Environment(\.router) private var router
     let artist: Artist
-    @State private var hover = false
+    var hovered: Bool? = nil
+    @State private var ownHover = false
 
     var body: some View {
-        NavigationLink(value: Route.artist(artist.id)) {
-            VStack(spacing: 10) {
-                CoverView(coverArt: artist.coverArt, size: 300, corner: 999)
-                    .shadow(color: .black.opacity(hover ? 0.4 : 0), radius: 10, y: 2)
-                    .scaleEffect(hover ? 1.03 : 1)
-                Text(artist.name).font(.display(15, weight: .semibold)).lineLimit(1)
-                if artist.albumCount > 0 {
-                    Kicker(text: "\(artist.albumCount) album" + (artist.albumCount == 1 ? "" : "s"), size: 8)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .contentShape(Rectangle())
+        let hover = hovered ?? ownHover
+        let count = artist.albumCount
+        let tile = VStack(spacing: 10) {
+            CoverView(coverArt: artist.coverArt, size: 300, corner: 999)
+                .background { if hover { TileShadow(corner: 999, y: 2) } }
+                .scaleEffect(hover ? 1.03 : 1)
+            Text(artist.name).font(.display(15, weight: .semibold)).lineLimit(1)
+            Kicker(text: count > 0 ? "\(count) album" + (count == 1 ? "" : "s") : " ", size: 8)
+                .foregroundStyle(.secondary)
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { router.open(.artist(artist.id)) }
         .animation(.easeOut(duration: 0.18), value: hover)
-        .onHover { hover = $0 }
+        if hovered == nil { tile.onHover { ownHover = $0 } } else { tile }
     }
 }
 
@@ -314,14 +324,15 @@ private struct AlbumShelf: View {
             .padding(.horizontal, Metrics.pagePadding)
 
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 24) {
+                Group {
                     if let albums {
-                        ForEach(albums, id: \.id) { AlbumTile(album: $0).frame(width: 180) }
+                        TileShelf(items: albums, id: \.id) { AlbumTile(album: $0, hovered: $1) }
                     } else {
-                        ForEach(0..<8, id: \.self) { _ in AlbumTileSkeleton().frame(width: 180) }
+                        LazyHStack(alignment: .top, spacing: 24) {
+                            ForEach(0..<8, id: \.self) { _ in AlbumTileSkeleton().frame(width: 180) }
+                        }
                     }
                 }
-                .scrollTargetLayout()
                 .padding(.horizontal, Metrics.pagePadding)
                 .padding(.vertical, 6)
             }
@@ -391,10 +402,8 @@ struct AlbumsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 PageHeader(kicker: kicker, title: title)
-                LazyVGrid(columns: albumGrid, spacing: 32) {
-                    ForEach(albums, id: \.id) { album in
-                        AlbumTile(album: album).onAppear { if album.id == prefetchId { loadMore() } }
-                    }
+                TileRows(items: albums) { album, hover in
+                    AlbumTile(album: album, hovered: hover).onAppear { if album.id == prefetchId { loadMore() } }
                 }
             }
             .padding(Metrics.pagePadding)
@@ -440,9 +449,7 @@ struct ArtistsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     PageHeader(kicker: "Library · \(artists.count) artists", title: "Artists")
-                        LazyVGrid(columns: artistGrid, spacing: 32) {
-                        ForEach(artists, id: \.id) { ArtistTile(artist: $0) }
-                    }
+                    TileRows(items: artists, minWidth: 150) { ArtistTile(artist: $0, hovered: $1) }
                 }
                 .padding(Metrics.pagePadding)
             }
@@ -461,9 +468,7 @@ struct PlaylistsView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
                         PageHeader(kicker: "Library", title: "Playlists")
-                        LazyVGrid(columns: albumGrid, spacing: 32) {
-                            ForEach(playlists, id: \.id) { PlaylistTile(playlist: $0) }
-                        }
+                        TileRows(items: playlists) { PlaylistTile(playlist: $0, hovered: $1) }
                     }
                     .padding(Metrics.pagePadding)
                 }
@@ -473,24 +478,127 @@ struct PlaylistsView: View {
 }
 
 struct PlaylistTile: View {
+    @Environment(\.router) private var router
     let playlist: Playlist
-    @State private var hover = false
+    var hovered: Bool? = nil
+    @State private var ownHover = false
 
     var body: some View {
-        NavigationLink(value: Route.playlist(playlist.id)) {
-            VStack(alignment: .leading, spacing: 3) {
-                CoverView(coverArt: playlist.coverArt, size: 400, corner: 10)
-                    .shadow(color: .black.opacity(hover ? 0.4 : 0), radius: 10, y: 5)
-                    .scaleEffect(hover ? 1.02 : 1)
-                    .padding(.bottom, 7)
-                Text(playlist.name).font(.display(15, weight: .semibold)).foregroundStyle(.primary)
-                Text("\(playlist.songCount) songs").font(.system(size: 12)).foregroundStyle(.secondary)
-            }
-            .lineLimit(1)
-            .contentShape(Rectangle())
+        let hover = hovered ?? ownHover
+        let tile = VStack(alignment: .leading, spacing: 3) {
+            CoverView(coverArt: playlist.coverArt, size: 400, corner: 10)
+                .background { if hover { TileShadow(corner: 10, y: 5) } }
+                .scaleEffect(hover ? 1.02 : 1)
+                .padding(.bottom, 7)
+            Text(playlist.name).font(.display(15, weight: .semibold))
+            Text("\(playlist.songCount) songs").font(.system(size: 12)).foregroundStyle(.secondary)
         }
-        .buttonStyle(.plain)
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { router.open(.playlist(playlist.id)) }
         .animation(.easeOut(duration: 0.18), value: hover)
-        .onHover { hover = $0 }
+        if hovered == nil { tile.onHover { ownHover = $0 } } else { tile }
     }
+}
+
+/// Lazy grid of equal-size tiles. Rows in a LazyVStack scroll much lighter than LazyVGrid on macOS,
+/// and one hover tracker for the whole grid replaces a costly .onHover on every tile.
+struct TileRows<Item, Tile: View>: View {
+    let items: [Item]
+    var minWidth: CGFloat = 170
+    var spacing: CGFloat = 24
+    var rowSpacing: CGFloat = 32
+    /// Caps the grid to a single row.
+    var oneRow = false
+    @ViewBuilder let tile: (Item, Bool) -> Tile
+    @State private var size: CGSize = .zero
+    @State private var hovered: Int?
+    @State private var pointer = PointerWatch()
+
+    private var columns: Int { max(1, Int((size.width + spacing) / (minWidth + spacing))) }
+    private var count: Int { oneRow ? min(items.count, columns) : items.count }
+
+    var body: some View {
+        let n = columns
+        let count = count
+        LazyVStack(alignment: .leading, spacing: rowSpacing) {
+            ForEach(Array(stride(from: 0, to: count, by: n)), id: \.self) { start in
+                HStack(alignment: .top, spacing: spacing) {
+                    ForEach(start..<start + n, id: \.self) { i in
+                        if i < count {
+                            tile(items[i], hovered == i).frame(maxWidth: .infinity)
+                        } else {
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+                        }
+                    }
+                }
+            }
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        .onContinuousHover { phase in
+            var index: Int?
+            if case .active(let point) = phase, pointer.moved() { index = self.index(at: point, columns: n, count: count) }
+            if index != hovered { hovered = index }
+        }
+    }
+
+    private func index(at point: CGPoint, columns n: Int, count: Int) -> Int? {
+        let rows = (count + n - 1) / n
+        guard rows > 0, size.width > 0 else { return nil }
+        let tileWidth = (size.width - spacing * CGFloat(n - 1)) / CGFloat(n)
+        let rowHeight = (size.height - rowSpacing * CGFloat(rows - 1)) / CGFloat(rows)
+        let col = Int(point.x / (tileWidth + spacing)), row = Int(point.y / (rowHeight + rowSpacing))
+        guard point.x >= 0, point.y >= 0, col < n, row < rows,
+              point.x - CGFloat(col) * (tileWidth + spacing) <= tileWidth,
+              point.y - CGFloat(row) * (rowHeight + rowSpacing) <= rowHeight else { return nil }
+        let i = row * n + col
+        return i < count ? i : nil
+    }
+}
+
+/// Horizontal lazy row of fixed-width tiles with one hover tracker for the row.
+struct TileShelf<Item, Tile: View>: View {
+    let items: [Item]
+    let id: KeyPath<Item, String>
+    var width: CGFloat = 180
+    var spacing: CGFloat = 24
+    @ViewBuilder let tile: (Item, Bool) -> Tile
+    @State private var hovered: Int?
+    @State private var pointer = PointerWatch()
+
+    var body: some View {
+        LazyHStack(alignment: .top, spacing: spacing) {
+            ForEach(items.indices, id: \.self) { i in tile(items[i], hovered == i).frame(width: width).id(items[i][keyPath: id]) }
+        }
+        .scrollTargetLayout()
+        .onContinuousHover { phase in
+            var index: Int?
+            if case .active(let point) = phase, pointer.moved(), point.x >= 0 {
+                let i = Int(point.x / (width + spacing))
+                if i < items.count, point.x - CGFloat(i) * (width + spacing) <= width { index = i }
+            }
+            if index != hovered { hovered = index }
+        }
+    }
+}
+
+/// Tells real pointer moves from content scrolling under a still pointer, which drops the hover.
+final class PointerWatch {
+    private var last = CGPoint(x: -1, y: -1)
+
+    func moved() -> Bool {
+        let now = NSEvent.mouseLocation
+        defer { last = now }
+        return now != last
+    }
+}
+
+/// Opens pages from tiles without a NavigationLink in each one.
+final class Router {
+    var open: (Route) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    @Entry var router = Router()
 }

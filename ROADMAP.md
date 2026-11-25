@@ -16,7 +16,13 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 - Rule of thumb: no `TimelineView`, `symbolEffect` or `repeatForever` SwiftUI animations in always-visible views; use Core Animation layers instead
 
-- [ ] Ask whether scrolling now feels smooth; if not, profile a real scroll (large shadows / materials are the next suspects)
+- [x] Scroll benchmark (`NAVI_BENCH=albums|artists|home|album|playlist`, `macApp/bench.sh`): scrolls the page at 2400 pt/s for 8 s and logs frames, hitches and CPU. Near full-screen at 120 Hz, before → after: albums 500 → 958/960 frames, playlist 236 → 957/960
+- [x] Ambient drift and cross-fades capped at 12 fps: each frame recomposited the whole window (WindowServer idle 45% → 16%)
+- [x] Per-tile `.onHover` was the main grid cost, and hover churned while content scrolled under a still pointer. Grids now use `TileRows` (rows in a LazyVStack, lighter than LazyVGrid) and `TileShelf`, each with one hover tracker that ignores scroll-only hover changes
+- [x] Tiles open pages through a shared `Router` instead of a `NavigationLink` each; the hover shadow is only drawn while hovered
+- [x] Track lists: one hover tracker per list; favourite, rating and artist/album links only become interactive on the hovered row
+- [x] Covers: memory-cached covers show on the first frame (no second render pass); disk-cache hits no longer fade in; decoding runs concurrently instead of on the loader actor; track lists prefetch their thumbnails
+- [ ] Ask whether scrolling now feels smooth on real pages (Artist, Discover and Search still have per-tile hover in their remote tiles)
 - [ ] Shimmer skeletons use `repeatForever` — fine while loading, but check they stop once content appears
 
 ### Android redesign (match the Mac identity)

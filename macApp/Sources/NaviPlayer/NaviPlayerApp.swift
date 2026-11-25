@@ -7,7 +7,10 @@ struct NaviPlayerApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = AppModel()
 
-    init() { setvbuf(stdout, nil, _IOLBF, 0) }
+    init() {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        ScrollBench.startIfRequested()
+    }
 
     var body: some Scene {
         Window("Navi Player", id: "main") {

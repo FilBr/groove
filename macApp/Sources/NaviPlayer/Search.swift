@@ -65,13 +65,13 @@ struct SearchView: View {
             case .all: overview(r, lists)
             case .songs: section(r.song.isEmpty) { TrackList(songs: r.song, style: .withArtwork).padding(10).glassCard() }
             case .artists: section(r.artist.isEmpty) {
-                LazyVGrid(columns: artistGrid, spacing: 32) { ForEach(r.artist, id: \.id) { ArtistTile(artist: $0) } }
+                TileRows(items: r.artist, minWidth: 150) { ArtistTile(artist: $0, hovered: $1) }
             }
             case .albums: section(r.album.isEmpty) {
-                LazyVGrid(columns: albumGrid, spacing: 32) { ForEach(r.album, id: \.id) { AlbumTile(album: $0) } }
+                TileRows(items: r.album) { AlbumTile(album: $0, hovered: $1) }
             }
             case .playlists: section(lists.isEmpty) {
-                LazyVGrid(columns: albumGrid, spacing: 32) { ForEach(lists, id: \.id) { PlaylistTile(playlist: $0) } }
+                TileRows(items: lists) { PlaylistTile(playlist: $0, hovered: $1) }
             }
             }
         }
@@ -100,25 +100,23 @@ struct SearchView: View {
             }
         }
         if !r.artist.isEmpty {
-            row("Artists", items: r.artist, min: 150, filter: .artists) { ArtistTile(artist: $0) }
+            row("Artists", items: r.artist, min: 150, filter: .artists) { ArtistTile(artist: $0, hovered: $1) }
         }
         if !r.album.isEmpty {
-            row("Albums", items: r.album, min: 170, filter: .albums) { AlbumTile(album: $0) }
+            row("Albums", items: r.album, min: 170, filter: .albums) { AlbumTile(album: $0, hovered: $1) }
         }
         if !lists.isEmpty {
-            row("Playlists", items: lists, min: 170, filter: .playlists) { PlaylistTile(playlist: $0) }
+            row("Playlists", items: lists, min: 170, filter: .playlists) { PlaylistTile(playlist: $0, hovered: $1) }
         }
         RemoteSearchResults(query: trimmed, library: r, columns: { columns(min: $0) })
     }
 
     /// A single row of tiles sized to the window, with "Show all" when more are hidden.
-    private func row<T: Identifiable, Tile: View>(_ title: String, items: [T], min: CGFloat, filter target: SearchFilter, @ViewBuilder tile: @escaping (T) -> Tile) -> some View {
+    private func row<T, Tile: View>(_ title: String, items: [T], min: CGFloat, filter target: SearchFilter, @ViewBuilder tile: @escaping (T, Bool) -> Tile) -> some View {
         let count = columns(min: min)
         return VStack(alignment: .leading, spacing: 14) {
             SearchHeading(title: title, showAll: items.count > count ? { withAnimation(.snappy(duration: 0.25)) { filter = target } } : nil)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24, alignment: .top), count: count), spacing: 24) {
-                ForEach(items.prefix(count)) { tile($0) }
-            }
+            TileRows(items: items, minWidth: min, rowSpacing: 24, oneRow: true, tile: tile)
         }
     }
 

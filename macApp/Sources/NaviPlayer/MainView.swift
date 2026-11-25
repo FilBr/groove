@@ -32,6 +32,7 @@ struct MainView: View {
     let client: SubsonicClient
     @State private var selection: SidebarItem = .home
     @State private var path = NavigationPath()
+    @State private var router = Router()
     @State private var query = ""
     private var playlists: [Playlist] { model.playlists }
     @State private var showQueue = false
@@ -68,6 +69,8 @@ struct MainView: View {
                             .navigationBarBackButtonHidden(true)
                         }
                 }
+                .environment(\.router, router)
+                .onAppear { router.open = { open($0) } }
                 .safeAreaPadding(.top, 50)
                 .mask(VStack(spacing: 0) {
                     Color.clear.frame(height: 42)
@@ -130,6 +133,19 @@ struct MainView: View {
         .overlay(alignment: .bottom) { ToastView().padding(.bottom, 120) }
         .background(AmbientBackground(palette: model.ambientPalette).ignoresSafeArea())
         .onChange(of: selection) { path = NavigationPath() }
+        .onReceive(NotificationCenter.default.publisher(for: .naviBenchPage)) { note in
+            switch note.object as? String {
+            case "albums": select(.albums)
+            case "artists": select(.artists)
+            case "playlist":
+                select(.home)
+                if let id = model.playlists.max(by: { $0.songCount < $1.songCount })?.id { open(.playlist(id)) }
+            case "album":
+                select(.home)
+                if let id = model.current?.albumId { open(.album(id)) }
+            default: select(.home)
+            }
+        }
         .onChange(of: query) {
             path = NavigationPath()
             if !query.isEmpty { setLyrics(false) }

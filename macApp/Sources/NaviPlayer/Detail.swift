@@ -20,6 +20,8 @@ struct TrackList: View {
     @State private var width: CGFloat = 0
     @State private var selection: Set<Int> = []
     @State private var anchor: Int?
+    @State private var hovered: Int?
+    @State private var pointer = PointerWatch()
 
     private var columns: TrackColumns {
         guard details else { return .none }
@@ -42,7 +44,7 @@ struct TrackList: View {
                 if i > 0 { Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.horizontal, 10) }
                 TrackRow(
                     song: song, index: i, style: style, columns: columns, sourceWidth: sources, showsArtist: showsArtist,
-                    selected: selection.contains(i),
+                    hover: hovered == i, selected: selection.contains(i),
                     targets: selection.contains(i) && selection.count > 1 ? selection.sorted().map { songs[$0] } : [song],
                     select: { select(i) },
                     remove: remove.map { remove in
@@ -52,6 +54,25 @@ struct TrackList: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onContinuousHover { phase in
+            var index: Int?
+            if case .active(let point) = phase, pointer.moved() {
+                let y = point.y - (columns != .none ? TrackMetrics.header : 0)
+                let i = Int(floor(y / (style.rowHeight + 1)))
+                if y >= 0, i < songs.count { index = i }
+            }
+            if index != hovered { hovered = index }
+        }
+        .task(id: songs.count) {
+            guard style.isArtwork else { return }
+            var seen = Set<String>()
+            let covers = songs.compactMap { song -> (key: String, url: URL)? in
+                guard let art = song.coverArt, seen.insert(art).inserted, ImageLoader.shared.cached(key: "\(art)@120") == nil,
+                      let url = model.coverURL(art, size: 120) else { return nil }
+                return ("\(art)@120", url)
+            }
+            await ImageLoader.shared.prefetch(covers, headers: model.imageHeaders)
+        }
         .onExitCommand { selection = [] }
         .onChange(of: songs.map(\.id)) { selection = []; anchor = nil }
     }
@@ -79,6 +100,11 @@ private enum TrackMetrics {
     static let rating: CGFloat = 76
     static let format: CGFloat = 96
     static let time: CGFloat = 44
+    static let header: CGFloat = 30
+}
+
+private extension TrackStyle {
+    var rowHeight: CGFloat { isArtwork ? 56 : 46 }
 }
 
 private struct TrackHeader: View {
@@ -106,7 +132,7 @@ private struct TrackHeader: View {
         .textCase(.uppercase)
         .foregroundStyle(.white.opacity(0.4))
         .padding(.horizontal, 10)
-        .frame(height: 30)
+        .frame(height: TrackMetrics.header)
         .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.08)).frame(height: 1).padding(.horizontal, 10) }
     }
 }
@@ -119,13 +145,14 @@ private struct TrackRow: View {
     let columns: TrackColumns
     var sourceWidth: CGFloat? = nil
     var showsArtist = true
+    /// Set by TrackList, which tracks the pointer once for all rows.
+    var hover = false
     var selected = false
     /// Songs the context menu acts on: the selection when this row is part of it.
     var targets: [Song] = []
     var select: () -> Void = {}
     var remove: (() -> Void)?
     let play: () -> Void
-    @State private var hover = false
 
     var body: some View {
         let isCurrent = model.current?.id == song.id
@@ -142,8 +169,8 @@ private struct TrackRow: View {
             .lineLimit(1)
             Spacer(minLength: 12)
             if let sourceWidth {
-                ArtistLinks(song: song).frame(width: sourceWidth, alignment: .leading)
-                TrackLink(text: song.album, route: song.albumId.map { .album($0) }).frame(width: sourceWidth, alignment: .leading)
+                ArtistLinks(song: song, live: hover).frame(width: sourceWidth, alignment: .leading)
+                TrackLink(text: song.album, route: song.albumId.map { .album($0) }, live: hover).frame(width: sourceWidth, alignment: .leading)
             }
             if columns != .none {
                 FavouriteButton(starred: model.isStarred(song), rowHover: hover) { model.toggleStar(song) }
@@ -171,8 +198,7 @@ private struct TrackRow: View {
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture(count: 2).onEnded(play))
         .simultaneousGesture(TapGesture(count: 1).onEnded(select))
-        .onHover { hover = $0 }
-        .help(info)
+        .help(hover ? info : "")
         .contextMenu {
             let songs = targets.isEmpty ? [song] : targets
             if songs.count > 1 {
@@ -258,18 +284,19 @@ private struct TrackRow: View {
 /// Each credited artist as its own link, falling back to the plain artist field.
 private struct ArtistLinks: View {
     let song: Song
+    var live = false
 
     var body: some View {
         let refs = song.artists.reduce(into: [ArtistRef]()) { list, ref in
             if !list.contains(where: { $0.id == ref.id }) { list.append(ref) }
         }
         if refs.isEmpty {
-            TrackLink(text: song.artist, route: song.artistId.map { .artist($0) })
+            TrackLink(text: song.artist, route: song.artistId.map { .artist($0) }, live: live)
         } else {
             HStack(spacing: 0) {
                 ForEach(Array(refs.enumerated()), id: \.element.id) { i, ref in
                     if i > 0 { Text(", ").font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).fixedSize() }
-                    TrackLink(text: ref.name, route: .artist(ref.id)).layoutPriority(Double(refs.count - i))
+                    TrackLink(text: ref.name, route: .artist(ref.id), live: live).layoutPriority(Double(refs.count - i))
                 }
             }
             .clipped()
@@ -279,24 +306,25 @@ private struct ArtistLinks: View {
 
 /// Artist or album name in a track row; underlines on hover and opens its page.
 private struct TrackLink: View {
+    @Environment(\.router) private var router
     let text: String?
     let route: Route?
+    /// Only the hovered row gets the interactive version.
+    var live = false
     @State private var hover = false
 
     var body: some View {
         if let text, !text.isEmpty {
-            if let route {
-                NavigationLink(value: route) {
-                    Text(text)
-                        .foregroundStyle(.white.opacity(hover ? 1 : 0.6))
-                        .underline(hover, color: .white.opacity(0.5))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hover = $0 }
-                .font(.system(size: 13))
-                .lineLimit(1)
-                .help(text)
+            if let route, live {
+                Text(text)
+                    .foregroundStyle(.white.opacity(hover ? 1 : 0.6))
+                    .underline(hover, color: .white.opacity(0.5))
+                    .contentShape(Rectangle())
+                    .onTapGesture { router.open(route) }
+                    .onHover { hover = $0 }
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+                    .help(text)
             } else {
                 Text(text).font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
             }
@@ -311,6 +339,14 @@ private struct FavouriteButton: View {
     @State private var hover = false
 
     var body: some View {
+        if rowHover { button } else if starred {
+            Image(systemName: "heart.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(.tint).frame(width: 22, height: 22)
+        } else {
+            Color.clear.frame(width: 22, height: 22)
+        }
+    }
+
+    private var button: some View {
         Button(action: action) {
             Image(systemName: starred ? "heart.fill" : "heart")
                 .font(.system(size: 12, weight: .semibold))
@@ -336,8 +372,23 @@ private struct RatingStars: View {
     @State private var preview: Int?
 
     var body: some View {
+        if rowHover { stars } else if rating > 0 {
+            HStack(spacing: 2) {
+                ForEach(1...5, id: \.self) { n in
+                    Image(systemName: n <= rating ? "star.fill" : "star")
+                        .font(.system(size: size, weight: .semibold))
+                        .foregroundStyle(n <= rating ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.3)))
+                        .frame(width: size + 3, height: max(22, size + 8))
+                }
+            }
+        } else {
+            Color.clear.frame(height: max(22, size + 8))
+        }
+    }
+
+    private var stars: some View {
         let shown = preview ?? rating
-        HStack(spacing: 2) {
+        return HStack(spacing: 2) {
             ForEach(1...5, id: \.self) { n in
                 Button { set(n) } label: {
                     Image(systemName: n <= shown ? "star.fill" : "star")
