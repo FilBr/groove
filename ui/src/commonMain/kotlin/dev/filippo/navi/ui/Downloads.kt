@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.draw.clip
@@ -54,6 +57,8 @@ fun DownloadButton(id: String, accent: Color, save: () -> Unit) {
     val app = LocalApp.current
     val downloads = app.core.downloads
     var confirm by remember { mutableStateOf(false) }
+    var options by remember { mutableStateOf(false) }
+    val paused by remember(id) { derivedStateOf { app.downloads.progress[id]?.paused == true } }
     val saved by remember(id) { derivedStateOf { app.downloads.isSaved(id) } }
     val failed by remember(id) { derivedStateOf { (app.downloads.progress[id]?.failed ?: 0) > 0 } }
     val pending by remember(id) { derivedStateOf { app.downloads.progress[id] != null } }
@@ -65,7 +70,7 @@ fun DownloadButton(id: String, accent: Color, save: () -> Unit) {
         Modifier.size(40.dp).clip(CircleShape)
             .background(if (done) accent else Color.Black.copy(alpha = 0.25f))
             .then(if (done) Modifier else Modifier.border(1.dp, Ink.stroke, CircleShape))
-            .clickable { if (failed) downloads.retry() else if (saved) confirm = true else save() },
+            .clickable { if (failed && !paused) downloads.retry() else if (pending) options = true else if (saved) confirm = true else save() },
         contentAlignment = Alignment.Center,
     ) {
         if (pending) {
@@ -74,14 +79,25 @@ fun DownloadButton(id: String, accent: Color, save: () -> Unit) {
                 val inset = Offset(w / 2, w / 2)
                 val box = Size(size.width - w, size.height - w)
                 drawArc(Color.White.copy(alpha = 0.15f), 0f, 360f, false, inset, box, style = Stroke(w))
-                drawArc(accent, -90f, 360f * ring, false, inset, box, style = Stroke(w, cap = StrokeCap.Round))
+                drawArc(if (paused) Ink.secondary else accent, -90f, 360f * ring, false, inset, box, style = Stroke(w, cap = StrokeCap.Round))
             }
         }
         Icon(
-            if (failed) Icons.Default.Refresh else Icons.Default.ArrowDownward,
-            when { failed -> "Retry download"; pending -> "Downloading"; saved -> "Downloaded"; else -> "Download" },
+            when { paused -> Icons.Default.Pause; failed -> Icons.Default.Refresh; else -> Icons.Default.ArrowDownward },
+            when { paused -> "Download paused"; failed -> "Retry download"; pending -> "Downloading"; saved -> "Downloaded"; else -> "Download" },
             Modifier.size(20.dp),
-            tint = when { done -> Color.Black; pending -> accent; else -> Color.White },
+            tint = when { done -> Color.Black; paused -> Color.White; pending -> accent; else -> Color.White },
+        )
+    }
+    if (options) {
+        ChoiceDialog(
+            if (paused) "Download paused" else "Downloading",
+            "Songs downloaded so far stay on this device either way.",
+            onDismiss = { options = false },
+            Choice(if (paused) "Resume" else "Pause", if (paused) Icons.Default.PlayArrow else Icons.Default.Pause, primary = true) {
+                if (paused) downloads.resume(id) else downloads.pause(id)
+            },
+            Choice("Remove", Icons.Default.Delete) { confirm = true },
         )
     }
     if (confirm) {
@@ -98,7 +114,11 @@ fun DownloadStatus(id: String, modifier: Modifier = Modifier) {
     val progress by remember(id) { derivedStateOf { app.downloads.progress[id] } }
     val p = progress ?: return
     Text(
-        if (p.failed > 0) "${p.failed} couldn't download · tap the button to retry" else "Downloading ${p.done + 1} of ${p.total}",
+        when {
+            p.paused -> "Paused · ${p.done} of ${p.total} downloaded"
+            p.failed > 0 -> "${p.failed} couldn't download · tap the button to retry"
+            else -> "Downloading ${p.done + 1} of ${p.total}"
+        },
         modifier, style = body(13.sp, FontWeight.Medium, Ink.secondary),
     )
 }
@@ -144,7 +164,14 @@ fun SongDownloadBadge(state: Float, accent: Color) {
 }
 
 @Composable
-fun ConfirmDialog(title: String, message: String, action: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+fun ConfirmDialog(title: String, message: String, action: String, onDismiss: () -> Unit, onConfirm: () -> Unit) =
+    ChoiceDialog(title, message, onDismiss, Choice("Cancel", null) {}, Choice(action, Icons.Default.Delete, primary = true, onClick = onConfirm))
+
+class Choice(val title: String, val icon: ImageVector?, val primary: Boolean = false, val onClick: () -> Unit)
+
+/** Dialog with a title, a line of explanation and a row of pill actions; each closes it. */
+@Composable
+fun ChoiceDialog(title: String, message: String, onDismiss: () -> Unit, vararg choices: Choice) {
     Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier.widthIn(max = 420.dp).fillMaxWidth().dialogCard().padding(20.dp),
@@ -153,8 +180,10 @@ fun ConfirmDialog(title: String, message: String, action: String, onDismiss: () 
             Text(title, style = display(24.sp, FontWeight.Black))
             Text(message, style = body(14.sp, color = Ink.secondary))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlineButton("Cancel", null, onClick = onDismiss)
-                AccentButton(action, Icons.Default.Delete) { onConfirm(); onDismiss() }
+                choices.forEach { c ->
+                    val click = { onDismiss(); c.onClick() }
+                    if (c.primary) AccentButton(c.title, c.icon, onClick = click) else OutlineButton(c.title, c.icon, onClick = click)
+                }
             }
         }
     }
@@ -176,7 +205,7 @@ private fun DownloadTile(c: DownloadedCollection) {
         Spacer(Modifier.height(10.dp))
         Text(c.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
-            progress?.let { "Downloading ${it.done} of ${it.total}" } ?: (if (c.isAlbum) c.artist.orEmpty() else "Playlist"),
+            progress?.let { if (it.paused) "Paused · ${it.done} of ${it.total}" else "Downloading ${it.done} of ${it.total}" } ?: (if (c.isAlbum) c.artist.orEmpty() else "Playlist"),
             style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }

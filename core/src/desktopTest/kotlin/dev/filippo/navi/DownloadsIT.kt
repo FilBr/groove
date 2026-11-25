@@ -49,6 +49,13 @@ class DownloadsIT {
             again.enable(dir.path)
             withTimeout(10_000) { again.state.first { it.isSaved(album.id) && it.songIds.size == album.song.size } }
 
+            // Pausing keeps what's saved; removing a song's file and resuming fetches it again.
+            downloads.pause(album.id)
+            withTimeout(10_000) { downloads.state.first { it.collection(album.id)?.paused == true } }
+            assertTrue(file.exists(), "pause deleted files")
+            downloads.resume(album.id)
+            withTimeout(10_000) { downloads.state.first { it.collection(album.id)?.paused == false && it.progress.isEmpty() } }
+
             downloads.remove(album.id)
             withTimeout(10_000) { downloads.state.first { !it.isSaved(album.id) } }
             assertTrue(!file.exists(), "file kept after removing")

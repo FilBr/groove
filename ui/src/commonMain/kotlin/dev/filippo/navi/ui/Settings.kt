@@ -35,6 +35,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
@@ -415,6 +417,9 @@ private fun DownloadsCard() {
     var confirm by remember { mutableStateOf(false) }
     SettingsCard("Storage", "Downloads", "Albums and playlists you download play from this device, with or without a connection.") {
         StatusLine(state.collections.isNotEmpty(), if (state.collections.isEmpty()) "Nothing downloaded" else "${plural(state.collections.size, "album or playlist", "albums and playlists")} · ${formatBytes(state.bytes)}")
+        val unfinished = state.progress.values
+        if (unfinished.any { !it.paused }) OutlineButton("Pause all", Icons.Default.Pause) { downloads.pauseAll() }
+        else if (unfinished.any { it.paused }) OutlineButton("Resume all", Icons.Default.PlayArrow) { downloads.resumeAll() }
         OutlineButton("Remove all downloads", Icons.Default.Delete, enabled = state.collections.isNotEmpty()) { confirm = true }
     }
     if (confirm) ConfirmDialog("Remove all downloads?", "They'll stream again while online.", "Remove all", onDismiss = { confirm = false }) { downloads.removeAll() }

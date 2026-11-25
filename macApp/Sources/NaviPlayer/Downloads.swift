@@ -21,15 +21,17 @@ struct DownloadButton: View {
     let target: DownloadTarget
     let accent: Color
     @State private var confirmRemove = false
+    @State private var options = false
 
     var body: some View {
         let state = model.downloads
         let progress = state.progress[target.id]
         let saved = state.isSaved(id: target.id)
-        let failed = (progress?.failed ?? 0) > 0
+        let paused = progress?.paused ?? false
+        let failed = (progress?.failed ?? 0) > 0 && !paused
         let done = saved && progress == nil
         Button {
-            if failed { model.core.downloads.retry() } else if saved { confirmRemove = true } else { save() }
+            if failed { model.core.downloads.retry() } else if progress != nil { options = true } else if saved { confirmRemove = true } else { save() }
         } label: {
             ZStack {
                 Circle().fill(done ? AnyShapeStyle(accent) : AnyShapeStyle(.white.opacity(0.1)))
@@ -38,19 +40,29 @@ struct DownloadButton: View {
                     Circle().inset(by: 1.5).stroke(.white.opacity(0.12), lineWidth: 3)
                     Circle().inset(by: 1.5)
                         .trim(from: 0, to: fraction)
-                        .stroke(accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .stroke(paused ? AnyShapeStyle(.secondary) : AnyShapeStyle(accent), style: StrokeStyle(lineWidth: 3, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .animation(.easeOut(duration: 0.3), value: fraction)
                 }
-                Image(systemName: failed ? "arrow.clockwise" : "arrow.down")
+                Image(systemName: paused ? "pause.fill" : failed ? "arrow.clockwise" : "arrow.down")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(done ? AnyShapeStyle(.black) : progress != nil ? AnyShapeStyle(accent) : AnyShapeStyle(.white))
+                    .foregroundStyle(done ? AnyShapeStyle(.black) : progress != nil && !paused ? AnyShapeStyle(accent) : AnyShapeStyle(.white))
             }
             .frame(width: 38, height: 38)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(failed ? "Retry the songs that failed" : saved ? "Downloaded. Click to remove." : "Download for offline listening")
+        .help(paused ? "Download paused" : failed ? "Retry the songs that failed" : progress != nil ? "Downloading" : saved ? "Downloaded. Click to remove." : "Download for offline listening")
+        .confirmationDialog(paused ? "Download paused" : "Downloading", isPresented: $options) {
+            if paused {
+                Button("Resume Download") { model.core.downloads.resume(collectionId: target.id) }
+            } else {
+                Button("Pause Download") { model.core.downloads.pause(collectionId: target.id) }
+            }
+            Button("Remove Download", role: .destructive) { model.core.downloads.remove(collectionId: target.id) }
+        } message: {
+            Text("Songs downloaded so far stay on this Mac either way.")
+        }
         .confirmationDialog("Remove the downloaded copy?", isPresented: $confirmRemove) {
             Button("Remove Download", role: .destructive) { model.core.downloads.remove(collectionId: target.id) }
         } message: {
@@ -82,7 +94,8 @@ struct DownloadStatus: View {
 
     var body: some View {
         if let p = model.downloads.progress[id] {
-            Text(p.failed > 0 ? "\(p.failed) couldn't download · click the button to retry" : "Downloading \(p.done + 1) of \(p.total)")
+            Text(p.paused ? "Paused · \(p.done) of \(p.total) downloaded"
+                : p.failed > 0 ? "\(p.failed) couldn't download · click the button to retry" : "Downloading \(p.done + 1) of \(p.total)")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
         }
@@ -167,7 +180,7 @@ private struct DownloadTile: View {
                 }
                 .scaleEffect(hovered ? 1.02 : 1)
             Text(collection.name).font(.display(15, weight: .semibold)).padding(.top, 10)
-            Text(progress.map { "Downloading \($0.done) of \($0.total)" } ?? tileLine(collection.isAlbum ? collection.artist : "Playlist"))
+            Text(progress.map { $0.paused ? "Paused · \($0.done) of \($0.total)" : "Downloading \($0.done) of \($0.total)" } ?? tileLine(collection.isAlbum ? collection.artist : "Playlist"))
                 .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 3)
         }
         .lineLimit(1)
@@ -177,6 +190,11 @@ private struct DownloadTile: View {
         .animation(.easeOut(duration: 0.18), value: hovered)
         .contextMenu {
             Button("Play") { model.play(model.core.downloads.songs(collectionId: collection.id)) }
+            if collection.paused {
+                Button("Resume Download") { model.core.downloads.resume(collectionId: collection.id) }
+            } else if progress != nil {
+                Button("Pause Download") { model.core.downloads.pause(collectionId: collection.id) }
+            }
             Button("Remove Download", role: .destructive) { model.core.downloads.remove(collectionId: collection.id) }
         }
     }
@@ -195,6 +213,12 @@ struct DownloadsSettings: View {
         }
         HStack {
             Button("Show in Finder") { NSWorkspace.shared.open(AppModel.downloadsFolder) }
+            let unfinished = Array(state.progress.values)
+            if unfinished.contains(where: { !$0.paused }) {
+                Button("Pause All") { model.core.downloads.pauseAll() }
+            } else if unfinished.contains(where: { $0.paused }) {
+                Button("Resume All") { model.core.downloads.resumeAll() }
+            }
             Button("Remove All Downloads", role: .destructive) { confirm = true }.disabled(state.collections.isEmpty)
         }
         .confirmationDialog("Remove all downloads?", isPresented: $confirm) {

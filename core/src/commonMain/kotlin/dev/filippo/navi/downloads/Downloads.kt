@@ -43,6 +43,8 @@ data class DownloadedCollection(
     val coverArt: String? = null,
     val songIds: List<String> = emptyList(),
     val addedAt: Long = 0,
+    /** Kept as far as it got; nothing more is fetched until resumed. */
+    val paused: Boolean = false,
 ) {
     val isAlbum: Boolean get() = kind == KIND_ALBUM
 
@@ -53,7 +55,7 @@ data class DownloadedCollection(
 }
 
 /** Songs of a collection still being fetched. */
-data class DownloadProgress(val done: Int, val total: Int, val failed: Int)
+data class DownloadProgress(val done: Int, val total: Int, val failed: Int, val paused: Boolean = false)
 
 data class DownloadsState(
     val collections: List<DownloadedCollection> = emptyList(),
@@ -181,7 +183,7 @@ class Downloads internal constructor(
         scope.launch {
             lock.withLock {
                 val existing = index.collections.firstOrNull { it.id == collection.id }
-                val kept = collection.copy(addedAt = existing?.addedAt ?: collection.addedAt)
+                val kept = collection.copy(addedAt = existing?.addedAt ?: collection.addedAt, paused = existing?.paused ?: false)
                 index = index.copy(
                     collections = index.collections.filter { it.id != collection.id } + kept,
                     songs = index.songs + songs.associateBy { it.id },
@@ -217,13 +219,15 @@ class Downloads internal constructor(
     }
 
     private fun enqueueMissing(collection: DownloadedCollection) {
+        if (collection.paused) return publish()
         collection.songIds.filter { it !in index.files && queued.add(it) }.forEach { queue.trySend(it) }
         publish()
     }
 
     private suspend fun work() {
         for (songId in queue) {
-            val ok = runCatching { fetch(songId) }.isSuccess
+            val result = runCatching { fetch(songId) }
+            val ok = result.isSuccess || result.exceptionOrNull() is Paused
             queued.remove(songId)
             setActive(songId, null)
             if (!ok) failed += songId
@@ -234,33 +238,40 @@ class Downloads internal constructor(
     private suspend fun fetch(songId: String) {
         val base = dir ?: return
         // Skips songs whose collection was removed while they waited.
-        if (index.collections.none { songId in it.songIds } || songId in index.files) return
+        if (!wantedNow(songId) || songId in index.files) return
         val c = client() ?: error("Not signed in")
         val song = index.songs[songId]
         val name = songId.filter { it.isLetterOrDigit() || it == '-' || it == '_' } + "." + (song?.suffix?.takeIf { it.isNotBlank() } ?: "audio")
         val part = Path(base, "tracks", "$name.part")
         withContext(Dispatchers.Default) {
-            http.prepareGet(c.downloadUrl(songId)) {
-                c.credentials.headers.forEach { (k, v) -> header(k, v) }
-            }.execute { response ->
-                if (!response.status.isSuccess()) error("HTTP ${response.status.value}")
-                val body = response.bodyAsChannel()
-                val total = response.headers["Content-Length"]?.toLongOrNull() ?: 0L
-                var received = 0L
-                var reported = 0L
-                setActive(songId, 0f)
-                SystemFileSystem.sink(part).buffered().use { sink ->
-                    while (!body.isClosedForRead) {
-                        val chunk = body.readBuffer(64 * 1024)
-                        received += chunk.size
-                        sink.transferFrom(chunk)
-                        // Reports about every 2% so the UI isn't flooded.
-                        if (total > 0 && received - reported > total / 50) {
-                            reported = received
-                            setActive(songId, received.toFloat() / total)
+            try {
+                http.prepareGet(c.downloadUrl(songId)) {
+                    c.credentials.headers.forEach { (k, v) -> header(k, v) }
+                }.execute { response ->
+                    if (!response.status.isSuccess()) error("HTTP ${response.status.value}")
+                    val body = response.bodyAsChannel()
+                    val total = response.headers["Content-Length"]?.toLongOrNull() ?: 0L
+                    var received = 0L
+                    var reported = 0L
+                    setActive(songId, 0f)
+                    SystemFileSystem.sink(part).buffered().use { sink ->
+                        while (!body.isClosedForRead) {
+                            // Stops mid-song when its collections were paused or removed.
+                            if (!wantedNow(songId)) throw Paused()
+                            val chunk = body.readBuffer(64 * 1024)
+                            received += chunk.size
+                            sink.transferFrom(chunk)
+                            // Reports about every 2% so the UI isn't flooded.
+                            if (total > 0 && received - reported > total / 50) {
+                                reported = received
+                                setActive(songId, received.toFloat() / total)
+                            }
                         }
                     }
                 }
+            } catch (e: Throwable) {
+                runCatching { SystemFileSystem.delete(part, mustExist = false) }
+                throw e
             }
             SystemFileSystem.atomicMove(part, Path(base, "tracks", name))
             sizes[songId] = SystemFileSystem.metadataOrNull(Path(base, "tracks", name))?.size ?: 0
@@ -304,13 +315,35 @@ class Downloads internal constructor(
         val files = index.files
         val progress = index.collections.mapNotNull { c ->
             val left = c.songIds.count { it !in files }
-            if (left == 0) null else c.id to DownloadProgress(c.songIds.size - left, c.songIds.size, c.songIds.count { it in failed })
+            if (left == 0) null else c.id to DownloadProgress(c.songIds.size - left, c.songIds.size, c.songIds.count { it in failed }, c.paused)
         }.toMap()
         val wanted = index.collections.flatMapTo(mutableSetOf()) { it.songIds }
         _state.update { it.copy(collections = index.collections.sortedByDescending { c -> c.addedAt }, progress = progress, songIds = files.keys, bytes = sizes.values.sum(), wanted = wanted) }
     }
 
     /** Retries songs that failed, e.g. after coming back online. */
+    fun pause(collectionId: String) = setPaused({ it.id == collectionId }, true)
+    fun resume(collectionId: String) = setPaused({ it.id == collectionId }, false)
+    fun pauseAll() = setPaused({ true }, true)
+    fun resumeAll() = setPaused({ true }, false)
+
+    private fun setPaused(match: (DownloadedCollection) -> Boolean, paused: Boolean) {
+        scope.launch {
+            lock.withLock {
+                index = index.copy(collections = index.collections.map { if (match(it)) it.copy(paused = paused) else it })
+                write()
+            }
+            if (!paused) index.collections.filter(match).forEach { failed.removeAll(it.songIds.toSet()) }
+            index.collections.forEach { enqueueMissing(it) }
+            publish()
+        }
+    }
+
+    /** Some saved collection that isn't paused still needs this song. */
+    private fun wantedNow(songId: String) = index.collections.any { !it.paused && songId in it.songIds }
+
+    private class Paused : Exception()
+
     fun retry() {
         failed.clear()
         index.collections.forEach { enqueueMissing(it) }
