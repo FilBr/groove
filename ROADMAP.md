@@ -123,7 +123,9 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 - [x] Download albums / playlists for offline listening: shared `Downloads` in core saves original files (`format=raw`) two at a time, resumes after restart, retries when the network changes, keeps saved collections in sync when their page loads, and the player uses the local file instead of streaming. Mac: Download button in the header, Downloads in the sidebar, Settings → Storage. Android/desktop: download icon in the header, Library → Downloads, Settings → Storage. Pages open offline from the saved copy. Covered by `DownloadsIT`
 - [ ] **Check:** download an album on the Mac and the phone, then play it in airplane mode
-- [ ] Downloads: show which tracks are downloaded in track lists; Wi-Fi-only download option
+- [x] Spotify-style download progress: header toggle (outline arrow → filling ring → solid accent circle), "Downloading 34 of 208" under the header, per-track badge (faint arrow waiting, mini ring receiving, filled arrow saved). Core reports per-song progress in ~2% steps
+- [ ] **Check:** the download progress UI on Mac and phone while a big playlist downloads
+- [ ] Downloads: Wi-Fi-only download option
 - [x] Rolling cache of recently streamed tracks (size limit, LRU) — Android: media3 SimpleCache, 2 GB LRU keyed by song id, Settings → Storage shows usage + Clear
 - [ ] Check by hand that a replayed song comes from the Android cache (airplane mode)
 - [ ] Rolling cache on Mac (AVAssetResourceLoader or a local caching proxy) and desktop/VLC

@@ -85,6 +85,8 @@ final class AppModel {
     private(set) var toast: String?
     /// Albums and playlists saved for offline listening.
     var downloads: DownloadsState
+    /// Percent received of songs downloading now, in 5% steps, kept apart so chunk updates only touch views that show progress.
+    var downloadActive: [String: Int] = [:]
 
     static let downloadsFolder: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -207,7 +209,14 @@ final class AppModel {
                 castError = e
                 if let e { showToast(e) }
             },
-            watch(core.downloads.state) { [unowned self] (d: DownloadsState?) in if let d { downloads = d } },
+            watch(core.downloads.state) { [unowned self] (d: DownloadsState?) in
+                guard let d else { return }
+                if d.collections != downloads.collections || d.progress != downloads.progress || d.songIds != downloads.songIds || d.bytes != downloads.bytes {
+                    downloads = d
+                }
+                let active = d.active.mapValues { Int($0.floatValue * 20) * 5 }
+                if active != downloadActive { downloadActive = active }
+            },
             watch(core.soulSync) { [unowned self] (c: SoulSyncClient?) in
                 soulSync = c
                 acquire = nil

@@ -251,7 +251,13 @@ fun TrackRow(song: Song, index: Int, style: RowStyle, accent: Color, onClick: ()
         Column(Modifier.weight(1f)) {
             Text(song.title, style = body(15.sp, FontWeight.Medium, if (current) accent else Ink.primary), maxLines = 1, overflow = TextOverflow.Ellipsis)
             val sub = listOfNotNull(song.artist.takeIf { showArtist }, song.album.takeIf { style == RowStyle.Artwork }).joinToString(" · ")
-            if (sub.isNotEmpty()) Text(sub, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val download = rememberSongDownload(song.id)
+            if (sub.isNotEmpty() || download != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (download != null) SongDownloadBadge(download, accent)
+                    if (sub.isNotEmpty()) Text(sub, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
         if (app.isStarred(song)) Icon(Icons.Default.Favorite, "Favourite", Modifier.size(14.dp), tint = accent)
         Text(formatTime(song.duration * 1000L), style = body(12.sp, color = Ink.secondary))

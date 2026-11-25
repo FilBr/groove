@@ -62,10 +62,26 @@ data class DownloadsState(
     /** Song ids with a complete file on disk. */
     val songIds: Set<String> = emptySet(),
     val bytes: Long = 0,
+    /** Songs of saved collections, downloaded or not. */
+    val wanted: Set<String> = emptySet(),
+    /** Fraction received of each song being downloaded right now. */
+    val active: Map<String, Float> = emptyMap(),
 ) {
     fun collection(id: String): DownloadedCollection? = collections.firstOrNull { it.id == id }
     fun isSaved(id: String): Boolean = collections.any { it.id == id }
     fun hasSong(id: String): Boolean = id in songIds
+    /** Waiting to be downloaded (or in progress) as part of a saved collection. */
+    fun isPending(id: String): Boolean = id in wanted && id !in songIds
+    /** 0–1 while the song is downloading, otherwise -1. */
+    fun songFraction(id: String): Float = active[id] ?: -1f
+
+    /** Overall 0–1 for a collection, counting partly received songs. */
+    fun fraction(collectionId: String): Float {
+        val c = collection(collectionId) ?: return 0f
+        if (c.songIds.isEmpty()) return 1f
+        val done = c.songIds.count { it in songIds } + c.songIds.sumOf { (active[it] ?: 0f).toDouble() }.toFloat()
+        return (done / c.songIds.size).coerceIn(0f, 1f)
+    }
 }
 
 @Serializable
@@ -209,6 +225,7 @@ class Downloads internal constructor(
         for (songId in queue) {
             val ok = runCatching { fetch(songId) }.isSuccess
             queued.remove(songId)
+            setActive(songId, null)
             if (!ok) failed += songId
             publish()
         }
@@ -228,10 +245,20 @@ class Downloads internal constructor(
             }.execute { response ->
                 if (!response.status.isSuccess()) error("HTTP ${response.status.value}")
                 val body = response.bodyAsChannel()
+                val total = response.headers["Content-Length"]?.toLongOrNull() ?: 0L
+                var received = 0L
+                var reported = 0L
+                setActive(songId, 0f)
                 SystemFileSystem.sink(part).buffered().use { sink ->
                     while (!body.isClosedForRead) {
                         val chunk = body.readBuffer(64 * 1024)
+                        received += chunk.size
                         sink.transferFrom(chunk)
+                        // Reports about every 2% so the UI isn't flooded.
+                        if (total > 0 && received - reported > total / 50) {
+                            reported = received
+                            setActive(songId, received.toFloat() / total)
+                        }
                     }
                 }
             }
@@ -269,13 +296,18 @@ class Downloads internal constructor(
         }
     }
 
+    private fun setActive(songId: String, fraction: Float?) {
+        _state.update { if (fraction == null) it.copy(active = it.active - songId) else it.copy(active = it.active + (songId to fraction)) }
+    }
+
     private fun publish() {
         val files = index.files
         val progress = index.collections.mapNotNull { c ->
             val left = c.songIds.count { it !in files }
             if (left == 0) null else c.id to DownloadProgress(c.songIds.size - left, c.songIds.size, c.songIds.count { it in failed })
         }.toMap()
-        _state.update { DownloadsState(index.collections.sortedByDescending { it.addedAt }, progress, files.keys, sizes.values.sum()) }
+        val wanted = index.collections.flatMapTo(mutableSetOf()) { it.songIds }
+        _state.update { it.copy(collections = index.collections.sortedByDescending { c -> c.addedAt }, progress = progress, songIds = files.keys, bytes = sizes.values.sum(), wanted = wanted) }
     }
 
     /** Retries songs that failed, e.g. after coming back online. */

@@ -47,6 +47,14 @@ class AppState(val core: NaviCore, val streamCache: StreamCache? = null) {
     var librarySection by mutableStateOf(LibrarySection.Albums)
     var searchQuery by mutableStateOf("")
 
+    /** Offline copies, as Compose state so rows can derive just their own song's status. */
+    var downloads by mutableStateOf(core.downloads.state.value)
+        private set
+
+    init {
+        core.scope.launch { core.downloads.state.collect { downloads = it } }
+    }
+
     /** False while the screen is off or the app is hidden; pauses UI tickers such as the ambient drift. */
     var visible by mutableStateOf(true)
 

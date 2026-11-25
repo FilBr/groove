@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -151,8 +152,9 @@ private fun ArtistsGrid() {
 
 @Composable
 private fun DownloadsGrid() {
-    val state by LocalApp.current.core.downloads.state.collectAsState()
-    LibraryGrid { downloadItems(state.collections) }
+    val app = LocalApp.current
+    val collections by remember { derivedStateOf { app.downloads.collections } }
+    LibraryGrid { downloadItems(collections) }
 }
 
 @Composable

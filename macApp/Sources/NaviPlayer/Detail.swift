@@ -220,8 +220,12 @@ private struct TrackRow: View {
                 Text(song.title)
                     .font(.system(size: 14, weight: isCurrent ? .semibold : .regular))
                     .foregroundStyle(isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                if let subtitle {
-                    Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
+                let mark = downloadMark
+                if subtitle != nil || mark != nil {
+                    HStack(spacing: 5) {
+                        if let mark { SongDownloadBadge(mark: mark) }
+                        if let subtitle { Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary) }
+                    }
                 }
             }
             .lineLimit(1)
@@ -309,6 +313,13 @@ private struct TrackRow: View {
         }
         .font(.system(size: 13, weight: .semibold))
         .frame(width: style.isArtwork ? 40 : 30, height: 40)
+    }
+
+    private var downloadMark: SongDownloadMark? {
+        let d = model.downloads
+        if d.hasSong(id: song.id) { return .saved }
+        guard d.isPending(id: song.id) else { return nil }
+        return model.downloadActive[song.id].map { .receiving($0) } ?? .waiting
     }
 
     private var subtitle: String? {
@@ -545,6 +556,7 @@ private struct CollectionHeader: View {
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .padding(.top, 6)
+                if let download { DownloadStatus(id: download.id).padding(.top, 4) }
                 if let rating {
                     let current = model.rating(id: rating.id, fallback: rating.value)
                     RatingStars(rating: current, rowHover: true, size: 15) { model.setRating(id: rating.id, current: current, $0) }
@@ -553,7 +565,7 @@ private struct CollectionHeader: View {
                 HStack(spacing: 10) {
                     AccentButton(title: "Play", icon: "play.fill", palette: p) { model.play(songs) }
                     OutlineButton(title: "Shuffle", icon: "shuffle") { model.play(songs, shuffle: true) }
-                    if let download { DownloadButton(target: download) }
+                    if let download { DownloadButton(target: download, accent: p.accentColor) }
                 }
                 .padding(.top, 22)
             }

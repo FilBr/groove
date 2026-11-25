@@ -15,28 +15,42 @@ enum DownloadTarget {
     }
 }
 
-/// Download / progress / downloaded pill for an album or playlist header.
+/// Spotify-style download toggle for an album or playlist header.
 struct DownloadButton: View {
     @Environment(AppModel.self) private var model
     let target: DownloadTarget
+    let accent: Color
     @State private var confirmRemove = false
 
     var body: some View {
         let state = model.downloads
         let progress = state.progress[target.id]
-        Group {
-            if let progress {
-                OutlineButton(title: progress.failed > 0 ? "\(progress.failed) failed · Retry" : "Downloading \(progress.done)/\(progress.total)",
-                              icon: progress.failed > 0 ? "exclamationmark.arrow.circlepath" : "arrow.down.circle") {
-                    if progress.failed > 0 { model.core.downloads.retry() } else { confirmRemove = true }
+        let saved = state.isSaved(id: target.id)
+        let failed = (progress?.failed ?? 0) > 0
+        let done = saved && progress == nil
+        Button {
+            if failed { model.core.downloads.retry() } else if saved { confirmRemove = true } else { save() }
+        } label: {
+            ZStack {
+                Circle().fill(done ? AnyShapeStyle(accent) : AnyShapeStyle(.white.opacity(0.1)))
+                if !done { Circle().strokeBorder(.white.opacity(0.2)) }
+                if progress != nil {
+                    Circle().inset(by: 1.5).stroke(.white.opacity(0.12), lineWidth: 3)
+                    Circle().inset(by: 1.5)
+                        .trim(from: 0, to: fraction)
+                        .stroke(accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.easeOut(duration: 0.3), value: fraction)
                 }
-            } else if state.isSaved(id: target.id) {
-                OutlineButton(title: "Downloaded", icon: "checkmark.circle.fill") { confirmRemove = true }
-            } else {
-                OutlineButton(title: "Download", icon: "arrow.down.circle") { save() }
+                Image(systemName: failed ? "arrow.clockwise" : "arrow.down")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(done ? AnyShapeStyle(.black) : progress != nil ? AnyShapeStyle(accent) : AnyShapeStyle(.white))
             }
+            .frame(width: 38, height: 38)
+            .contentShape(Circle())
         }
-        .help(state.isSaved(id: target.id) ? "Saved for offline listening. Click to remove." : "Save for offline listening")
+        .buttonStyle(.plain)
+        .help(failed ? "Retry the songs that failed" : saved ? "Downloaded. Click to remove." : "Download for offline listening")
         .confirmationDialog("Remove the downloaded copy?", isPresented: $confirmRemove) {
             Button("Remove Download", role: .destructive) { model.core.downloads.remove(collectionId: target.id) }
         } message: {
@@ -44,11 +58,69 @@ struct DownloadButton: View {
         }
     }
 
+    /// Done songs plus partly received ones, so the ring moves within a song too.
+    private var fraction: CGFloat {
+        guard let c = model.downloads.collection(id: target.id), !c.songIds.isEmpty else { return 0 }
+        let done = c.songIds.reduce(0.0) { sum, id in
+            sum + (model.downloads.hasSong(id: id) ? 1 : Double(model.downloadActive[id] ?? 0) / 100)
+        }
+        return min(1, done / Double(c.songIds.count))
+    }
+
     private func save() {
         switch target {
         case .album(let a): model.core.downloads.saveAlbum(album: a)
         case .playlist(let p): model.core.downloads.savePlaylist(playlist: p)
         }
+    }
+}
+
+/// "Downloading 34 of 208" under a collection header while it fetches.
+struct DownloadStatus: View {
+    @Environment(AppModel.self) private var model
+    let id: String
+
+    var body: some View {
+        if let p = model.downloads.progress[id] {
+            Text(p.failed > 0 ? "\(p.failed) couldn't download · click the button to retry" : "Downloading \(p.done + 1) of \(p.total)")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+enum SongDownloadMark: Equatable {
+    case waiting, saved
+    case receiving(Int)
+}
+
+/// Small arrow badge before a track's artist: filled when saved, a ring while receiving, faint while waiting.
+struct SongDownloadBadge: View {
+    let mark: SongDownloadMark
+
+    var body: some View {
+        Group {
+            switch mark {
+            case .saved:
+                Image(systemName: "arrow.down")
+                    .font(.system(size: 7, weight: .heavy))
+                    .foregroundStyle(.black)
+                    .frame(width: 12, height: 12)
+                    .background(Circle().fill(.tint))
+            case .waiting:
+                Image(systemName: "arrow.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+            case .receiving(let percent):
+                ZStack {
+                    Circle().stroke(.white.opacity(0.2), lineWidth: 1.5)
+                    Circle().trim(from: 0, to: CGFloat(percent) / 100)
+                        .stroke(.tint, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .padding(1)
+            }
+        }
+        .frame(width: 12, height: 12)
+        .help(mark == .saved ? "Downloaded" : "Downloading")
     }
 }
 
@@ -95,7 +167,7 @@ private struct DownloadTile: View {
                 }
                 .scaleEffect(hovered ? 1.02 : 1)
             Text(collection.name).font(.display(15, weight: .semibold)).padding(.top, 10)
-            Text(progress.map { "Downloading \($0.done)/\($0.total)" } ?? tileLine(collection.isAlbum ? collection.artist : "Playlist"))
+            Text(progress.map { "Downloading \($0.done) of \($0.total)" } ?? tileLine(collection.isAlbum ? collection.artist : "Playlist"))
                 .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 3)
         }
         .lineLimit(1)

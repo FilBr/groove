@@ -53,7 +53,7 @@ fun AlbumScreen(id: String) {
             songs = a.song,
             style = RowStyle.Numbered,
             rating = a.id to (a.userRating ?: 0),
-            download = { DownloadButton(a.id) { downloads.saveAlbum(a) } },
+            download = a.id to { downloads.saveAlbum(a) },
         )
     }
 }
@@ -73,7 +73,7 @@ fun PlaylistScreen(id: String) {
             kicker = "Playlist", title = p.name, artist = null, onArtist = null, coverArt = p.coverArt, songs = order ?: p.entry, style = RowStyle.Artwork,
             onRemove = { i -> app.removeFromPlaylist(p.id, p.name, i) },
             onReorder = { songs -> order = songs; app.setPlaylistSongs(p.id, p.name, songs) },
-            download = { DownloadButton(p.id) { downloads.savePlaylist(p) } },
+            download = p.id to { downloads.savePlaylist(p) },
         )
     }
 }
@@ -85,7 +85,8 @@ private fun CollectionPage(
     rating: Pair<String, Int>? = null,
     onRemove: ((Int) -> Unit)? = null,
     onReorder: ((List<Song>) -> Unit)? = null,
-    download: (@Composable () -> Unit)? = null,
+    /** Collection id and how to save it offline. */
+    download: Pair<String, () -> Unit>? = null,
 ) {
     val app = LocalApp.current
     var editing by remember { mutableStateOf(false) }
@@ -114,6 +115,7 @@ private fun CollectionPage(
                             )
                         }
                         Text(meta, Modifier.padding(top = 4.dp), style = body(13.sp, color = Ink.secondary))
+                        download?.let { DownloadStatus(it.first, Modifier.padding(top = 4.dp)) }
                         if (rating != null) {
                             val app = LocalApp.current
                             RatingStars(app.rating(rating.first, rating.second), p.accent, Modifier.padding(top = 6.dp)) { app.setRating(rating.first, rating.second, it) }
@@ -128,7 +130,7 @@ private fun CollectionPage(
                             } else {
                                 AccentButton("Play", Icons.Default.PlayArrow, enabled = songs.isNotEmpty()) { app.core.playSongs(songs) }
                                 OutlineButton("Shuffle", Icons.Default.Shuffle, enabled = songs.isNotEmpty()) { app.core.playSongs(songs, shuffle = true) }
-                                download?.invoke()
+                                download?.let { (id, save) -> DownloadButton(id, p.accent, save) }
                                 if (onReorder != null && songs.size > 1) {
                                     val startEditing = {
                                         app.selection.clear()
