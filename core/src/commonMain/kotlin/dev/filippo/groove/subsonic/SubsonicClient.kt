@@ -129,6 +129,10 @@ class SubsonicClient(
     @Throws(Exception::class)
     suspend fun ping() { call("ping") }
 
+    /** Asks the server to look for new files; needs an admin user. */
+    @Throws(Exception::class)
+    suspend fun startScan() { call("startScan") }
+
     @Throws(Exception::class)
     suspend fun albumList(type: String, size: Int = 30, offset: Int = 0): List<Album> =
         call("getAlbumList2", mapOf("type" to type, "size" to size, "offset" to offset), cached = true).albumList2?.album.orEmpty()

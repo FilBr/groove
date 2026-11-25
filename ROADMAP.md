@@ -97,12 +97,13 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Settings reorganised: "Home network" holds the home Wi-Fi list plus one local-address block each for Navidrome and Home Assistant (own Save / Test / Remove and "Now: local/public address"); "Speakers" holds only Home Assistant's public URL + token and the speaker list. Android/desktop Settings is a menu of sections (Server, Home network, Speakers, Playback, Storage, Devices, SoulSync), each opening its own page with back navigation
 - [ ] **Check:** walk through the new Settings on Mac and phone (sub-pages, back gesture, each Remove)
 - [x] Every saved setting can be removed: local address, each home Wi-Fi, Home Assistant, SoulSync (Mac + Compose)
-- [ ] Windows: read the Wi-Fi name (`netsh wlan show interfaces`, needs Location on Windows 11 24H2); until then reachability only
+- [x] Windows: read the Wi-Fi name (`netsh wlan show interfaces` every 15 s; `nmcli` on Linux). Wired, or Location off on Windows 11 24H2: unknown, so reachability decides
+- [ ] **Check (Windows PC):** Settings → Home network shows the current Wi-Fi and "+ Add current Wi-Fi"
 - [x] Other devices show "Living Room via <device>" (speaker published in the Continuity status; player bar, device sheet, Home card, Android notification)
 
 - [x] Bug: casting to the Living Room failed on Android with "No network route to the speaker" while the Pangolin VPN is connected (needed for SoulSync): the speaker answers over DLNA, but the relay looked up its own address through the route to the speaker, which the VPN breaks. The relay now uses this device's address on the speaker's subnet (`lanAddresses`: NetworkInterface on Android/desktop, getifaddrs on Mac), falling back to the route lookup. Also, a speaker that is in Music Assistant moves there if DLNA never reached it at the start of a cast
 - [x] **Check:** with Pangolin on, cast to the Living Room from the phone
-- [ ] Optional: reach DLNA speakers over Wi-Fi despite a VPN (only if Pangolin allows apps to bypass it), and say so in the speaker picker when a VPN blocks them
+- [x] Reach DLNA speakers over Wi-Fi despite a VPN: done by the subnet fix above (no picker warning needed)
 
 ### Device switching (Spotify Connect–style)
 
@@ -124,7 +125,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Verified on the phone: notification shows "Song · Artist · On Filippo's MacBook Pro"; pause/next from it control the Mac (~2–3 s with the screen off)
 - [x] Mac: Playback › Play On menu (device switching from the menu bar)
 - [x] A device that just handed off or follows a paused remote keeps polling (background too) so its notification stays current
-- [ ] Remove the temporary `GrooveContinuity` debug logging once Connect is verified
+- [x] Removed the temporary `GrooveContinuity` debug logging and the Mac engine seek/start traces (kept: end watchdog, item errors, cast logs)
 - [x] "Continue on this device" card on Home when another device is playing (Mac + Android/desktop; "Play here" pulls the session)
 - [x] Idle devices in the background used to stop polling entirely; they now look every 60 s, so one that starts playing elsewhere shows up (Android may still freeze a cached app; then it shows on open)
 - [x] Mac: found why AVPlayer missed the end of FLACs. Without `AVURLAssetPreferPreciseDurationAndTimingKey`, its FLAC seeks land seconds off while the clock shows the requested time, so after any seek (including resuming a session or a Continuity handoff) a song either ended early, cutting off its end, or seeked past the end and ran on in silence. Reproduced with local files and a local HTTP server, both before and after the fix. Assets now open with precise timing; durations are exact too, e.g. 218.0 s instead of 218.08 s. The watchdog stays as a safety net and logs when it fires
@@ -161,6 +162,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Plays that fail to scrobble (offline or server error) are kept on disk (`ScrobbleQueue`, up to 5000) and sent with their original time when back online. Covered by `ScrobbleQueueTest`
 - [ ] **Check:** play a few downloaded songs in Offline mode, go back online, and confirm they appear in Navidrome's play history at the right time
 
+- [x] Leftover `.part` files from downloads cut off by quitting are deleted at startup (tracks and covers)
 ### Discovery (lean on SoulSync)
 
 - [x] Survey: SoulSync's web-app routes accept our admin key; `/api/player/discover-playlists` (+ `/<key>`, `/<key>/get`) lists its mixes in sections Made for you / New for you / Picks / ListenBrainz with owned/missing per song and a "get missing" call; plus `/api/discover/recent-releases`, `similar-artists`, `listening-recommendations`, `because-you-listen-to`, `seasonal/current`, `deezer/editorial` and `/api/deezer/playlist/<id>`
@@ -198,7 +200,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Missing releases/tracks on artist, album and search pages; request tracks/albums/many albums; wishlist & download status
 - [x] Pages reload when downloads finish (now, +15 s, +45 s, +2 min); Cmd+R refreshes any page
 - [x] "Awaiting scan" label for finished downloads not yet in Navidrome; "Open in library" on SoulSync album pages
-- [ ] Optionally trigger a Navidrome scan when a download completes (needs admin user)
+- [x] Trigger a Navidrome scan when a SoulSync download completes (`startScan`, best effort: silently ignored without an admin user), then the library reloads as before
 
 ### Other
 

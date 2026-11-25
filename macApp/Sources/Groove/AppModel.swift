@@ -513,7 +513,10 @@ extension AppModel {
         guard let state = try? await core.soulSyncState() else { return }
         acquire = state
         let done = state.completedIds
-        if let seen = completedDownloads, !done.isSubset(of: seen) { libraryArrivals() }
+        if let seen = completedDownloads, !done.isSubset(of: seen) {
+            core.scanForArrivals()
+            libraryArrivals()
+        }
         completedDownloads = done
     }
 

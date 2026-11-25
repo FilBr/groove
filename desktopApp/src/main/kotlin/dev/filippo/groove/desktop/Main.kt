@@ -37,6 +37,7 @@ fun main() {
     )
     core.downloads.enable(java.io.File(System.getProperty("user.home"), ".groove/downloads").path)
     core.resumeLastSession()
+    watchWifi(core, platform)
     val app = AppState(core)
 
     application {

@@ -265,7 +265,10 @@ class AppState(val core: GrooveCore) {
         val state = runCatching { core.soulSyncState() }.getOrNull() ?: return
         acquire = state
         val done = state.completedIds
-        if (completedDownloads?.let { !it.containsAll(done) } == true) libraryArrivals()
+        if (completedDownloads?.let { !it.containsAll(done) } == true) {
+            core.scanForArrivals()
+            libraryArrivals()
+        }
         completedDownloads = done
     }
 

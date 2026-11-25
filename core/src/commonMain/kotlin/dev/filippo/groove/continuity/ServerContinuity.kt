@@ -205,7 +205,6 @@ class ServerContinuity internal constructor(
             runCatching { queueMemory.pushNow() }.onFailure { _lastError.value = it.message; return@launch }
             player.pause()
             val pos = player.positionNow()
-            trace("handOff to ${target.take(4)} at $pos (engine ${player.state.value.positionMs}, playing ${player.state.value.playing})")
             val s = player.state.value
             send(ServerCommand(newId(), target, "takeover", now(), pos, song.id, shuffle = s.shuffle, repeat = s.repeat))
         }
@@ -219,7 +218,6 @@ class ServerContinuity internal constructor(
             val queue = runCatching { client()?.playQueue()?.songs }.getOrNull().orEmpty()
             val (songs, index) = queue.indexOfFirst { it.id == song.id }.let { if (it >= 0) queue to it else listOf(song) to 0 }
             claim = now()
-            trace("pull from ${from.name}: playing=${from.playing} pos=${from.pos} age=${now() - from.at}ms -> ${livePosition(from)}")
             player.load(songs, index, livePosition(from), play = true)
             player.adoptModes(from.shuffle, from.repeat)
             send(ServerCommand(newId(), from.id, "release", now()))
@@ -235,7 +233,6 @@ class ServerContinuity internal constructor(
         }
         if (started == null) return
         val lag = target() - player.positionNow()
-        trace("catchUp target=${target()} now=${player.positionNow()} lag=$lag")
         if (lag > CATCH_UP_MS) player.seekTo(target())
     }
 
@@ -372,7 +369,6 @@ class ServerContinuity internal constructor(
     }
 
     private fun execute(command: ServerCommand) {
-        trace("execute ${command.action} value=${command.value} age=${now() - command.at}ms")
         when (command.action) {
             "play" -> player.play()
             "pause", "release" -> player.pause()
@@ -464,7 +460,6 @@ class ServerContinuity internal constructor(
 
     private fun Song.slim() = Song(id, title, artist, album, albumId, coverArt, duration, artistId = artistId)
 
-    private fun trace(message: String) = println("GrooveContinuity ${now() % 100_000}: $message")
 
     private fun now() = Clock.System.now().toEpochMilliseconds()
 

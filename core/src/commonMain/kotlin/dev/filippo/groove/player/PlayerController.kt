@@ -79,7 +79,6 @@ class PlayerController(
 
     /** [original] is the unshuffled order when [songs] was already shuffled; it turns shuffle on. */
     fun load(songs: List<Song>, startIndex: Int = 0, positionMs: Long = 0, play: Boolean = true, original: List<Song>? = null) {
-        println("GrooveContinuity load index=$startIndex pos=$positionMs play=$play")
         val c = client() ?: return
         if (songs.isEmpty()) return
         queue.value = songs
@@ -177,7 +176,6 @@ class PlayerController(
     fun pause() = engine.pause().also { _userActions.tryEmit(Unit) }
     fun toggle() = if (state.value.playing) pause() else play()
     fun seekTo(ms: Long) {
-        println("GrooveContinuity seekTo $ms (was ${positionNow()})")
         engine.seekTo(ms)
         _userActions.tryEmit(Unit)
     }

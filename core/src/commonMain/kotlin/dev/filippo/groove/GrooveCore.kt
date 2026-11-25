@@ -362,6 +362,12 @@ class GrooveCore(
     suspend fun testSoulSync(url: String, apiKey: String): String =
         SoulSyncClient(http, SoulSyncSettings(url, apiKey)).check()
 
+    /** Best effort: starts a Navidrome scan so finished SoulSync downloads show up sooner (ignored unless admin). */
+    fun scanForArrivals() {
+        val c = client.value ?: return
+        scope.launch { runCatching { c.startScan() } }
+    }
+
     /** Current wishlist and downloads, or null without SoulSync. */
     @Throws(Exception::class)
     suspend fun soulSyncState(): SoulSyncState? {

@@ -163,6 +163,10 @@ class Downloads internal constructor(
             val file = Path(base, "index.json")
             if (SystemFileSystem.exists(file)) index = json.decodeFromString<Index>(SystemFileSystem.source(file).buffered().use { it.readString() })
         }
+        // Half-written files from a download cut off by quitting.
+        for (folder in listOf("tracks", "covers")) runCatching {
+            SystemFileSystem.list(Path(base, folder)).filter { it.name.endsWith(".part") }.forEach { SystemFileSystem.delete(it, mustExist = false) }
+        }
         // Drops entries whose file went missing, e.g. after the OS cleared storage.
         index = index.copy(files = index.files.filter { SystemFileSystem.exists(Path(base, "tracks", it.value)) })
         index.files.forEach { (id, name) -> sizes[id] = SystemFileSystem.metadataOrNull(Path(base, "tracks", name))?.size ?: 0 }
