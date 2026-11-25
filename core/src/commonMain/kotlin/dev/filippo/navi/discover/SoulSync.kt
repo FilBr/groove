@@ -102,12 +102,15 @@ data class DownloadEntry(
  */
 class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSettings) {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
-    private val base = settings.url.trim().trimEnd('/')
+    internal val base = settings.url.trim().trimEnd('/')
     private val albums = mutableMapOf<String, JsonObject>()
     private val discographies = mutableMapOf<String, List<RemoteAlbum>>()
     private val searches = mutableMapOf<String, RemoteSearch>()
     private val artistIds = mutableMapOf<String, RemoteArtist?>()
-    private val addLock = Mutex()
+    internal val addLock = Mutex()
+
+    /** SoulSync's Discover page sections. */
+    val discovery = SoulSyncDiscovery(this)
 
     private fun HttpRequestBuilder.auth() {
         header("Authorization", "Bearer ${settings.apiKey.trim()}")
@@ -132,10 +135,10 @@ class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSetting
         return body ?: throw SoulSyncException("SoulSync sent an unreadable answer")
     }
 
-    private suspend fun getJson(path: String, params: Map<String, String> = emptyMap()) =
+    internal suspend fun getJson(path: String, params: Map<String, String> = emptyMap()) =
         read(http.get(base + path) { auth(); params.forEach { (k, v) -> parameter(k, v) } })
 
-    private suspend fun postJson(path: String, body: JsonObject) = read(
+    internal suspend fun postJson(path: String, body: JsonObject) = read(
         http.post(base + path) {
             auth()
             contentType(ContentType.Application.Json)
@@ -271,7 +274,7 @@ class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSetting
         return added
     }
 
-    private suspend fun process() {
+    internal suspend fun process() {
         runCatching { postJson("/api/wishlist/process", JsonObject(emptyMap())) }
     }
 
@@ -326,16 +329,16 @@ class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSetting
     }
 }
 
-private fun JsonElement.bool(): Boolean? = (this as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
+internal fun JsonElement.bool(): Boolean? = (this as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
 
-private fun JsonObject.str(key: String): String? =
+internal fun JsonObject.str(key: String): String? =
     (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
 
-private fun JsonObject.list(key: String): List<JsonElement> = (this[key] as? JsonArray).orEmpty()
+internal fun JsonObject.list(key: String): List<JsonElement> = (this[key] as? JsonArray).orEmpty()
 
-private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.longOrNull?.toInt()
+internal fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.longOrNull?.toInt()
 
-private fun JsonObject.names(key: String): List<String> = list(key).mapNotNull {
+internal fun JsonObject.names(key: String): List<String> = list(key).mapNotNull {
     when (it) {
         is JsonPrimitive -> it.contentOrNull
         is JsonObject -> it.str("name")

@@ -9,6 +9,13 @@ private struct StatusLabel {
     let icon: String
     var progress: Double? = nil
 
+    static let wishlisted = StatusLabel(text: "Wishlisted", icon: "bookmark.fill")
+
+    init(text: String, icon: String) {
+        self.text = text
+        self.icon = icon
+    }
+
     init?(_ status: TrackAcquire?) {
         guard let status else { return nil }
         switch status.state {
@@ -73,6 +80,9 @@ struct TrackRequestControl: View {
     let track: RemoteTrack
     var album: RemoteAlbum? = nil
     var owned = false
+    /// SoulSync already has it on the wishlist, before the wishlist snapshot catches up.
+    var wanted = false
+    var onRequest: (() -> Void)? = nil
 
     var body: some View {
         let status = model.status(track)
@@ -91,6 +101,8 @@ struct TrackRequestControl: View {
                         }
                     }
                     .help(status?.detail ?? label.text)
+            } else if wanted {
+                StatusBadge(label: .wishlisted)
             } else {
                 Button(action: request) {
                     Label(status?.state == .failed ? "Retry" : "Request", systemImage: "plus")
@@ -109,6 +121,7 @@ struct TrackRequestControl: View {
     }
 
     private func request() {
+        if let onRequest { return onRequest() }
         if let album { model.request(album, tracks: [track.id]) } else { model.request(track) }
     }
 }
@@ -247,6 +260,7 @@ struct RemoteAlbumTile: View {
 struct RemoteArtistTile: View {
     let artist: RemoteArtist
     var hovered: Bool? = nil
+    var note: String? = nil
     @Environment(\.router) private var router
     @State private var ownHover = false
 
@@ -257,7 +271,11 @@ struct RemoteArtistTile: View {
                 .background { if hover { TileShadow(corner: 999, y: 2) } }
                 .scaleEffect(hover ? 1.03 : 1)
             Text(artist.name).font(.display(15, weight: .semibold)).lineLimit(1)
-            Kicker(text: "Not in library", size: 8).foregroundStyle(.secondary)
+            if let note, !note.isEmpty {
+                Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.center)
+            } else {
+                Kicker(text: "Not in library", size: 8).foregroundStyle(.secondary)
+            }
         }
         .contentShape(Rectangle())
         .onTapGesture { router.open(.remoteArtist(artist)) }

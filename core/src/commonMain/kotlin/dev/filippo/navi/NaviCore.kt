@@ -9,6 +9,8 @@ import dev.filippo.navi.continuity.ContinuityClient
 import dev.filippo.navi.continuity.ServerContinuity
 import dev.filippo.navi.continuity.RemoteCommand
 import dev.filippo.navi.continuity.RemoteSession
+import dev.filippo.navi.discover.DiscoverTrack
+import dev.filippo.navi.discover.Names
 import dev.filippo.navi.discover.SoulSyncClient
 import dev.filippo.navi.discover.SoulSyncSettings
 import dev.filippo.navi.discover.SoulSyncState
@@ -34,6 +36,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -333,6 +340,33 @@ class NaviCore(
         val wishlist = client.wishlist()
         val downloads = runCatching { client.downloads() }.getOrDefault(emptyList())
         return SoulSyncState(wishlist, downloads)
+    }
+
+    private val discoverMatches = mutableMapOf<String, Song?>()
+
+    /** Library songs for the recommendations SoulSync says are owned, keyed by [DiscoverTrack.id]. */
+    @Throws(Exception::class)
+    suspend fun libraryMatches(tracks: List<DiscoverTrack>): Map<String, Song> {
+        val c = client.value ?: return emptyMap()
+        fun key(t: DiscoverTrack) = "${Names.normalize(t.title)}|${Names.normalize(t.artist)}|${Names.normalize(t.album)}"
+        val todo = tracks.filter { it.owned && key(it) !in discoverMatches }.distinctBy(::key)
+        val gate = Semaphore(6)
+        val found = coroutineScope {
+            todo.map { t -> async { gate.withPermit { runCatching { key(t) to findSong(c, t) }.getOrNull() } } }.awaitAll()
+        }
+        found.filterNotNull().forEach { (k, song) -> discoverMatches[k] = song }
+        return tracks.mapNotNull { t -> discoverMatches[key(t)]?.let { t.id to it } }.toMap()
+    }
+
+    private suspend fun findSong(c: SubsonicClient, t: DiscoverTrack): Song? {
+        val title = t.title.replace(Regex("""\s*[(\[][^)\]]*[)\]]"""), "").substringBefore(" - ").trim().ifEmpty { t.title }
+        fun pick(songs: List<Song>): Song? {
+            val same = songs.filter { s ->
+                Names.same(s.title, t.title) && (Names.sameArtist(s.artist, t.artist) || s.artists.any { Names.sameArtist(it.name, t.artist) })
+            }
+            return same.firstOrNull { Names.same(it.album, t.album) } ?: same.firstOrNull()
+        }
+        return pick(c.search("$title ${t.artist}").song) ?: pick(c.search(title).song)
     }
 
     private fun loadSoulSync(): SoulSyncClient? =

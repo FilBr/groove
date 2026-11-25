@@ -152,8 +152,12 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 ### Discovery (lean on SoulSync)
 
-- [ ] Discovery section: SoulSync recommendations, similar artists, new releases from followed artists, charts — survey which SoulSync endpoints exist
-- [ ] Request straight from discovery shelves
+- [x] Survey: SoulSync's web-app routes accept our admin key; `/api/player/discover-playlists` (+ `/<key>`, `/<key>/get`) lists its mixes in sections Made for you / New for you / Picks / ListenBrainz with owned/missing per song and a "get missing" call; plus `/api/discover/recent-releases`, `similar-artists`, `listening-recommendations`, `because-you-listen-to`, `seasonal/current`, `deezer/editorial` and `/api/deezer/playlist/<id>`
+- [x] Core `SoulSyncDiscovery` (`soulSync.discovery`): `page()` loads every section in parallel (kept 10 min, failing sections left out), `mix(key)`, `playlist()`, `request(tracks)` (mix songs via SoulSync's own get-missing, others like its download dialog), SoulSync-hosted images loaded with the key. `NaviCore.libraryMatches` finds owned songs in Navidrome by title/artist
+- [x] Mac: Discover in the sidebar (hidden when SoulSync isn't set up, Show missing is off, or offline) with Made for you, New releases, New for you, Artists for you (with why), Because you listen to, Picks, Based on what you play, Seasonal, ListenBrainz and Deezer editorial shelves; mix/playlist pages with Play/Shuffle of owned songs and Request missing; Home gets Made for you + New releases shelves after Recently Played
+- [x] Request straight from discovery shelves (per song, whole mix, album tiles)
+- [ ] **Check (Mac):** Discover shelves fill in, mixes open and play, requesting a missing song shows Wishlisted, artist pictures from SoulSync's image cache load
+- [ ] Android/desktop Compose Discover tab + Home shelves (Compose has no SoulSync browsing UI yet: remote artist/album pages are needed too)
 
 ### Library features
 

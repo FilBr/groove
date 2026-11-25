@@ -553,6 +553,16 @@ extension AppModel {
         }
     }
 
+    /// Wishlists SoulSync recommendations; `key` marks the whole set as busy.
+    func request(discover tracks: [DiscoverTrack], key: String? = nil) {
+        guard let soulSync, !tracks.isEmpty else { return }
+        run((key.map { [$0] } ?? []) + tracks.map(\.id)) {
+            let added = try await soulSync.discovery.request(tracks: tracks).intValue
+            if added == 0 { return "Already in your library or wishlist" }
+            return tracks.count == 1 ? "Added “\(tracks[0].title)” to the SoulSync wishlist" : "Added \(Self.tracks(added)) to the SoulSync wishlist"
+        }
+    }
+
     func request(albums: [RemoteAlbum]) {
         guard let soulSync, !albums.isEmpty else { return }
         run(albums.map(\.id)) {

@@ -110,7 +110,7 @@ struct CoverView: View {
                 return
             }
             let direct = self.url
-            let headers = direct == nil ? model.imageHeaders : [:]
+            let headers = direct.map { model.soulSync?.discovery.imageHeaders(url: $0.absoluteString) ?? [:] } ?? model.imageHeaders
             // Downloads keep their covers on disk so they show offline.
             let saved = direct == nil ? model.core.downloads.coverPath(coverArt: coverArt).map { URL(fileURLWithPath: $0) } : nil
             guard let url = direct ?? saved ?? model.coverURL(coverArt, size: size) else { image = nil; missing = true; return }

@@ -2,7 +2,7 @@ import NaviCore
 import SwiftUI
 
 enum SidebarItem: Hashable {
-    case home, albums, artists, playlists
+    case home, discover, albums, artists, playlists
     case playlist(String)
 }
 
@@ -13,6 +13,9 @@ enum Route: Hashable {
     case remoteArtist(RemoteArtist)
     case remoteAlbum(RemoteAlbum)
     case shelf(type: String, title: String)
+    case discover
+    case discoverMix(key: String, name: String)
+    case discoverPlaylist(DiscoverPlaylist)
 }
 
 struct RootView: View {
@@ -64,6 +67,9 @@ struct MainView: View {
                                 case .remoteArtist(let artist): RemoteArtistView(client: client, artist: artist)
                                 case .remoteAlbum(let album): RemoteAlbumView(client: client, album: album)
                                 case .shelf(let type, let title): AlbumsView(client: client, type: type, kicker: "Home", title: title)
+                                case .discover: DiscoverView()
+                                case .discoverMix(let key, let name): DiscoverMixView(key: key, name: name)
+                                case .discoverPlaylist(let playlist): DiscoverPlaylistView(playlist: playlist)
                                 }
                             }
                             .navigationBarBackButtonHidden(true)
@@ -133,6 +139,7 @@ struct MainView: View {
         .overlay(alignment: .bottom) { ToastView().padding(.bottom, 120) }
         .background(AmbientBackground(palette: model.ambientPalette).ignoresSafeArea())
         .onChange(of: selection) { path = NavigationPath() }
+        .onChange(of: model.discoverEnabled) { if !model.discoverEnabled, selection == .discover { selection = .home } }
         .onReceive(NotificationCenter.default.publisher(for: .naviBenchPage)) { note in
             switch note.object as? String {
             case "albums": select(.albums)
@@ -239,6 +246,7 @@ struct MainView: View {
         } else {
             switch selection {
             case .home: HomeView(client: client)
+            case .discover: DiscoverView()
             case .albums: if model.showDownloaded { DownloadedLibrary(kind: .albums) } else { AlbumsView(client: client) }
             case .artists: if model.showDownloaded { DownloadedLibrary(kind: .artists) } else { ArtistsView(client: client) }
             case .playlists: if model.showDownloaded { DownloadedLibrary(kind: .playlists) } else { PlaylistsView(client: client) }

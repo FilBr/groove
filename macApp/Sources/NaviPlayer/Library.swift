@@ -184,7 +184,11 @@ struct HomeView: View {
                     }
                     .padding(.horizontal, Metrics.pagePadding)
 
-                    ForEach(shelves, id: \.0) { shelf in
+                    ForEach(shelves.prefix(2), id: \.0) { shelf in
+                        AlbumShelf(client: client, type: shelf.0, title: shelf.1)
+                    }
+                    HomeDiscoverShelves()
+                    ForEach(shelves.dropFirst(2), id: \.0) { shelf in
                         AlbumShelf(client: client, type: shelf.0, title: shelf.1)
                     }
                 }
