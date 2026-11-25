@@ -73,7 +73,7 @@ fun PlaylistPicker() {
     }
     Dialog(onDismissRequest = { app.playlistTarget = null }) {
         Column(
-            Modifier.widthIn(max = 420.dp).fillMaxWidth().glassCard(radius = 24.dp, tint = Color(0xFF16161B).copy(alpha = 0.96f), shadow = true).padding(20.dp),
+            Modifier.widthIn(max = 420.dp).fillMaxWidth().dialogCard().padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Kicker(if (songs.size == 1) songs[0].title else "${songs.size} tracks")

@@ -150,6 +150,16 @@ fun Modifier.glassCard(radius: Dp = 22.dp, tint: Color = Color.Transparent, shad
         .border(1.dp, Ink.stroke, shape)
 }
 
+/** Opaque card for dialogs, which have no page behind them to frost. */
+fun Modifier.dialogCard(): Modifier {
+    val shape = RoundedCornerShape(24.dp)
+    return this
+        .shadow(24.dp, shape, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))
+        .clip(shape)
+        .background(Color(0xFF1B1A21))
+        .border(1.dp, Ink.stroke, shape)
+}
+
 /** Clickable without the Material ripple; the design uses its own pressed states. */
 fun Modifier.tap(enabled: Boolean = true, onClick: () -> Unit): Modifier =
     clickable(interactionSource = null, indication = null, enabled = enabled, onClick = onClick)

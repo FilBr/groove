@@ -382,7 +382,7 @@ private fun DeviceSheet(onDismiss: () -> Unit) {
     val searching by app.core.cast.searching.collectAsState()
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Column(
-            Modifier.widthIn(max = 420.dp).fillMaxWidth().glassCard(radius = 24.dp, tint = Color.Black.copy(alpha = 0.6f))
+            Modifier.widthIn(max = 420.dp).fillMaxWidth().dialogCard()
                 .verticalScroll(rememberScrollState()).padding(20.dp),
         ) {
             Kicker("Continuity")
