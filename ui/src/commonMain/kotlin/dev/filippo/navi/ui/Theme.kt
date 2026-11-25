@@ -331,10 +331,13 @@ sealed interface Load<out T> {
 
 /** Shows the cached copy straight away (if any), then the fresh result. */
 @Composable
-fun <T> load(vararg keys: Any?, cached: () -> T? = { null }, block: suspend () -> T): State<Load<T>> =
-    produceState<Load<T>>(cached()?.let { Load.Ok(it) } ?: Load.Loading, *keys) {
+fun <T> load(vararg keys: Any?, cached: () -> T? = { null }, block: suspend () -> T): State<Load<T>> {
+    // Offline, only saved copies show; going back online loads again.
+    val offline = LocalApp.current.offline
+    return produceState<Load<T>>(cached()?.let { Load.Ok(it) } ?: if (offline) Load.Failed(OFFLINE) else Load.Loading, *keys, offline) {
         val stale = cached()
-        value = stale?.let { Load.Ok(it) } ?: Load.Loading
+        value = stale?.let { Load.Ok(it) } ?: if (offline) Load.Failed(OFFLINE) else Load.Loading
+        if (offline) return@produceState
         try {
             value = Load.Ok(block())
         } catch (e: Exception) {
@@ -342,12 +345,19 @@ fun <T> load(vararg keys: Any?, cached: () -> T? = { null }, block: suspend () -
             if (stale == null) value = Load.Failed(e.message ?: "Something went wrong")
         }
     }
+}
+
+const val OFFLINE = "offline"
 
 @Composable
 fun <T> Loaded(state: Load<T>, content: @Composable (T) -> Unit) {
     when (state) {
         Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
-        is Load.Failed -> EmptyState("Couldn't load", state.message, Modifier.fillMaxSize())
+        is Load.Failed -> if (state.message == OFFLINE) {
+            EmptyState("Not downloaded", "You're offline. What you've downloaded is on Home.", Modifier.fillMaxSize())
+        } else {
+            EmptyState("Couldn't load", state.message, Modifier.fillMaxSize())
+        }
         is Load.Ok -> content(state.value)
     }
 }

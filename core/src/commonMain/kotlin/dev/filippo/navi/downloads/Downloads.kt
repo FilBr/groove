@@ -161,6 +161,10 @@ class Downloads internal constructor(
         return c.songIds.mapNotNull { index.songs[it] }
     }
 
+    /** Every song with a file on disk, newest collections first. */
+    fun allSongs(): List<Song> = index.collections.sortedByDescending { it.addedAt }
+        .flatMap { it.songIds }.distinct().filter { it in index.files }.mapNotNull { index.songs[it] }
+
     /** A saved album rebuilt from the stored copy, for showing it offline. */
     fun album(id: String): AlbumDetail? = index.collections.firstOrNull { it.id == id && it.isAlbum }?.let {
         AlbumDetail(it.id, it.name, it.artist, it.artistId, it.coverArt, song = songs(id))

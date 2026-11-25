@@ -224,10 +224,10 @@ fun LazyGridScope.downloadItems(collections: List<DownloadedCollection>) {
 }
 
 @Composable
-private fun DownloadTile(c: DownloadedCollection) {
+fun DownloadTile(c: DownloadedCollection, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val progress by remember(c.id) { derivedStateOf { app.downloads.progress[c.id] } }
-    Column(Modifier.tap { app.navigate(if (c.isAlbum) Screen.Album(c.id) else Screen.Playlist(c.id)) }) {
+    Column(modifier.tap { app.navigate(if (c.isAlbum) Screen.Album(c.id) else Screen.Playlist(c.id)) }) {
         Cover(c.coverArt, Modifier.fillMaxWidth(), corner = 10.dp)
         Spacer(Modifier.height(10.dp))
         Text(c.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)

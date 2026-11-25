@@ -160,6 +160,35 @@ struct DownloadsView: View {
     }
 }
 
+/// Offline Home: downloaded playlists and albums, the only things that play.
+struct OfflineShelves: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let state = model.downloads
+        let saved = state.collections.filter { c in c.songIds.contains { state.songIds.contains($0) } }
+        if saved.isEmpty {
+            ContentUnavailableView("You're Offline", systemImage: "icloud.slash",
+                                   description: Text("Download albums and playlists to listen without a connection."))
+                .padding(.top, 40)
+        } else {
+            ForEach([("Downloaded Playlists", saved.filter { !$0.isAlbum }), ("Downloaded Albums", saved.filter { $0.isAlbum })], id: \.0) { title, list in
+                if !list.isEmpty {
+                    VStack(alignment: .leading, spacing: 18) {
+                        SectionHeader(title: title).padding(.horizontal, Metrics.pagePadding)
+                        ScrollView(.horizontal) {
+                            TileShelf(items: list, id: \.id) { DownloadTile(collection: $0, hovered: $1) }
+                                .padding(.horizontal, Metrics.pagePadding)
+                                .padding(.vertical, 6)
+                        }
+                        .scrollIndicators(.never)
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct DownloadTile: View {
     @Environment(AppModel.self) private var model
     @Environment(\.router) private var router

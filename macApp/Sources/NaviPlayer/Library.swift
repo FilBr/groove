@@ -159,18 +159,13 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 44) {
                 PageHeader(kicker: Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)), title: greeting) {
                     HStack(spacing: 10) {
-                        Button(action: model.refreshLibrary) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 12, weight: .semibold))
-                                .frame(width: 30, height: 30)
-                                .background(Circle().fill(.white.opacity(0.1)))
-                                .overlay(Circle().strokeBorder(.white.opacity(0.15)))
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Refresh library (⌘R)")
-                        AccentButton(title: "Shuffle all", icon: "shuffle") {
-                            Task { if let songs = try? await client.randomSongs(size: 100) { model.play(songs) } }
+                        if !model.offline { refreshButton }
+                        AccentButton(title: model.offline ? "Shuffle downloads" : "Shuffle all", icon: "shuffle") {
+                            if model.offline {
+                                model.play(model.core.downloads.allSongs(), shuffle: true)
+                            } else {
+                                Task { if let songs = try? await client.randomSongs(size: 100) { model.play(songs) } }
+                            }
                         }
                     }
                 }
@@ -181,23 +176,41 @@ struct HomeView: View {
                         .padding(.horizontal, Metrics.pagePadding)
                 }
 
-                Group {
-                    if let featured { FeaturedAlbum(album: featured) } else { FeaturedSkeleton() }
-                }
-                .padding(.horizontal, Metrics.pagePadding)
+                if model.offline {
+                    OfflineShelves()
+                } else {
+                    Group {
+                        if let featured { FeaturedAlbum(album: featured) } else { FeaturedSkeleton() }
+                    }
+                    .padding(.horizontal, Metrics.pagePadding)
 
-                ForEach(shelves, id: \.0) { shelf in
-                    AlbumShelf(client: client, type: shelf.0, title: shelf.1)
+                    ForEach(shelves, id: \.0) { shelf in
+                        AlbumShelf(client: client, type: shelf.0, title: shelf.1)
+                    }
                 }
             }
             .padding(.vertical, 32)
         }
         .task(id: model.libraryVersion) {
+            guard !model.offline else { return }
             if featured == nil { featured = client.cachedAlbumList(type: "newest", size: 1, offset: 0)?.first }
             if let fresh = try? await client.albumList(type: "newest", size: 1, offset: 0).first, fresh != featured {
                 withAnimation(.easeOut(duration: 0.25)) { featured = fresh }
             }
         }
+    }
+
+    private var refreshButton: some View {
+                        Button(action: model.refreshLibrary) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 12, weight: .semibold))
+                                .frame(width: 30, height: 30)
+                                .background(Circle().fill(.white.opacity(0.1)))
+                                .overlay(Circle().strokeBorder(.white.opacity(0.15)))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Refresh library (⌘R)")
     }
 
     private var greeting: String {

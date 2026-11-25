@@ -1,5 +1,7 @@
 package dev.filippo.navi.ui
 
+import dev.filippo.navi.downloads.DownloadedCollection
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,25 +64,53 @@ fun HomeScreen() {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(34.dp)) {
         item {
             PageHeader(todayLabel(), greeting(), Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) {
-                CircleIconButton(Icons.Default.Refresh, "Refresh library", size = 36.dp, modifier = Modifier.align(Alignment.Bottom).padding(bottom = 4.dp)) { app.refresh() }
-                CircleIconButton(Icons.Default.Shuffle, "Shuffle all", size = 44.dp) {
-                    scope.launch { runCatching { app.core.playSongs(client.randomSongs(100)) } }
+                if (!app.offline) CircleIconButton(Icons.Default.Refresh, "Refresh library", size = 36.dp, modifier = Modifier.align(Alignment.Bottom).padding(bottom = 4.dp)) { app.refresh() }
+                CircleIconButton(Icons.Default.Shuffle, if (app.offline) "Shuffle downloads" else "Shuffle all", size = 44.dp) {
+                    if (app.offline) app.core.playSongs(app.core.downloads.allSongs(), shuffle = true)
+                    else scope.launch { runCatching { app.core.playSongs(client.randomSongs(100)) } }
                 }
             }
         }
         remote?.let { (song, device, playing) ->
             item(key = "continue") { ContinueCard(song, device, playing, Modifier.padding(horizontal = Metrics.page)) }
         }
-        item {
-            Box(Modifier.padding(horizontal = Metrics.page)) {
-                when (val f = featured) {
-                    is Load.Ok -> f.value?.let { FeaturedAlbum(it) }
-                    else -> FeaturedSkeleton()
+        if (app.offline) {
+            offlineShelves(app.downloads.collections.filter { c -> c.songIds.any { it in app.downloads.songIds } })
+        } else {
+            item {
+                Box(Modifier.padding(horizontal = Metrics.page)) {
+                    when (val f = featured) {
+                        is Load.Ok -> f.value?.let { FeaturedAlbum(it) }
+                        else -> FeaturedSkeleton()
+                    }
+                }
+            }
+            shelves.forEach { (type, title) -> item(key = type) { AlbumShelf(type, title) } }
+        }
+    }
+}
+
+/** Offline Home: downloaded playlists and albums, the only things that play. */
+private fun LazyListScope.offlineShelves(saved: List<DownloadedCollection>) {
+    if (saved.isEmpty()) {
+        item(key = "offline-empty") {
+            EmptyState("You're offline", "Download albums and playlists to listen without a connection.", Modifier.fillMaxWidth().padding(top = 40.dp))
+        }
+        return
+    }
+    listOf("Downloaded playlists" to saved.filter { !it.isAlbum }, "Downloaded albums" to saved.filter { it.isAlbum })
+        .filter { it.second.isNotEmpty() }
+        .forEach { (title, list) ->
+            item(key = title) {
+                Column {
+                    SectionHeader(title, Modifier.padding(horizontal = Metrics.page), size = 22.sp)
+                    Spacer(Modifier.height(14.dp))
+                    LazyRow(contentPadding = PaddingValues(horizontal = Metrics.page), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        items(list, key = { it.id }) { DownloadTile(it, Modifier.width(Metrics.tile)) }
+                    }
                 }
             }
         }
-        shelves.forEach { (type, title) -> item(key = type) { AlbumShelf(type, title) } }
-    }
 }
 
 /** Another device is playing: shows what, with a button to continue here (like Spotify's "Listening on"). */
