@@ -162,7 +162,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] **Check (Android):** Discover tab shows, a mix opens and plays, requesting a song shows Wishlisted, a New releases album and an artist page open
 - [x] Compose: "Not in your library" releases on library artist pages (type filters, albums first), "Missing from this album" with Request on library album pages, and SoulSync songs/artists/albums in Search (respecting the filter chips); long-press a SoulSync release tile to request it or remove it from the wishlist
 - [x] Bug: with no library matches, Search's big "No results" block pushed the SoulSync results below the keyboard; with SoulSync on it's now a one-line note
-- [ ] **Check (Android):** an artist with releases you don't own shows them; an incomplete album lists its missing tracks; Search shows "Not in your library" results
+- [x] **Check (Android):** an artist with releases you don't own shows them; an incomplete album lists its missing tracks; Search shows "Not in your library" results
 
 ### Library features
 
