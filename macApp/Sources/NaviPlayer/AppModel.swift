@@ -83,6 +83,14 @@ final class AppModel {
     /** Albums and tracks currently being added to the wishlist. */
     private(set) var requesting: Set<String> = []
     private(set) var toast: String?
+    /// Albums and playlists saved for offline listening.
+    var downloads: DownloadsState
+
+    static let downloadsFolder: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appending(path: Bundle.main.bundleIdentifier ?? "dev.filippo.naviplayer").appending(path: "Downloads")
+    }()
+
     var showMissing = true {
         didSet { core.showMissing = showMissing }
     }
@@ -137,6 +145,7 @@ final class AppModel {
             cache: DiskCache()
         )
         now = core.nowPlaying.value as! NowPlaying
+        downloads = core.downloads.state.value as! DownloadsState
         autoplay = core.autoplay
         hub = core.hub.value as! HubSettings
         showMissing = core.showMissing
@@ -198,6 +207,7 @@ final class AppModel {
                 castError = e
                 if let e { showToast(e) }
             },
+            watch(core.downloads.state) { [unowned self] (d: DownloadsState?) in if let d { downloads = d } },
             watch(core.soulSync) { [unowned self] (c: SoulSyncClient?) in
                 soulSync = c
                 acquire = nil
@@ -218,7 +228,10 @@ final class AppModel {
         engine.volume = Float(volume)
         setUpRemoteCommands()
         // Test copies share these defaults, so they must not overwrite the real session.
-        if ProcessInfo.processInfo.environment["NAVI_DEBUG"] == nil { core.resumeLastSession() }
+        if ProcessInfo.processInfo.environment["NAVI_DEBUG"] == nil {
+            core.downloads.enable(directory: Self.downloadsFolder.path)
+            core.resumeLastSession()
+        }
     }
 
     /// Position ticks every half second; only other changes should re-render views that read `now`.

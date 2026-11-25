@@ -31,6 +31,7 @@ fun main() {
         defaultDeviceName = hostName,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
     )
+    core.downloads.enable(java.io.File(System.getProperty("user.home"), ".navi-player/downloads").path)
     core.resumeLastSession()
     val app = AppState(core)
 

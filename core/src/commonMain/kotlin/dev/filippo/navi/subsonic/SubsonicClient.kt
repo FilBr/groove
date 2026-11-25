@@ -66,6 +66,9 @@ class SubsonicClient(
 
     fun streamUrl(songId: String): String = url("stream", mapOf("id" to songId))
 
+    /** The original file, never transcoded, for offline copies. */
+    fun downloadUrl(songId: String): String = url("stream", mapOf("id" to songId, "format" to "raw"))
+
     /** A stream starting [offsetSeconds] in; servers only apply the offset when transcoding (OpenSubsonic transcodeOffset). */
     fun streamUrlFrom(songId: String, offsetSeconds: Int, format: String = "mp3", maxBitRate: Int = 320): String =
         url("stream", mapOf("id" to songId, "format" to format, "maxBitRate" to maxBitRate, "timeOffset" to offsetSeconds))

@@ -194,6 +194,7 @@ fun SettingsScreen() {
     val homeWifi by core.homeWifi.collectAsState()
     val speakers by core.cast.targets.collectAsState()
     val soulSync by core.soulSync.collectAsState()
+    val downloads by core.downloads.state.collectAsState()
     val pad = LocalPagePadding.current
     fun summary(section: SettingsSection): String = when (section) {
         SettingsSection.Server -> creds?.let { "${it.username} · ${it.serverUrl.substringAfter("://")}" } ?: "Not signed in"
@@ -204,7 +205,10 @@ fun SettingsScreen() {
         } + if (homeWifi.isNotEmpty()) " · ${homeWifi.joinToString(", ")}" else ""
         SettingsSection.Speakers -> if (speakers.isEmpty() && !core.cast.homeAssistant.configured) "None found" else plural(speakers.size, "speaker")
         SettingsSection.Playback -> core.skippedVariants.size.let { if (it == 0) "Nothing skipped" else "Skipping ${plural(it, "kind")} of version" }
-        SettingsSection.Storage -> app.streamCache?.let { "${formatBytes(it.usedBytes())} cached" }.orEmpty()
+        SettingsSection.Storage -> listOfNotNull(
+            downloads.collections.size.takeIf { it > 0 }?.let { "${plural(it, "download")} · ${formatBytes(downloads.bytes)}" },
+            app.streamCache?.let { "${formatBytes(it.usedBytes())} cached" },
+        ).joinToString(" · ").ifEmpty { "No downloads" }
         SettingsSection.Devices -> hub.deviceName
         SettingsSection.SoulSync -> if (soulSync != null) "Connected" else "Not set up"
     }
@@ -212,7 +216,7 @@ fun SettingsScreen() {
         item { PageHeader("Preferences", "Settings", Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) }
         item {
             Column(Modifier.padding(horizontal = Metrics.page).fillMaxWidth().glassCard(radius = 22.dp).padding(vertical = 6.dp)) {
-                SettingsSection.entries.filter { it != SettingsSection.Storage || app.streamCache != null }.forEach { section ->
+                SettingsSection.entries.forEach { section ->
                     Row(
                         Modifier.fillMaxWidth().tap { app.navigate(Screen.SettingsPage(section)) }.padding(horizontal = 18.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -239,7 +243,7 @@ fun SettingsPageScreen(section: SettingsSection) {
             SettingsSection.HomeNetwork -> listOf({ HomeWifiCard() }, { NavidromeLocalCard() }, { HomeAssistantLocalCard() })
             SettingsSection.Speakers -> listOf({ HomeAssistantCard() }, { SpeakersFoundCard() })
             SettingsSection.Playback -> listOf({ PlaybackCard() })
-            SettingsSection.Storage -> listOf({ StorageCard() })
+            SettingsSection.Storage -> listOf({ DownloadsCard() }, { StorageCard() })
             SettingsSection.Devices -> listOf({ DevicesCard() })
             SettingsSection.SoulSync -> listOf({ SoulSyncCard() })
         }
@@ -402,6 +406,18 @@ private fun PlaybackCard() {
             }
         }
     }
+}
+
+@Composable
+private fun DownloadsCard() {
+    val downloads = LocalApp.current.core.downloads
+    val state by downloads.state.collectAsState()
+    var confirm by remember { mutableStateOf(false) }
+    SettingsCard("Storage", "Downloads", "Albums and playlists you download play from this device, with or without a connection.") {
+        StatusLine(state.collections.isNotEmpty(), if (state.collections.isEmpty()) "Nothing downloaded" else "${plural(state.collections.size, "album or playlist", "albums and playlists")} · ${formatBytes(state.bytes)}")
+        OutlineButton("Remove all downloads", Icons.Default.Delete, enabled = state.collections.isNotEmpty()) { confirm = true }
+    }
+    if (confirm) ConfirmDialog("Remove all downloads?", "They'll stream again while online.", "Remove all", onDismiss = { confirm = false }) { downloads.removeAll() }
 }
 
 @Composable

@@ -513,6 +513,7 @@ private struct CollectionHeader: View {
     let songs: [Song]
     /// Album id and its server rating, when the collection can be rated.
     var rating: (id: String, value: Int)?
+    var download: DownloadTarget?
     @State private var palette: Palette?
 
     var body: some View {
@@ -552,6 +553,7 @@ private struct CollectionHeader: View {
                 HStack(spacing: 10) {
                     AccentButton(title: "Play", icon: "play.fill", palette: p) { model.play(songs) }
                     OutlineButton(title: "Shuffle", icon: "shuffle") { model.play(songs, shuffle: true) }
+                    if let download { DownloadButton(target: download) }
                 }
                 .padding(.top, 22)
             }
@@ -568,11 +570,16 @@ private struct CollectionHeader: View {
 }
 
 struct AlbumView: View {
+    @Environment(AppModel.self) private var model
     let client: SubsonicClient
     let id: String
 
     var body: some View {
-        Loading(id: id, cached: { client.cachedAlbum(id: id) }, load: { try await client.album(id: id) }) { album in
+        Loading(id: id, cached: { client.cachedAlbum(id: id) }, load: {
+            let album = try await client.album(id: id)
+            model.core.downloads.syncAlbum(album: album)
+            return album
+        }) { album in
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     CollectionHeader(
@@ -583,7 +590,8 @@ struct AlbumView: View {
                         meta: formatTotal(album.song),
                         coverArt: album.coverArt,
                         songs: album.song,
-                        rating: (album.id, Int(album.userRating?.int32Value ?? 0))
+                        rating: (album.id, Int(album.userRating?.int32Value ?? 0)),
+                        download: .album(album)
                     )
                     TrackList(songs: album.song, style: .numbered(albumArtist: album.artist))
                         .padding(10)
@@ -606,11 +614,15 @@ struct PlaylistView: View {
     let id: String
 
     var body: some View {
-        Loading(id: id, cached: { client.cachedPlaylist(id: id) }, load: { try await client.playlist(id: id) }) { playlist in
+        Loading(id: id, cached: { client.cachedPlaylist(id: id) }, load: {
+            let playlist = try await client.playlist(id: id)
+            model.core.downloads.syncPlaylist(playlist: playlist)
+            return playlist
+        }) { playlist in
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     CollectionHeader(kicker: "Playlist", title: playlist.name, artist: nil, meta: formatTotal(playlist.entry),
-                                     coverArt: playlist.coverArt, songs: playlist.entry)
+                                     coverArt: playlist.coverArt, songs: playlist.entry, download: .playlist(playlist))
                     PlaylistTracks(playlist: playlist)
                         .padding(10)
                         .glassCard()

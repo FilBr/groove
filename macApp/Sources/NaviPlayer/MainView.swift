@@ -2,7 +2,7 @@ import NaviCore
 import SwiftUI
 
 enum SidebarItem: Hashable {
-    case home, albums, artists, playlists
+    case home, albums, artists, playlists, downloads
     case playlist(String)
 }
 
@@ -242,6 +242,7 @@ struct MainView: View {
             case .albums: AlbumsView(client: client)
             case .artists: ArtistsView(client: client)
             case .playlists: PlaylistsView(client: client)
+            case .downloads: DownloadsView()
             case .playlist(let id): PlaylistView(client: client, id: id).id(id)
             }
         }

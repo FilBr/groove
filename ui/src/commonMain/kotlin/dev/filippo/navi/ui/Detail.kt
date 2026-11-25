@@ -39,7 +39,10 @@ import dev.filippo.navi.subsonic.Song
 fun AlbumScreen(id: String) {
     val app = LocalApp.current
     val client = LocalClient.current
-    val album by load(client, id, app.libraryVersion, cached = { client.cachedAlbum(id) }) { client.album(id) }
+    val downloads = app.core.downloads
+    val album by load(client, id, app.libraryVersion, cached = { client.cachedAlbum(id) ?: downloads.album(id) }) {
+        client.album(id).also { downloads.syncAlbum(it) }
+    }
     Loaded(album) { a ->
         CollectionPage(
             kicker = "Album" + (a.year?.let { " · $it" } ?: ""),
@@ -50,6 +53,7 @@ fun AlbumScreen(id: String) {
             songs = a.song,
             style = RowStyle.Numbered,
             rating = a.id to (a.userRating ?: 0),
+            download = { DownloadButton(a.id) { downloads.saveAlbum(a) } },
         )
     }
 }
@@ -58,7 +62,10 @@ fun AlbumScreen(id: String) {
 fun PlaylistScreen(id: String) {
     val app = LocalApp.current
     val client = LocalClient.current
-    val playlist by load(client, id, app.libraryVersion, cached = { client.cachedPlaylist(id) }) { client.playlist(id) }
+    val downloads = app.core.downloads
+    val playlist by load(client, id, app.libraryVersion, cached = { client.cachedPlaylist(id) ?: downloads.playlist(id) }) {
+        client.playlist(id).also { downloads.syncPlaylist(it) }
+    }
     Loaded(playlist) { p ->
         // Shows a new order straight away while the server catches up.
         var order by remember(p.entry) { mutableStateOf<List<Song>?>(null) }
@@ -66,6 +73,7 @@ fun PlaylistScreen(id: String) {
             kicker = "Playlist", title = p.name, artist = null, onArtist = null, coverArt = p.coverArt, songs = order ?: p.entry, style = RowStyle.Artwork,
             onRemove = { i -> app.removeFromPlaylist(p.id, p.name, i) },
             onReorder = { songs -> order = songs; app.setPlaylistSongs(p.id, p.name, songs) },
+            download = { DownloadButton(p.id) { downloads.savePlaylist(p) } },
         )
     }
 }
@@ -77,6 +85,7 @@ private fun CollectionPage(
     rating: Pair<String, Int>? = null,
     onRemove: ((Int) -> Unit)? = null,
     onReorder: ((List<Song>) -> Unit)? = null,
+    download: (@Composable () -> Unit)? = null,
 ) {
     val app = LocalApp.current
     var editing by remember { mutableStateOf(false) }
@@ -119,6 +128,7 @@ private fun CollectionPage(
                             } else {
                                 AccentButton("Play", Icons.Default.PlayArrow, enabled = songs.isNotEmpty()) { app.core.playSongs(songs) }
                                 OutlineButton("Shuffle", Icons.Default.Shuffle, enabled = songs.isNotEmpty()) { app.core.playSongs(songs, shuffle = true) }
+                                download?.invoke()
                                 if (onReorder != null && songs.size > 1) {
                                     OutlineButton("Edit", Icons.Default.SwapVert) {
                                         app.selection.clear()

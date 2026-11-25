@@ -31,6 +31,8 @@ class PlayerController(
     private val engine: AudioEngine,
     private val client: () -> SubsonicClient?,
     scope: CoroutineScope,
+    /** A downloaded copy of the song, played instead of streaming. */
+    private val localUrl: (String) -> String? = { null },
 ) {
     private val engineState = MutableStateFlow(EngineState())
     private val queue = MutableStateFlow<List<Song>>(emptyList())
@@ -102,7 +104,7 @@ class PlayerController(
 
     private fun item(c: SubsonicClient, song: Song) = EngineItem(
         id = song.id,
-        url = c.streamUrl(song.id),
+        url = localUrl(song.id) ?: c.streamUrl(song.id),
         title = song.title,
         artist = song.artist,
         album = song.album,

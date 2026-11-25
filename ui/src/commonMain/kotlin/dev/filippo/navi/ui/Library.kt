@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -34,6 +35,7 @@ fun LibraryScreen() {
         LibrarySection.Albums -> AlbumsGrid()
         LibrarySection.Artists -> ArtistsGrid()
         LibrarySection.Playlists -> PlaylistsGrid()
+        LibrarySection.Downloads -> DownloadsGrid()
     }
 }
 
@@ -145,6 +147,12 @@ private fun ArtistsGrid() {
             Load.Loading -> items(8) { TileSkeleton(Modifier.shimmer()) }
         }
     }
+}
+
+@Composable
+private fun DownloadsGrid() {
+    val state by LocalApp.current.core.downloads.state.collectAsState()
+    LibraryGrid { downloadItems(state.collections) }
 }
 
 @Composable

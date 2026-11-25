@@ -28,6 +28,7 @@ struct Sidebar: View {
                     row("Albums", icon: "square.stack", item: .albums)
                     row("Artists", icon: "music.mic", item: .artists)
                     row("Playlists", icon: "music.note.list", item: .playlists)
+                    row("Downloads", icon: "arrow.down.circle", item: .downloads)
 
                     if !playlists.isEmpty {
                         Button { withAnimation(.snappy) { playlistsExpanded.toggle() } } label: {

@@ -42,6 +42,7 @@ class NaviApplication : Application() {
             defaultDeviceName = android.provider.Settings.Global.getString(contentResolver, android.provider.Settings.Global.DEVICE_NAME) ?: Build.MODEL,
             scope = MainScope(),
         )
+        core.downloads.enable(java.io.File(getExternalFilesDir(null) ?: filesDir, "downloads").path)
         core.resumeLastSession()
         app = AppState(core, engine.streamCache)
         watchNetwork(core)

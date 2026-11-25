@@ -10,6 +10,7 @@ import dev.filippo.navi.continuity.RemoteSession
 import dev.filippo.navi.discover.SoulSyncClient
 import dev.filippo.navi.discover.SoulSyncSettings
 import dev.filippo.navi.discover.SoulSyncState
+import dev.filippo.navi.downloads.Downloads
 import dev.filippo.navi.platform.KeyValueStore
 import dev.filippo.navi.platform.ResponseCache
 import dev.filippo.navi.player.AudioEngine
@@ -147,6 +148,7 @@ class NaviCore(
     fun networkChanged() {
         probeLocal()
         cast.refresh()
+        downloads.retry()
     }
 
     private fun probeLocal() {
@@ -197,7 +199,10 @@ class NaviCore(
 
     private val engines = SwitchingEngine(engine)
 
-    val player = PlayerController(engines, { client.value }, scope)
+    /** Albums and playlists saved for offline listening; the app calls `downloads.enable(folder)` to turn it on. */
+    val downloads = Downloads(http, scope) { client.value }
+
+    val player = PlayerController(engines, { client.value }, scope) { downloads.localUrl(it) }
 
     /** Speakers to play through: Music Assistant players, via Home Assistant. */
     val cast = CastManager(http, store, scope, engines, player, { client.value }, pullSession = {

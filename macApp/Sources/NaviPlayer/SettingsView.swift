@@ -6,6 +6,7 @@ struct SettingsView: View {
         TabView {
             AccountSettings().tabItem { Label("Account", systemImage: "person.crop.circle") }
             PlaybackSettings().tabItem { Label("Playback", systemImage: "shuffle") }
+            StorageSettings().tabItem { Label("Storage", systemImage: "internaldrive") }
             NetworkSettings().tabItem { Label("Home Network", systemImage: "house") }
             SpeakerSettings().tabItem { Label("Speakers", systemImage: "hifispeaker.2") }
             DeviceSettings().tabItem { Label("Devices", systemImage: "laptopcomputer.and.iphone") }
@@ -68,6 +69,23 @@ private struct PlaybackSettings: View {
     }
 
     private func load() { skipped = Set(model.core.skippedVariants.map(\.name)) }
+}
+
+private struct StorageSettings: View {
+    var body: some View {
+        Form {
+            Section {
+                DownloadsSettings()
+            } footer: {
+                Text("Downloaded albums and playlists play from this Mac, with or without a connection.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .scrollDisabled(true)
+        .fixedSize(horizontal: false, vertical: true)
+    }
 }
 
 private struct NetworkSettings: View {

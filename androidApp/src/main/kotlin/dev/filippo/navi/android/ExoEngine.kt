@@ -10,6 +10,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -59,7 +60,8 @@ class ExoEngine(context: Context, headers: () -> Map<String, String>) : AudioEng
         )
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+        // DefaultDataSource reads downloaded file:// songs directly and sends http(s) through the cache.
+        .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, dataSourceFactory)))
         .build()
 
     private val _state = MutableStateFlow(EngineState())

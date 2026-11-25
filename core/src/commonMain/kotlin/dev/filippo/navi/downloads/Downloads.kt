@@ -1,0 +1,288 @@
+package dev.filippo.navi.downloads
+
+import dev.filippo.navi.subsonic.AlbumDetail
+import dev.filippo.navi.subsonic.PlaylistDetail
+import dev.filippo.navi.subsonic.Song
+import dev.filippo.navi.subsonic.SubsonicClient
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.isSuccess
+import io.ktor.utils.io.readBuffer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.io.buffered
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+import kotlinx.io.readString
+import kotlinx.io.writeString
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlin.time.Clock
+
+/** An album or playlist saved for offline listening. */
+@Serializable
+data class DownloadedCollection(
+    val id: String,
+    /** "album" or "playlist". */
+    val kind: String,
+    val name: String,
+    val artist: String? = null,
+    val artistId: String? = null,
+    val coverArt: String? = null,
+    val songIds: List<String> = emptyList(),
+    val addedAt: Long = 0,
+) {
+    val isAlbum: Boolean get() = kind == KIND_ALBUM
+
+    companion object {
+        const val KIND_ALBUM = "album"
+        const val KIND_PLAYLIST = "playlist"
+    }
+}
+
+/** Songs of a collection still being fetched. */
+data class DownloadProgress(val done: Int, val total: Int, val failed: Int)
+
+data class DownloadsState(
+    val collections: List<DownloadedCollection> = emptyList(),
+    /** By collection id, only while it has songs left to fetch. */
+    val progress: Map<String, DownloadProgress> = emptyMap(),
+    /** Song ids with a complete file on disk. */
+    val songIds: Set<String> = emptySet(),
+    val bytes: Long = 0,
+) {
+    fun collection(id: String): DownloadedCollection? = collections.firstOrNull { it.id == id }
+    fun isSaved(id: String): Boolean = collections.any { it.id == id }
+    fun hasSong(id: String): Boolean = id in songIds
+}
+
+@Serializable
+private data class Index(
+    val collections: List<DownloadedCollection> = emptyList(),
+    val songs: Map<String, Song> = emptyMap(),
+    /** Song id to file name inside the tracks folder. */
+    val files: Map<String, String> = emptyMap(),
+)
+
+/** Saves albums and playlists as original files in a folder the app gives it, and plays them from there. */
+class Downloads internal constructor(
+    private val http: HttpClient,
+    private val scope: CoroutineScope,
+    private val client: () -> SubsonicClient?,
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+    private val lock = Mutex()
+    private var dir: Path? = null
+    private var index = Index()
+    private val queue = Channel<String>(Channel.UNLIMITED)
+    private val queued = mutableSetOf<String>()
+    private var workers: List<Job> = emptyList()
+    private val failed = mutableSetOf<String>()
+    /** File sizes by song id, so publishing doesn't stat every file. */
+    private val sizes = mutableMapOf<String, Long>()
+
+    private val _state = MutableStateFlow(DownloadsState())
+    val state: StateFlow<DownloadsState> = _state.asStateFlow()
+
+    /** Called once at startup, before resuming playback, with a writable folder; loads what was saved and resumes unfinished songs. */
+    fun enable(directory: String) {
+        if (dir != null) return
+        val base = Path(directory)
+        dir = base
+        // Read synchronously so a resumed queue already plays from disk.
+        runCatching {
+            SystemFileSystem.createDirectories(Path(base, "tracks"))
+            val file = Path(base, "index.json")
+            if (SystemFileSystem.exists(file)) index = json.decodeFromString<Index>(SystemFileSystem.source(file).buffered().use { it.readString() })
+        }
+        // Drops entries whose file went missing, e.g. after the OS cleared storage.
+        index = index.copy(files = index.files.filter { SystemFileSystem.exists(Path(base, "tracks", it.value)) })
+        index.files.forEach { (id, name) -> sizes[id] = SystemFileSystem.metadataOrNull(Path(base, "tracks", name))?.size ?: 0 }
+        publish()
+        workers = List(2) { scope.launch { work() } }
+        index.collections.forEach { enqueueMissing(it) }
+    }
+
+    /** A playable file URL for a downloaded song, or null to stream it. */
+    fun localUrl(songId: String): String? {
+        val base = dir ?: return null
+        val name = index.files[songId] ?: return null
+        return "file://" + Path(base, "tracks", name).toString()
+    }
+
+    /** Songs of a saved collection in order, from the stored copy (works offline). */
+    fun songs(collectionId: String): List<Song> {
+        val c = index.collections.firstOrNull { it.id == collectionId } ?: return emptyList()
+        return c.songIds.mapNotNull { index.songs[it] }
+    }
+
+    /** A saved album rebuilt from the stored copy, for showing it offline. */
+    fun album(id: String): AlbumDetail? = index.collections.firstOrNull { it.id == id && it.isAlbum }?.let {
+        AlbumDetail(it.id, it.name, it.artist, it.artistId, it.coverArt, song = songs(id))
+    }
+
+    fun playlist(id: String): PlaylistDetail? = index.collections.firstOrNull { it.id == id && !it.isAlbum }?.let {
+        PlaylistDetail(it.id, it.name, it.coverArt, songs(id))
+    }
+
+    fun saveAlbum(album: AlbumDetail) = save(
+        DownloadedCollection(album.id, DownloadedCollection.KIND_ALBUM, album.name, album.artist, album.artistId, album.coverArt, album.song.map { it.id }, now()),
+        album.song,
+    )
+
+    fun savePlaylist(playlist: PlaylistDetail) = save(
+        DownloadedCollection(playlist.id, DownloadedCollection.KIND_PLAYLIST, playlist.name, coverArt = playlist.coverArt, songIds = playlist.entry.map { it.id }, addedAt = now()),
+        playlist.entry,
+    )
+
+    /** Brings a saved album up to date with fresh data (no-op when it isn't saved or nothing changed). */
+    fun syncAlbum(album: AlbumDetail) {
+        val old = index.collections.firstOrNull { it.id == album.id } ?: return
+        if (old.songIds == album.song.map { it.id } && old.name == album.name && old.coverArt == album.coverArt) return
+        saveAlbum(album)
+    }
+
+    /** Same for a saved playlist: new songs are fetched, removed ones deleted. */
+    fun syncPlaylist(playlist: PlaylistDetail) {
+        val old = index.collections.firstOrNull { it.id == playlist.id } ?: return
+        if (old.songIds == playlist.entry.map { it.id } && old.name == playlist.name && old.coverArt == playlist.coverArt) return
+        savePlaylist(playlist)
+    }
+
+    private fun save(collection: DownloadedCollection, songs: List<Song>) {
+        scope.launch {
+            lock.withLock {
+                val existing = index.collections.firstOrNull { it.id == collection.id }
+                val kept = collection.copy(addedAt = existing?.addedAt ?: collection.addedAt)
+                index = index.copy(
+                    collections = index.collections.filter { it.id != collection.id } + kept,
+                    songs = index.songs + songs.associateBy { it.id },
+                )
+                prune()
+                write()
+            }
+            publish()
+            enqueueMissing(collection)
+        }
+    }
+
+    fun remove(collectionId: String) {
+        scope.launch {
+            lock.withLock {
+                index = index.copy(collections = index.collections.filter { it.id != collectionId })
+                prune()
+                write()
+            }
+            publish()
+        }
+    }
+
+    fun removeAll() {
+        scope.launch {
+            lock.withLock {
+                index = index.copy(collections = emptyList())
+                prune()
+                write()
+            }
+            publish()
+        }
+    }
+
+    private fun enqueueMissing(collection: DownloadedCollection) {
+        collection.songIds.filter { it !in index.files && queued.add(it) }.forEach { queue.trySend(it) }
+        publish()
+    }
+
+    private suspend fun work() {
+        for (songId in queue) {
+            val ok = runCatching { fetch(songId) }.isSuccess
+            queued.remove(songId)
+            if (!ok) failed += songId
+            publish()
+        }
+    }
+
+    private suspend fun fetch(songId: String) {
+        val base = dir ?: return
+        // Skips songs whose collection was removed while they waited.
+        if (index.collections.none { songId in it.songIds } || songId in index.files) return
+        val c = client() ?: error("Not signed in")
+        val song = index.songs[songId]
+        val name = songId.filter { it.isLetterOrDigit() || it == '-' || it == '_' } + "." + (song?.suffix?.takeIf { it.isNotBlank() } ?: "audio")
+        val part = Path(base, "tracks", "$name.part")
+        withContext(Dispatchers.Default) {
+            http.prepareGet(c.downloadUrl(songId)) {
+                c.credentials.headers.forEach { (k, v) -> header(k, v) }
+            }.execute { response ->
+                if (!response.status.isSuccess()) error("HTTP ${response.status.value}")
+                val body = response.bodyAsChannel()
+                SystemFileSystem.sink(part).buffered().use { sink ->
+                    while (!body.isClosedForRead) {
+                        val chunk = body.readBuffer(64 * 1024)
+                        sink.transferFrom(chunk)
+                    }
+                }
+            }
+            SystemFileSystem.atomicMove(part, Path(base, "tracks", name))
+            sizes[songId] = SystemFileSystem.metadataOrNull(Path(base, "tracks", name))?.size ?: 0
+        }
+        failed -= songId
+        lock.withLock {
+            index = index.copy(files = index.files + (songId to name))
+            // The collection may have gone while this song downloaded.
+            prune()
+            write()
+        }
+    }
+
+    /** Deletes files and song records no saved collection refers to. Call with [lock] held. */
+    private suspend fun prune() {
+        val base = dir ?: return
+        val wanted = index.collections.flatMap { it.songIds }.toSet()
+        val stale = index.files.filterKeys { it !in wanted }
+        withContext(Dispatchers.Default) {
+            stale.values.forEach { runCatching { SystemFileSystem.delete(Path(base, "tracks", it), mustExist = false) } }
+        }
+        stale.keys.forEach { sizes.remove(it) }
+        index = index.copy(files = index.files - stale.keys, songs = index.songs.filterKeys { it in wanted })
+    }
+
+    private suspend fun write() {
+        val base = dir ?: return
+        val text = json.encodeToString(Index.serializer(), index)
+        withContext(Dispatchers.Default) {
+            val tmp = Path(base, "index.json.tmp")
+            SystemFileSystem.sink(tmp).buffered().use { it.writeString(text) }
+            SystemFileSystem.atomicMove(tmp, Path(base, "index.json"))
+        }
+    }
+
+    private fun publish() {
+        val files = index.files
+        val progress = index.collections.mapNotNull { c ->
+            val left = c.songIds.count { it !in files }
+            if (left == 0) null else c.id to DownloadProgress(c.songIds.size - left, c.songIds.size, c.songIds.count { it in failed })
+        }.toMap()
+        _state.update { DownloadsState(index.collections.sortedByDescending { it.addedAt }, progress, files.keys, sizes.values.sum()) }
+    }
+
+    /** Retries songs that failed, e.g. after coming back online. */
+    fun retry() {
+        failed.clear()
+        index.collections.forEach { enqueueMissing(it) }
+    }
+
+    private fun now() = Clock.System.now().toEpochMilliseconds()
+}
