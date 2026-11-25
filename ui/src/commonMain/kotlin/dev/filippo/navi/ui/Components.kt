@@ -102,7 +102,9 @@ fun ImageRequest.Builder.withHeaders(headers: Map<String, String>): ImageRequest
 @Composable
 fun Cover(coverArt: String?, modifier: Modifier = Modifier, size: Int = 300, corner: Dp = 8.dp, url: String? = null) {
     val client = LocalClient.current
-    val src = url ?: client.coverUrl(coverArt, size)
+    val app = LocalApp.current
+    // Downloads keep their covers on disk so they show offline.
+    val src = url ?: app.core.downloads.coverPath(coverArt) ?: client.coverUrl(coverArt, size)
     val context = LocalPlatformContext.current
     val shape = if (corner >= 999.dp) CircleShape else RoundedCornerShape(corner)
     Box(
@@ -112,7 +114,10 @@ fun Cover(coverArt: String?, modifier: Modifier = Modifier, size: Int = 300, cor
         Icon(Icons.Default.MusicNote, null, Modifier.size(22.dp), tint = Ink.tertiary)
         if (src != null) {
             val request = remember(src) {
-                ImageRequest.Builder(context).data(src).withHeaders(client.credentials.headers).crossfade(true).build()
+                ImageRequest.Builder(context).data(src).withHeaders(client.credentials.headers).crossfade(true)
+                    // Same key at home and away, where the server address differs.
+                    .apply { if (url == null && coverArt != null) "cover:$coverArt:$size".let { memoryCacheKey(it); diskCacheKey(it) } }
+                    .build()
             }
             AsyncImage(request, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         }

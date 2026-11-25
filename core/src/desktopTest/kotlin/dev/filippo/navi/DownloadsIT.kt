@@ -13,6 +13,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,6 +49,9 @@ class DownloadsIT {
             val again = Downloads(http, scope) { client }
             again.enable(dir.path)
             withTimeout(10_000) { again.state.first { it.isSaved(album.id) && it.songIds.size == album.song.size } }
+
+            // Covers are saved next to the music so they show offline.
+            album.coverArt?.let { cover -> withTimeout(10_000) { while (downloads.coverPath(cover) == null) delay(100) } }
 
             // The Library's Downloaded filter groups saved songs by album and artist.
             assertTrue(downloads.albums().any { it.id == album.id }, "album missing from albums()")

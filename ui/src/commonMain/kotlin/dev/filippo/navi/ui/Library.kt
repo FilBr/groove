@@ -1,6 +1,8 @@
 package dev.filippo.navi.ui
 
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -48,11 +50,10 @@ private fun LibraryGrid(content: LazyGridScope.() -> Unit) {
     TileGrid(header = {
         androidx.compose.foundation.layout.Column {
             PageHeader("Your collection", "Library", Modifier.padding(top = 24.dp))
-            Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(top = 20.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LibrarySection.entries.forEach { s ->
                     FilterChip(s.label, app.librarySection == s) { app.librarySection = s }
                 }
-                Spacer(Modifier.weight(1f))
                 // Offline it stays on: nothing else can play.
                 FilterChip("Downloaded", app.showDownloaded) { if (!app.offline) app.downloadedOnly = !app.downloadedOnly }
             }
@@ -164,9 +165,7 @@ private fun ArtistsGrid() {
     val app = LocalApp.current
     val client = LocalClient.current
     if (app.showDownloaded) {
-        // Real artist pictures when the full list was saved before.
-        val pictures = remember(client) { client.cachedArtists().orEmpty().associate { it.id to it.coverArt } }
-        val artists = rememberDownloaded { artists() }.map { it.copy(coverArt = pictures[it.id]) }
+        val artists = rememberDownloaded { artists() }
         return LibraryGrid {
             if (artists.isEmpty()) noDownloads("artists")
             items(artists, key = { it.id }) { ArtistTile(it) }

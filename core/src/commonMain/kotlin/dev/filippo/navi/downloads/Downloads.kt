@@ -129,6 +129,9 @@ class Downloads internal constructor(
     private val sizes = mutableMapOf<String, Long>()
 
     private val allowed = MutableStateFlow(true)
+    /** Cover and artist picture files saved under covers/, by file name. */
+    private var covers: Set<String> = emptySet()
+    private var coverJob: Job? = null
 
     private val _state = MutableStateFlow(DownloadsState())
     val state: StateFlow<DownloadsState> = _state.asStateFlow()
@@ -147,9 +150,49 @@ class Downloads internal constructor(
         // Drops entries whose file went missing, e.g. after the OS cleared storage.
         index = index.copy(files = index.files.filter { SystemFileSystem.exists(Path(base, "tracks", it.value)) })
         index.files.forEach { (id, name) -> sizes[id] = SystemFileSystem.metadataOrNull(Path(base, "tracks", name))?.size ?: 0 }
+        covers = runCatching { SystemFileSystem.list(Path(base, "covers")).map { it.name }.filterNot { it.endsWith(".part") }.toSet() }.getOrDefault(emptySet())
         publish()
         workers = List(2) { scope.launch { work() } }
         index.collections.forEach { enqueueMissing(it) }
+        syncCovers()
+    }
+
+    /** Saved copy of a cover or artist picture, or null to load it from the server. */
+    fun coverPath(coverArt: String?): String? {
+        val base = dir ?: return null
+        val name = coverArt?.let(::coverFile)?.takeIf { it in covers } ?: return null
+        return Path(base, "covers", name).toString()
+    }
+
+    private fun coverFile(coverArt: String) = coverArt.map { if (it.isLetterOrDigit() || it in "._-") it else '_' }.joinToString("")
+
+    /** Covers of saved collections and their songs' albums, plus album artists' pictures. */
+    private fun wantedCovers(): Set<String> =
+        (index.collections.mapNotNull { it.coverArt } + index.songs.values.mapNotNull { it.coverArt } + artists().mapNotNull { it.coverArt }).toSet()
+
+    /** Fetches missing covers one at a time so they show offline. */
+    private fun syncCovers() {
+        if (coverJob?.isActive == true || !allowed.value) return
+        val base = dir ?: return
+        coverJob = scope.launch(Dispatchers.Default) {
+            val c = client() ?: return@launch
+            runCatching { SystemFileSystem.createDirectories(Path(base, "covers")) }
+            for (id in wantedCovers()) {
+                val name = coverFile(id)
+                if (name in covers || !allowed.value) continue
+                runCatching {
+                    http.prepareGet(c.coverUrl(id, 600)!!) { c.credentials.headers.forEach { (k, v) -> header(k, v) } }.execute { response ->
+                        val type = response.headers["Content-Type"].orEmpty()
+                        if (!response.status.isSuccess() || !type.startsWith("image")) return@execute
+                        val bytes = response.bodyAsChannel().readBuffer()
+                        val tmp = Path(base, "covers", "$name.part")
+                        SystemFileSystem.sink(tmp).buffered().use { it.transferFrom(bytes) }
+                        SystemFileSystem.atomicMove(tmp, Path(base, "covers", name))
+                        covers = covers + name
+                    }
+                }
+            }
+        }
     }
 
     /** A playable file URL for a downloaded song, or null to stream it. */
@@ -190,14 +233,14 @@ class Downloads internal constructor(
         return result.values.sortedBy { it.name.lowercase() }
     }
 
-    /** Album artists of [albums], by name. */
+    /** Album artists of [albums], by name; pictures use Navidrome's artist cover id. */
     fun artists(): List<Artist> = albums().filter { it.artistId != null }.groupBy { it.artistId!! }
-        .map { (id, albums) -> Artist(id, albums.first().artist ?: "Unknown artist", albums.size) }
+        .map { (id, albums) -> Artist(id, albums.first().artist ?: "Unknown artist", albums.size, "ar-$id") }
         .sortedBy { it.name.lowercase() }
 
     fun artist(id: String): ArtistDetail? {
         val albums = albums().filter { it.artistId == id }.ifEmpty { return null }
-        return ArtistDetail(id, albums.first().artist ?: "Unknown artist", albumCount = albums.size, album = albums)
+        return ArtistDetail(id, albums.first().artist ?: "Unknown artist", "ar-$id", albums.size, albums)
     }
 
     /** Saved playlists, newest first. */
@@ -256,6 +299,7 @@ class Downloads internal constructor(
             }
             publish()
             enqueueMissing(collection)
+            syncCovers()
         }
     }
 
@@ -292,7 +336,10 @@ class Downloads internal constructor(
         _state.update { it.copy(waitingForWifi = forWifi) }
         if (allowed.value == value) return
         allowed.value = value
-        if (value) index.collections.forEach { enqueueMissing(it) }
+        if (value) {
+            index.collections.forEach { enqueueMissing(it) }
+            syncCovers()
+        }
     }
 
     private suspend fun work() {
@@ -369,6 +416,10 @@ class Downloads internal constructor(
         }
         stale.keys.forEach { sizes.remove(it) }
         index = index.copy(files = index.files - stale.keys, songs = index.songs.filterKeys { it in wanted })
+        val keep = wantedCovers().map(::coverFile).toSet()
+        val unused = covers.filter { it !in keep }
+        withContext(Dispatchers.Default) { unused.forEach { runCatching { SystemFileSystem.delete(Path(base, "covers", it), mustExist = false) } } }
+        covers = covers - unused.toSet()
     }
 
     private suspend fun write() {
@@ -421,6 +472,7 @@ class Downloads internal constructor(
     fun retry() {
         failed.clear()
         index.collections.forEach { enqueueMissing(it) }
+        syncCovers()
     }
 
     private fun now() = Clock.System.now().toEpochMilliseconds()

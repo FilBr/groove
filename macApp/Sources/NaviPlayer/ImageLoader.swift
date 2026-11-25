@@ -111,7 +111,9 @@ struct CoverView: View {
             }
             let direct = self.url
             let headers = direct == nil ? model.imageHeaders : [:]
-            guard let url = direct ?? model.coverURL(coverArt, size: size) else { image = nil; missing = true; return }
+            // Downloads keep their covers on disk so they show offline.
+            let saved = direct == nil ? model.core.downloads.coverPath(coverArt: coverArt).map { URL(fileURLWithPath: $0) } : nil
+            guard let url = direct ?? saved ?? model.coverURL(coverArt, size: size) else { image = nil; missing = true; return }
             image = nil
             missing = false
             let started = Date()
