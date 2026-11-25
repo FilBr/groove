@@ -17,7 +17,11 @@ struct TrackList: View {
     var showsArtist = true
     /// Set on playlist pages: removes the entries at the given positions.
     var remove: (([Int]) -> Void)?
+    /// Set on playlist pages: moves the entries at the given positions to an insertion point (0...count).
+    var move: (([Int], Int) -> Void)?
     @State private var width: CGFloat = 0
+    @State private var dragFrom: Int?
+    @State private var dropAt: Int?
     @State private var selection: Set<Int> = []
     @State private var anchor: Int?
     @State private var hovered: Int?
@@ -48,11 +52,24 @@ struct TrackList: View {
                     targets: selection.contains(i) && selection.count > 1 ? selection.sorted().map { songs[$0] } : [song],
                     select: { select(i) },
                     remove: remove.map { remove in
-                        { remove(selection.contains(i) && selection.count > 1 ? selection.sorted() : [i]); selection = [] }
-                    }
+                        { remove(moving(i)); selection = [] }
+                    },
+                    move: move.map { move in
+                        { to in move(moving(i), to); selection = [] }
+                    },
+                    count: songs.count
                 ) { model.play(songs, at: i) }
+                .opacity(dragFrom.map { moving($0).contains(i) } == true ? 0.4 : 1)
             }
         }
+        .overlay(alignment: .topLeading) {
+            if let dropAt {
+                Capsule().fill(.tint).frame(height: 2).padding(.horizontal, 10)
+                    .offset(y: rowTop(dropAt) - 1)
+                    .allowsHitTesting(false)
+            }
+        }
+        .gesture(reorder, isEnabled: move != nil)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onContinuousHover { phase in
             var index: Int?
@@ -75,6 +92,45 @@ struct TrackList: View {
         }
         .onExitCommand { selection = [] }
         .onChange(of: songs.map(\.id)) { selection = []; anchor = nil }
+    }
+
+    /// The selection when the row is part of it, otherwise just the row.
+    private func moving(_ i: Int) -> [Int] {
+        selection.contains(i) && selection.count > 1 ? selection.sorted() : [i]
+    }
+
+    private func rowTop(_ i: Int) -> CGFloat {
+        (columns != .none ? TrackMetrics.header : 0) + CGFloat(i) * (style.rowHeight + 1)
+    }
+
+    private func row(at y: CGFloat, rounded: Bool) -> Int {
+        let r = (y - (columns != .none ? TrackMetrics.header : 0)) / (style.rowHeight + 1)
+        return Int(rounded ? r.rounded() : floor(r))
+    }
+
+    /// Drag rows (or the selection) to a new position; a line shows where they'll land.
+    private var reorder: some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { value in
+                if dragFrom == nil {
+                    let from = row(at: value.startLocation.y, rounded: false)
+                    guard (0..<songs.count).contains(from) else { return }
+                    dragFrom = from
+                    hovered = nil
+                }
+                dropAt = min(max(row(at: value.location.y, rounded: true), 0), songs.count)
+            }
+            .onEnded { _ in
+                if let from = dragFrom, let to = dropAt, let move {
+                    let rows = moving(from)
+                    // Dropping inside or right next to a contiguous block changes nothing.
+                    let block = rows.last! - rows.first! + 1 == rows.count
+                    if !(block && to >= rows.first! && to <= rows.last! + 1) { move(rows, to) }
+                    selection = []
+                }
+                dragFrom = nil
+                dropAt = nil
+            }
     }
 
     /// Finder-style: click selects one, ⌘ toggles, ⇧ extends from the last click.
@@ -152,6 +208,8 @@ private struct TrackRow: View {
     var targets: [Song] = []
     var select: () -> Void = {}
     var remove: (() -> Void)?
+    var move: ((Int) -> Void)?
+    var count = 0
     let play: () -> Void
 
     var body: some View {
@@ -210,6 +268,10 @@ private struct TrackRow: View {
             }
             if let remove {
                 Button(songs.count > 1 ? "Remove \(songs.count) Songs from Playlist" : "Remove from Playlist", role: .destructive, action: remove)
+            }
+            if let move {
+                Button("Move to Top") { move(0) }
+                Button("Move to Bottom") { move(count) }
             }
             Divider()
             Button(model.isStarred(song) ? "Remove from Favourites" : "Add to Favourites") { model.toggleStar(song) }
@@ -549,7 +611,7 @@ struct PlaylistView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     CollectionHeader(kicker: "Playlist", title: playlist.name, artist: nil, meta: formatTotal(playlist.entry),
                                      coverArt: playlist.coverArt, songs: playlist.entry)
-                    TrackList(songs: playlist.entry, style: .withArtwork, remove: { model.removeFromPlaylist(playlist, indices: $0) })
+                    PlaylistTracks(playlist: playlist)
                         .padding(10)
                         .glassCard()
                         .padding(.horizontal, Metrics.pagePadding)
@@ -557,6 +619,29 @@ struct PlaylistView: View {
                 }
             }
         }
+    }
+}
+
+/// Playlist entries, reordered on screen straight away while the server catches up.
+private struct PlaylistTracks: View {
+    @Environment(AppModel.self) private var model
+    let playlist: PlaylistDetail
+    @State private var order: [Song]?
+
+    var body: some View {
+        let songs = order ?? playlist.entry
+        TrackList(songs: songs, style: .withArtwork,
+                  remove: { model.removeFromPlaylist(playlist, indices: $0) },
+                  move: { rows, to in
+                      var list = songs
+                      let moved = rows.map { list[$0] }
+                      let insert = to - rows.filter { $0 < to }.count
+                      for i in rows.reversed() { list.remove(at: i) }
+                      list.insert(contentsOf: moved, at: insert)
+                      order = list
+                      model.setPlaylistSongs(playlist, songs: list)
+                  })
+            .onChange(of: playlist.entry.map(\.id)) { order = nil }
     }
 }
 

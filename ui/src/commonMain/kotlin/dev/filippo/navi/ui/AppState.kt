@@ -112,6 +112,14 @@ class AppState(val core: NaviCore, val streamCache: StreamCache? = null) {
         }
     }
 
+    fun setPlaylistSongs(playlistId: String, name: String, songs: List<Song>) {
+        core.scope.launch {
+            runCatching { core.client.value?.setPlaylistSongs(playlistId, songs.map { it.id }) }
+                .onSuccess { showMessage("Saved the order of $name"); libraryVersion++ }
+                .onFailure { showMessage(it.message ?: "Couldn't reorder $name") }
+        }
+    }
+
     private fun tracks(n: Int) = if (n == 1) "1 track" else "$n tracks"
 
     fun select(tab: Tab) {

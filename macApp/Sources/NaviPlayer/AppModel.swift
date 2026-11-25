@@ -566,6 +566,17 @@ extension AppModel {
         }
     }
 
+    func setPlaylistSongs(_ playlist: PlaylistDetail, songs: [Song]) {
+        guard let client else { return }
+        Task {
+            do {
+                try await client.setPlaylistSongs(playlistId: playlist.id, songIds: songs.map(\.id))
+                playlistsVersion += 1
+                libraryVersion += 1
+            } catch { showToast(error.localizedDescription) }
+        }
+    }
+
     func newPlaylist(_ songs: [Song]) {
         guard let client else { return }
         let alert = NSAlert()

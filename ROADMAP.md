@@ -22,8 +22,9 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Tiles open pages through a shared `Router` instead of a `NavigationLink` each; the hover shadow is only drawn while hovered
 - [x] Track lists: one hover tracker per list; favourite, rating and artist/album links only become interactive on the hovered row
 - [x] Covers: memory-cached covers show on the first frame (no second render pass); disk-cache hits no longer fade in; decoding runs concurrently instead of on the loader actor; track lists prefetch their thumbnails
-- [ ] Ask whether scrolling now feels smooth on real pages (Artist, Discover and Search still have per-tile hover in their remote tiles)
-- [ ] Shimmer skeletons use `repeatForever` — fine while loading, but check they stop once content appears
+- [x] SoulSync tiles (artist discography, search "Not in your library") moved to `TileRows` with one hover tracker and the shared `Router`
+- [x] Shimmer skeletons: every use is replaced by content once it loads, so their `repeatForever` animation goes with them
+- [ ] Ask whether scrolling now feels smooth on real pages
 
 ### Android redesign (match the Mac identity)
 
@@ -135,7 +136,8 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 - [x] Multi-select tracks → batch add to playlist. Mac: click / ⌘-click / ⇧-click rows, right-click → Add to Playlist (existing or New Playlist…). Android/desktop: long-press → Select, then a floating bar with Play / Add to playlist; picker dialog with existing playlists or a new name
 - [x] Remove songs from a playlist (Mac: right-click, works on the selection; Android/desktop: long-press → Remove from playlist)
-- [ ] Reorder playlist tracks (drag)
+- [x] Reorder playlist tracks: Mac drags rows (or the selection) with an insertion line, plus Move to Top / Bottom in the context menu; Android/desktop has an Edit mode with drag handles, saved on Done. Saved via `createPlaylist` with `playlistId` (replaces the entries; covered by the integration test), shown at once while the server catches up
+- [ ] **Check:** reorder a playlist by hand on the Mac and the phone (not tried on real data yet)
 - [x] Album ratings (OpenSubsonic `setRating`): stars under the album header on Mac and Android/desktop; tap the current rating to clear
 - [x] Song ratings in the Android/desktop track list: long-press menu with stars, favourite, go to album/artist; favourites show a small heart in the row
 - [ ] Visually check tonight's UI changes (screens were locked): album rating stars, shuffle/repeat buttons, home refresh icon, Mac shelf "see all" pages, Home "Playing on …" card, Compose track long-press menu, multi-select + playlist picker (both apps)

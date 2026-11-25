@@ -75,7 +75,10 @@ class ServerContinuityIT {
         val entries = client.playlist(id).entry.map { it.id }
         client.removeFromPlaylist(id, listOf(0, 2))
         val left = client.playlist(id).entry.map { it.id }
+        client.setPlaylistSongs(id, songs.reversed())
+        val reordered = client.playlist(id).entry.map { it.id }
         client.deletePlaylist(id)
+        assertTrue(reordered == songs.reversed(), "after reordering got $reordered")
         assertTrue(entries == songs, "playlist holds $entries, expected $songs")
         assertTrue(left == listOf(songs[1], songs[3]), "after removing got $left")
     }

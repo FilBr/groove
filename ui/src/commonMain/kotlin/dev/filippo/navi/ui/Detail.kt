@@ -13,11 +13,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -54,9 +60,12 @@ fun PlaylistScreen(id: String) {
     val client = LocalClient.current
     val playlist by load(client, id, app.libraryVersion, cached = { client.cachedPlaylist(id) }) { client.playlist(id) }
     Loaded(playlist) { p ->
+        // Shows a new order straight away while the server catches up.
+        var order by remember(p.entry) { mutableStateOf<List<Song>?>(null) }
         CollectionPage(
-            kicker = "Playlist", title = p.name, artist = null, onArtist = null, coverArt = p.coverArt, songs = p.entry, style = RowStyle.Artwork,
+            kicker = "Playlist", title = p.name, artist = null, onArtist = null, coverArt = p.coverArt, songs = order ?: p.entry, style = RowStyle.Artwork,
             onRemove = { i -> app.removeFromPlaylist(p.id, p.name, i) },
+            onReorder = { songs -> order = songs; app.setPlaylistSongs(p.id, p.name, songs) },
         )
     }
 }
@@ -67,8 +76,11 @@ private fun CollectionPage(
     kicker: String, title: String, artist: String?, onArtist: (() -> Unit)?, coverArt: String?, songs: List<Song>, style: RowStyle,
     rating: Pair<String, Int>? = null,
     onRemove: ((Int) -> Unit)? = null,
+    onReorder: ((List<Song>) -> Unit)? = null,
 ) {
     val app = LocalApp.current
+    var editing by remember { mutableStateOf(false) }
+    val entries = remember { mutableStateListOf<OrderEntry>() }
     val palette = rememberCoverPalette(coverArt)
     PagePalette(app, palette)
     val p = palette ?: Palette.Fallback
@@ -98,8 +110,24 @@ private fun CollectionPage(
                             RatingStars(app.rating(rating.first, rating.second), p.accent, Modifier.padding(top = 6.dp)) { app.setRating(rating.first, rating.second, it) }
                         }
                         Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            AccentButton("Play", Icons.Default.PlayArrow, enabled = songs.isNotEmpty()) { app.core.playSongs(songs) }
-                            OutlineButton("Shuffle", Icons.Default.Shuffle, enabled = songs.isNotEmpty()) { app.core.playSongs(songs, shuffle = true) }
+                                            if (editing) {
+                                AccentButton("Done", Icons.Default.Check) {
+                                    editing = false
+                                    val list = entries.map { it.song }
+                                    if (entries.withIndex().any { (i, e) -> e.key != i }) onReorder?.invoke(list)
+                                }
+                            } else {
+                                AccentButton("Play", Icons.Default.PlayArrow, enabled = songs.isNotEmpty()) { app.core.playSongs(songs) }
+                                OutlineButton("Shuffle", Icons.Default.Shuffle, enabled = songs.isNotEmpty()) { app.core.playSongs(songs, shuffle = true) }
+                                if (onReorder != null && songs.size > 1) {
+                                    OutlineButton("Edit", Icons.Default.SwapVert) {
+                                        app.selection.clear()
+                                        entries.clear()
+                                        entries.addAll(songs.mapIndexed { i, s -> OrderEntry(i, s) })
+                                        editing = true
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -121,6 +149,7 @@ private fun CollectionPage(
         }
         item {
             if (songs.isEmpty()) EmptyState("Nothing here yet")
+            else if (editing) ReorderCard(entries, style, p.accent, Modifier.padding(horizontal = Metrics.page - 6.dp))
             else TrackCard(songs, style, p.accent, Modifier.padding(horizontal = Metrics.page - 6.dp), albumArtist = artist, onRemove = onRemove) { i ->
                 app.core.playSongs(songs, i)
             }

@@ -175,6 +175,12 @@ class SubsonicClient(
         call("updatePlaylist", mapOf("playlistId" to playlistId, "songIndexToRemove" to indices), post = true)
     }
 
+    /** Replaces a playlist's entries with [songIds] in that order (createPlaylist with playlistId overwrites). */
+    @Throws(Exception::class)
+    suspend fun setPlaylistSongs(playlistId: String, songIds: List<String>) {
+        call("createPlaylist", mapOf("playlistId" to playlistId, "songId" to songIds), post = true)
+    }
+
     /** Creates a playlist holding [songIds] and returns its id. */
     @Throws(Exception::class)
     suspend fun makePlaylist(name: String, songIds: List<String>): String {

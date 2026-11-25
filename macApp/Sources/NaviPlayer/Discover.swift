@@ -160,9 +160,13 @@ struct RemoteAlbumTile: View {
     var selecting = false
     var selected = false
     var toggle: () -> Void = {}
-    @State private var hover = false
+    /// Passed in by grids that track the pointer once for all tiles; nil tracks it per tile.
+    var hovered: Bool? = nil
+    @Environment(\.router) private var router
+    @State private var ownHover = false
 
     var body: some View {
+        let hover = hovered ?? ownHover
         let label = StatusLabel(model.status(album))
         let busy = model.requesting.contains(album.id)
         VStack(alignment: .leading, spacing: 0) {
@@ -171,7 +175,7 @@ struct RemoteAlbumTile: View {
                     CoverView(coverArt: nil, corner: 10, url: album.imageUrl.flatMap(URL.init(string:)))
                         .saturation(selecting && !selected ? 0.4 : 1)
                         .opacity(selecting && !selected ? 0.65 : 1)
-                        .shadow(color: .black.opacity(hover ? 0.4 : 0), radius: 10, y: 5)
+                        .background { if hover { TileShadow(corner: 10, y: 5) } }
                         .scaleEffect(hover ? 1.02 : 1)
                 }
                 VStack {
@@ -224,7 +228,7 @@ struct RemoteAlbumTile: View {
         }
         .animation(.easeOut(duration: 0.18), value: hover)
         .animation(.easeOut(duration: 0.18), value: selected)
-        .onHover { hover = $0 }
+        .modifier(OwnHover(enabled: hovered == nil, hover: $ownHover))
         .contextMenu {
             Button("Request \(album.typeLabel)") { model.request(album) }
             if label != nil { Button("Remove from Wishlist") { model.unwish(album) } }
@@ -235,29 +239,40 @@ struct RemoteAlbumTile: View {
         if selecting {
             Button(action: toggle) { content() }.buttonStyle(.plain)
         } else {
-            NavigationLink(value: Route.remoteAlbum(album)) { content() }.buttonStyle(.plain)
+            content().contentShape(Rectangle()).onTapGesture { router.open(.remoteAlbum(album)) }
         }
     }
 }
 
 struct RemoteArtistTile: View {
     let artist: RemoteArtist
-    @State private var hover = false
+    var hovered: Bool? = nil
+    @Environment(\.router) private var router
+    @State private var ownHover = false
 
     var body: some View {
-        NavigationLink(value: Route.remoteArtist(artist)) {
-            VStack(spacing: 10) {
-                CoverView(coverArt: nil, corner: 999, url: artist.imageUrl.flatMap(URL.init(string:)))
-                    .shadow(color: .black.opacity(hover ? 0.4 : 0), radius: 10, y: 2)
-                    .scaleEffect(hover ? 1.03 : 1)
-                Text(artist.name).font(.display(15, weight: .semibold)).lineLimit(1)
-                Kicker(text: "Not in library", size: 8).foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
+        let hover = hovered ?? ownHover
+        VStack(spacing: 10) {
+            CoverView(coverArt: nil, corner: 999, url: artist.imageUrl.flatMap(URL.init(string:)))
+                .background { if hover { TileShadow(corner: 999, y: 2) } }
+                .scaleEffect(hover ? 1.03 : 1)
+            Text(artist.name).font(.display(15, weight: .semibold)).lineLimit(1)
+            Kicker(text: "Not in library", size: 8).foregroundStyle(.secondary)
         }
-        .buttonStyle(.plain)
+        .contentShape(Rectangle())
+        .onTapGesture { router.open(.remoteArtist(artist)) }
         .animation(.easeOut(duration: 0.18), value: hover)
-        .onHover { hover = $0 }
+        .modifier(OwnHover(enabled: hovered == nil, hover: $ownHover))
+    }
+}
+
+/// Per-view hover tracking, only for tiles used outside a grid that tracks the pointer itself.
+struct OwnHover: ViewModifier {
+    let enabled: Bool
+    @Binding var hover: Bool
+
+    func body(content: Content) -> some View {
+        if enabled { content.onHover { hover = $0 } } else { content }
     }
 }
 
@@ -375,16 +390,15 @@ struct RemoteDiscography: View {
                     Text(note).font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, kinds.isEmpty ? 0 : 6)
                 }
             }
-            LazyVGrid(columns: albumGrid, spacing: 32) {
-                ForEach(shown, id: \.id) { album in
-                    RemoteAlbumTile(
-                        album: album,
-                        subtitle: [album.year.isEmpty ? nil : album.year, album.typeLabel].compactMap { $0 }.joined(separator: " · "),
-                        selecting: selecting,
-                        selected: selection.contains(album.id),
-                        toggle: { toggle(album) }
-                    )
-                }
+            TileRows(items: shown) { album, hover in
+                RemoteAlbumTile(
+                    album: album,
+                    subtitle: [album.year.isEmpty ? nil : album.year, album.typeLabel].compactMap { $0 }.joined(separator: " · "),
+                    selecting: selecting,
+                    selected: selection.contains(album.id),
+                    toggle: { toggle(album) },
+                    hovered: hover
+                )
             }
         }
     }
@@ -528,10 +542,10 @@ struct RemoteSearchResults: View {
                                 RemoteTrackList(tracks: Array(tracks.prefix(5)), artwork: true).padding(6).glassCard()
                             }
                         }
-                        if !artists.isEmpty { tiles("Artists", min: 150, items: artists) { RemoteArtistTile(artist: $0) } }
+                        if !artists.isEmpty { tiles("Artists", min: 150, items: artists) { RemoteArtistTile(artist: $0, hovered: $1) } }
                         if !albums.isEmpty {
-                            tiles("Albums", min: 170, items: albums) { album in
-                                RemoteAlbumTile(album: album, subtitle: [album.artist, album.typeLabel].joined(separator: " · "))
+                            tiles("Albums", min: 170, items: albums) { album, hover in
+                                RemoteAlbumTile(album: album, subtitle: [album.artist, album.typeLabel].joined(separator: " · "), hovered: hover)
                             }
                         }
                     }
@@ -549,13 +563,10 @@ struct RemoteSearchResults: View {
         }
     }
 
-    private func tiles<T: AnyObject, Tile: View>(_ title: String, min: CGFloat, items: [T], @ViewBuilder tile: @escaping (T) -> Tile) -> some View {
-        let count = columns(min)
-        return VStack(alignment: .leading, spacing: 14) {
+    private func tiles<T: AnyObject, Tile: View>(_ title: String, min: CGFloat, items: [T], @ViewBuilder tile: @escaping (T, Bool) -> Tile) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
             Text(title).font(.display(22))
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24, alignment: .top), count: count), spacing: 24) {
-                ForEach(Array(items.prefix(count).enumerated()), id: \.offset) { tile($0.element) }
-            }
+            TileRows(items: items, minWidth: min, rowSpacing: 24, oneRow: true, tile: tile)
         }
     }
 }
