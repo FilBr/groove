@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.filippo.groove.NowPlaying
+import dev.filippo.groove.subsonic.Song
 import dev.filippo.groove.player.RepeatMode
 import kotlinx.coroutines.delay
 import kotlin.time.TimeSource
@@ -157,77 +158,117 @@ fun NowPlayingScreen(modifier: Modifier = Modifier) {
         return
     }
     var dragTotal by remember { mutableStateOf(0f) }
-    Column(
-        modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragStart = { dragTotal = 0f },
-                    onDragEnd = { if (dragTotal > 160) app.playerOpen = false },
-                ) { _, dy -> dragTotal += dy }
-            }
-            .padding(horizontal = 24.dp),
-    ) {
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            CircleIconButton(Icons.Default.KeyboardArrowDown, "Close") { app.playerOpen = false }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                val elsewhere = playingOn()
-                Kicker(elsewhere?.let { "Playing on $it" } ?: "Now playing", color = if (elsewhere != null) p.accent else Ink.secondary)
-                song.album?.let { Text(it, Modifier.padding(top = 2.dp), style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            }
-            DeviceButton()
-        }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
-            AnimatedContent(app.playerPage, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "page") { page ->
-                when (page) {
-                    PlayerPage.Cover -> BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        val side = minOf(maxWidth, maxHeight)
-                        Cover(
-                            song.coverArt,
-                            Modifier.size(side)
-                                .shadow(36.dp, RoundedCornerShape(16.dp), ambientColor = p.accent, spotColor = Color.Black)
-                                .pointerInput(song.id) {
-                                    var dx = 0f
-                                    detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
-                                        if (dx < -120) app.core.next() else if (dx > 120) app.core.previous()
-                                    }) { _, d -> dx += d }
-                                },
-                            size = 900, corner = 16.dp,
-                        )
+    val swipeDown = Modifier.pointerInput(Unit) {
+        detectVerticalDragGestures(
+            onDragStart = { dragTotal = 0f },
+            onDragEnd = { if (dragTotal > 160) app.playerOpen = false },
+        ) { _, dy -> dragTotal += dy }
+    }
+    BoxWithConstraints(modifier.fillMaxSize().then(swipeDown)) {
+        if (maxWidth > maxHeight && maxHeight < 560.dp) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                PlayerPages(song, p, Modifier.weight(1f).fillMaxHeight().padding(vertical = 16.dp))
+                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                    PlayerHeader(song, p)
+                    Column {
+                        PlayerTitle(song, compact = true)
+                        SeekBar(now, Modifier.padding(top = 12.dp))
+                        PlayerTransport(now, p, Modifier.padding(top = 6.dp))
                     }
-                    PlayerPage.Lyrics -> LyricsPane(Modifier.fillMaxSize())
-                    PlayerPage.Queue -> QueuePane(Modifier.fillMaxSize())
+                    PlayerActions(p, Modifier.padding(bottom = 8.dp))
                 }
             }
-        }
-        Text(song.title, style = display(26.sp, FontWeight.Black), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(
-            song.artist.orEmpty(),
-            Modifier.padding(top = 4.dp).tap(enabled = song.artistId != null) { song.artistId?.let { app.select(Tab.Library); app.navigate(Screen.Artist(it)) } },
-            style = body(16.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-        SeekBar(now, Modifier.padding(top = 20.dp))
-        Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            ShuffleButton(now, p.accent)
-            CircleIconButton(Icons.Default.SkipPrevious, "Previous", size = 52.dp) { app.core.previous() }
-            PlayCircle(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", size = 72.dp, glow = p.accent) { app.core.toggle() }
-            CircleIconButton(Icons.Default.SkipNext, "Next", size = 52.dp) { app.core.next() }
-            RepeatButton(now, p.accent)
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            var autoplay by remember { mutableStateOf(app.core.autoplay) }
-            BarIcon(Icons.Default.AllInclusive, "Autoplay similar", on = autoplay, accent = p.accent) { autoplay = !autoplay; app.core.autoplay = autoplay }
-            PillButton(
-                if (app.playerPage == PlayerPage.Queue) "Back to cover" else "Up next",
-                Icons.AutoMirrored.Filled.QueueMusic,
-            ) { app.playerPage = if (app.playerPage == PlayerPage.Queue) PlayerPage.Cover else PlayerPage.Queue }
-            BarIcon(Icons.Default.Lyrics, "Lyrics", on = app.playerPage == PlayerPage.Lyrics, accent = p.accent) {
-                app.playerPage = if (app.playerPage == PlayerPage.Lyrics) PlayerPage.Cover else PlayerPage.Lyrics
+        } else {
+            Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+                PlayerHeader(song, p)
+                PlayerPages(song, p, Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp))
+                PlayerTitle(song)
+                SeekBar(now, Modifier.padding(top = 20.dp))
+                PlayerTransport(now, p, Modifier.padding(top = 14.dp))
+                PlayerActions(p, Modifier.padding(top = 10.dp, bottom = 16.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun PlayerHeader(song: Song, p: Palette) {
+    val app = LocalApp.current
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        CircleIconButton(Icons.Default.KeyboardArrowDown, "Close") { app.playerOpen = false }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            val elsewhere = playingOn()
+            Kicker(elsewhere?.let { "Playing on $it" } ?: "Now playing", color = if (elsewhere != null) p.accent else Ink.secondary)
+            song.album?.let { Text(it, Modifier.padding(top = 2.dp), style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        DeviceButton()
+    }
+}
+
+/** Cover, lyrics or queue, whichever page is open. */
+@Composable
+private fun PlayerPages(song: Song, p: Palette, modifier: Modifier) {
+    val app = LocalApp.current
+    Box(modifier, contentAlignment = Alignment.Center) {
+        AnimatedContent(app.playerPage, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "page") { page ->
+            when (page) {
+                PlayerPage.Cover -> BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val side = minOf(maxWidth, maxHeight)
+                    Cover(
+                        song.coverArt,
+                        Modifier.size(side)
+                            .shadow(36.dp, RoundedCornerShape(16.dp), ambientColor = p.accent, spotColor = Color.Black)
+                            .pointerInput(song.id) {
+                                var dx = 0f
+                                detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
+                                    if (dx < -120) app.core.next() else if (dx > 120) app.core.previous()
+                                }) { _, d -> dx += d }
+                            },
+                        size = 900, corner = 16.dp,
+                    )
+                }
+                PlayerPage.Lyrics -> LyricsPane(Modifier.fillMaxSize())
+                PlayerPage.Queue -> QueuePane(Modifier.fillMaxSize())
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerTitle(song: Song, compact: Boolean = false) {
+    val app = LocalApp.current
+    Text(song.title, style = display(if (compact) 22.sp else 26.sp, FontWeight.Black), maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+    Text(
+        song.artist.orEmpty(),
+        Modifier.padding(top = 4.dp).tap(enabled = song.artistId != null) { song.artistId?.let { app.select(Tab.Library); app.navigate(Screen.Artist(it)) } },
+        style = body(if (compact) 14.sp else 16.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun PlayerTransport(now: NowPlaying, p: Palette, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+        ShuffleButton(now, p.accent)
+        CircleIconButton(Icons.Default.SkipPrevious, "Previous", size = 52.dp) { app.core.previous() }
+        PlayCircle(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", size = 72.dp, glow = p.accent) { app.core.toggle() }
+        CircleIconButton(Icons.Default.SkipNext, "Next", size = 52.dp) { app.core.next() }
+        RepeatButton(now, p.accent)
+    }
+}
+
+@Composable
+private fun PlayerActions(p: Palette, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        var autoplay by remember { mutableStateOf(app.core.autoplay) }
+        BarIcon(Icons.Default.AllInclusive, "Autoplay similar", on = autoplay, accent = p.accent) { autoplay = !autoplay; app.core.autoplay = autoplay }
+        PillButton(
+            if (app.playerPage == PlayerPage.Queue) "Back to cover" else "Up next",
+            Icons.AutoMirrored.Filled.QueueMusic,
+        ) { app.playerPage = if (app.playerPage == PlayerPage.Queue) PlayerPage.Cover else PlayerPage.Queue }
+        BarIcon(Icons.Default.Lyrics, "Lyrics", on = app.playerPage == PlayerPage.Lyrics, accent = p.accent) {
+            app.playerPage = if (app.playerPage == PlayerPage.Lyrics) PlayerPage.Cover else PlayerPage.Lyrics
         }
     }
 }

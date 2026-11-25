@@ -41,8 +41,11 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Login: password-manager autofill (state-based fields + content types, commit on success); extra headers hidden behind "Advanced"
 - [x] Glass cards without elevation shadow (shadow bled through the translucent fill on Android)
 - [ ] Screenshot review past login (needs the user to sign in on the phone)
-- [ ] Better landscape mode on phones: use the width (e.g. side-by-side cover and controls in Now Playing, wider grids, a navigation rail instead of the bottom bar) instead of the stretched portrait layout
-- [ ] Show the playback device on the lock screen / media notification when playing elsewhere (cast speaker or another Groove device), e.g. "Living Room" as the subtitle line next to the artist. Later, optionally: put Groove devices and speakers in Android's media output switcher (MediaRoute2ProviderService, as Spotify does) so the device chip shows it natively
+- [x] Better landscape mode on phones (wider than tall, under 560dp high): frosted tab rail on the side instead of the bottom bar, mini player under the content (capped width), Now Playing with the cover/lyrics/queue on the left and the controls on the right; grids and album headers already follow the width
+- [ ] **Check:** rotate the phone: tabs on the left, Now Playing side by side, nothing hidden behind the camera cutout or navigation bar
+- [x] Show the playback device on the lock screen / media notification: "Artist · On Living Room" for cast speakers as well as other Groove devices (before, only other Groove devices)
+- [ ] **Check:** cast to the Living Room and look at the lock screen
+- [ ] Optional: put Groove devices and speakers in Android's media output switcher (MediaRoute2ProviderService, as Spotify does) so the device chip shows them natively and you can switch from there
 
 - Note: the `ui` module doesn't compile until App.kt/AppState.kt are rewritten
 

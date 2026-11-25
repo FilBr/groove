@@ -27,6 +27,9 @@ private const val STEP = 2
 class ConnectPlayer(private val core: GrooveCore, scope: CoroutineScope) : SimpleBasePlayer(Looper.getMainLooper()) {
     private var items: List<MediaItemData> = emptyList()
     private var itemsKey: Pair<List<Song>, String?>? = null
+
+    /** Where the music is playing, when it isn't this phone: a speaker, or another Groove device. */
+    private fun device(n: NowPlaying): String? = core.cast.active.value?.name ?: n.remoteDeviceName
     private var lastKey: Any? = null
     private var lastPosition = 0L
     private var lastAt = 0L
@@ -91,12 +94,13 @@ class ConnectPlayer(private val core: GrooveCore, scope: CoroutineScope) : Simpl
     }
 
     private fun playlist(n: NowPlaying): List<MediaItemData> {
-        val key = n.queue to n.remoteDeviceName
+        val device = device(n)
+        val key = n.queue to device
         if (key != itemsKey) {
             itemsKey = key
             val client = core.client.value
             items = n.queue.mapIndexed { i, song ->
-                val artist = listOfNotNull(song.artist, n.remoteDeviceName?.let { "On $it" }).joinToString(" · ")
+                val artist = listOfNotNull(song.artist, device?.let { "On $it" }).joinToString(" · ")
                 val item = MediaItem.Builder()
                     .setMediaId(song.id)
                     .setMediaMetadata(

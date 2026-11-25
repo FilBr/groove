@@ -28,6 +28,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -98,7 +103,12 @@ fun App(app: AppState) {
                             drifting = now.playing && !app.playerOpen && app.visible,
                         )
                         BoxWithConstraints(Modifier.fillMaxSize()) {
-                            if (maxWidth >= 840.dp) WideLayout(app) else PhoneLayout(app, haze)
+                            when {
+                                // A phone on its side: too short for the wide layout's player bar and side panel.
+                                maxWidth > maxHeight && maxHeight < 560.dp -> LandscapeLayout(app, haze)
+                                maxWidth >= 840.dp -> WideLayout(app)
+                                else -> PhoneLayout(app, haze)
+                            }
                             MessageToast(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
                         }
                         PlaylistPicker()
@@ -180,6 +190,77 @@ private fun PhoneLayout(app: AppState, haze: HazeState) {
             Box(Modifier.fillMaxSize()) {
                 AmbientBackground(rememberNowPalette() ?: Palette.Fallback, drifting = now.playing && app.visible)
                 NowPlayingScreen(Modifier.systemBarsPadding())
+            }
+        }
+    }
+}
+
+/** Phone in landscape: a frosted rail of tabs on the side, the mini player under the content, side-by-side now playing. */
+@Composable
+private fun LandscapeLayout(app: AppState, haze: HazeState) {
+    val now by app.core.nowPlaying.collectAsState()
+    val hasSong = now.current != null
+    val top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    val bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
+    val chrome = (if (hasSong) 72.dp else 0.dp) + bottom + 16.dp
+
+    Box(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.fillMaxHeight()
+                    .hazeBlur(HazeInput.Sources(haze), frosted)
+                    .background(Color.Black.copy(alpha = 0.32f))
+                    .drawBehind { drawLine(Ink.hairline, Offset(size.width, 0f), Offset(size.width, size.height), 1.dp.toPx()) }
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
+                    .width(76.dp)
+                    .padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                app.tabs.forEach { t ->
+                    val on = app.tab == t
+                    Column(
+                        Modifier.width(64.dp).clip(RoundedCornerShape(14.dp))
+                            .background(if (on) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+                            .tap { app.select(t) }.padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(t.icon, t.label, Modifier.size(22.dp), tint = if (on) Color.White else Ink.tertiary)
+                        Text(t.label, Modifier.padding(top = 2.dp), style = body(10.sp, if (on) FontWeight.SemiBold else FontWeight.Medium, if (on) Color.White else Ink.tertiary), maxLines = 1)
+                    }
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))) {
+                Box(Modifier.fillMaxSize().hazeSource(haze, zIndex = 1f)) {
+                    CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = top, bottom = chrome)) {
+                        ScreenContent(app)
+                    }
+                }
+                if (app.stack.size > 1) {
+                    Box(Modifier.padding(start = 12.dp, top = top + 6.dp)) {
+                        Box(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.35f))) {
+                            CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { app.back() }
+                        }
+                    }
+                }
+                Column(
+                    Modifier.align(Alignment.BottomCenter).widthIn(max = 620.dp).fillMaxWidth()
+                        .padding(horizontal = 10.dp).padding(bottom = bottom + 8.dp),
+                ) {
+                    OfflineBanner(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
+                    SelectionBar(Modifier.padding(bottom = 8.dp))
+                    MiniPlayer()
+                }
+            }
+        }
+        AnimatedVisibility(
+            app.playerOpen && hasSong,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                AmbientBackground(rememberNowPalette() ?: Palette.Fallback, drifting = now.playing && app.visible)
+                NowPlayingScreen(Modifier.safeDrawingPadding())
             }
         }
     }
