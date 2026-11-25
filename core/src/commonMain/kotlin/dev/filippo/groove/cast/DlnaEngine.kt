@@ -50,12 +50,17 @@ internal class DlnaEngine(
     private var polls = 0
     private val lock = Mutex()
     private val commands = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    /** A command has gone through, so later errors aren't about reaching the speaker at all. */
+    var reached = false
+        private set
     private val worker: Job
     private val poller: Job
 
     init {
         worker = scope.launch {
-            for (command in commands) runCatching { lock.withLock { command() } }.onFailure { onError(it.message ?: "${target.name} didn't respond") }
+            for (command in commands) runCatching { lock.withLock { command() } }
+                .onSuccess { reached = true }
+                .onFailure { onError(it.message ?: "${target.name} didn't respond") }
         }
         poller = scope.launch {
             while (true) {

@@ -104,6 +104,8 @@ data class Song(
     val displayAlbumArtist: String? = null,
     /** MusicBrainz recording id. */
     val musicBrainzId: String? = null,
+    /** OpenSubsonic: the recording's ISRCs. */
+    val isrc: List<String> = emptyList(),
 )
 
 @Serializable

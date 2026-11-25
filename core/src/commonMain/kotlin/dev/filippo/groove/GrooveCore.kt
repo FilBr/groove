@@ -59,6 +59,8 @@ import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+import dev.filippo.groove.share.SongLinkResolver
+import dev.filippo.groove.share.SongLinks
 
 /** A Navidrome instance remembered for the login form; headers are one `Name: value` per line. */
 data class SavedServer(val url: String, val username: String, val headers: String)
@@ -340,6 +342,20 @@ class GrooveCore(
     fun previewSoulSync(url: String, apiKey: String) {
         _soulSync.value = SoulSyncClient(http, SoulSyncSettings(url, apiKey))
     }
+
+    private val linkResolver = SongLinkResolver(http)
+
+    /** Spotify / YouTube Music / song.link links for a song; plain search links when offline or not found. */
+    @Throws(Exception::class)
+    suspend fun songLinks(title: String, artist: String, isrc: String?): SongLinks =
+        if (_offlineOnly.value) linkResolver.searchLinks(title, artist) else linkResolver.song(title, artist, isrc)
+
+    @Throws(Exception::class)
+    suspend fun albumLinks(title: String, artist: String): SongLinks =
+        if (_offlineOnly.value) linkResolver.searchLinks(title, artist) else linkResolver.album(title, artist)
+
+    /** Spotify / YouTube Music search links, without any request (e.g. for songs not in the library). */
+    fun searchLinks(title: String, artist: String): SongLinks = linkResolver.searchLinks(title, artist)
 
     /** Verifies a URL and key before saving them; returns the server version if reported. */
     @Throws(Exception::class)

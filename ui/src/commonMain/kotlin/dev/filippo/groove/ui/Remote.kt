@@ -164,13 +164,17 @@ fun RequestRow(
     onPlay: () -> Unit,
     /** Gets whether this song is playing; the row adds bouncing bars on top. */
     leading: @Composable (current: Boolean) -> Unit,
+    /** Long-press menu: share, plus "Open in YouTube Music" when not in the library. */
+    share: ShareItem? = null,
     control: @Composable () -> Unit,
 ) {
     val app = LocalApp.current
     val now by app.core.nowPlaying.collectAsState()
     val current = song != null && now.current?.id == song.id
+    var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).tap(enabled = song != null, onClick = onPlay)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .combinedClickable(onLongClick = { if (share != null) menu = true }, onClick = { if (song != null) onPlay() })
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -185,6 +189,12 @@ fun RequestRow(
         }
         control()
         if (durationMs > 0) Text(formatTime(durationMs), style = body(12.sp, color = Ink.secondary))
+        if (share != null) Box {
+            DropdownMenu(menu, { menu = false }) {
+                if (song == null) OpenInYouTubeMusicItem(share) { menu = false }
+                ShareMenuItems(song?.let(::ShareItem) ?: share) { menu = false }
+            }
+        }
     }
 }
 
@@ -211,6 +221,9 @@ fun RemoteAlbumTile(album: RemoteAlbum, modifier: Modifier = Modifier, subtitle:
                 if (status != null) {
                     DropdownMenuItem({ Text("Remove from wishlist") }, onClick = { menu = false; app.unwish(album) }, leadingIcon = { Icon(Icons.Default.BookmarkRemove, null) })
                 }
+                val item = ShareItem(album.title, album.artist, album = true)
+                OpenInYouTubeMusicItem(item) { menu = false }
+                ShareMenuItems(item) { menu = false }
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -421,6 +434,7 @@ private fun RemoteAlbumPage(album: RemoteAlbum, tracks: List<RemoteTrack>) {
                         dim = false,
                         accent = p.accent,
                         onPlay = { song?.let { s -> app.core.playSongs(songs, songs.indexOf(s)) } },
+                        share = ShareItem(t.title, t.artist),
                         leading = { current ->
                             Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) {
                                 if (!current) {
@@ -547,6 +561,7 @@ fun RemoteTrackCard(tracks: List<RemoteTrack>, modifier: Modifier = Modifier, al
                 dim = false,
                 accent = Palette.Fallback.accent,
                 onPlay = {},
+                share = ShareItem(t.title, t.artist),
                 leading = {
                     if (artwork) Cover(null, Modifier.size(44.dp), size = 120, corner = 6.dp, url = t.imageUrl)
                     else Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) {

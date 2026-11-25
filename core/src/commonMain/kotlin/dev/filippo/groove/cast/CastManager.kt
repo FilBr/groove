@@ -100,6 +100,7 @@ class CastManager internal constructor(
     private var reattachPending = true
     private var discovery: Job? = null
     private var connecting: Job? = null
+    private var current: CastEngine? = null
 
     val homeAssistant: HomeAssistantSettings
         get() = HomeAssistantSettings(store.read("haUrl").orEmpty(), store.read("haToken").orEmpty(), store.read("haLocalUrl").orEmpty())
@@ -226,15 +227,33 @@ class CastManager internal constructor(
         if (renderer != null && dlnaUsable()) {
             println("GrooveCast ${target.name} via DLNA")
             val host = Regex("://([^:/]+)").find(renderer.avTransport)?.groupValues?.get(1).orEmpty()
-            return DlnaEngine(DlnaControl(http, renderer), { item, offset -> relay.urlFor(item.id, item.suffix, host, offset) }, target, scope, ::fail)
+            lateinit var engine: DlnaEngine
+            engine = DlnaEngine(DlnaControl(http, renderer), { item, offset -> relay.urlFor(item.id, item.suffix, host, offset) }, target, scope) { dlnaFailed(target, engine, it) }
+            return engine
         }
         if (target.kind != CastTarget.KIND_HOME_ASSISTANT) error("${target.name} can only be played on the home network, with Navidrome's local address")
+        return musicAssistantEngine(target)
+    }
+
+    private fun musicAssistantEngine(target: CastTarget): CastEngine {
         println("GrooveCast ${target.name} via Music Assistant")
         // Music Assistant resolves the provider domain to its Navidrome provider.
         return HomeAssistantEngine(homeAssistantApi(), target, "opensubsonic", scope, ::fail)
     }
 
+    /** DLNA can fail where Music Assistant still works (e.g. a VPN with no route to the speaker), so such speakers move over. */
+    private fun dlnaFailed(target: CastTarget, engine: DlnaEngine, message: String) {
+        if (current !== engine || _active.value?.id != target.id) return
+        if (engine.reached || target.kind != CastTarget.KIND_HOME_ASSISTANT) return fail(message)
+        println("GrooveCast DLNA failed ($message), moving ${target.name} to Music Assistant")
+        val s = player.state.value
+        val fallback = musicAssistantEngine(target)
+        engines.switchTo(fallback, s.index, player.positionNow(), s.playing)
+        activate(target, fallback)
+    }
+
     private fun activate(target: CastTarget, engine: CastEngine) {
+        current = engine
         _active.value = target
         store.write("castActive", target.id)
         store.write("castRoute", if (engine is DlnaEngine) "dlna" else "ha")

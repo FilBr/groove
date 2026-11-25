@@ -343,6 +343,10 @@ private struct DiscoverTrackRow: View {
             if let song {
                 Button("Play", action: play)
                 AddToPlaylistMenu(songs: [song])
+                ShareMenu(item: ShareItem(song))
+            } else {
+                OpenInYouTubeMusic(item: ShareItem(title: track.title, artist: track.artist))
+                ShareMenu(item: ShareItem(title: track.title, artist: track.artist))
             }
         }
     }

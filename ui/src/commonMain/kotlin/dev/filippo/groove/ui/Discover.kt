@@ -231,6 +231,7 @@ private fun DiscoverTrackList(tracks: List<DiscoverTrack>, accent: Color, modifi
                 dim = track.owned && song == null,
                 accent = accent,
                 onPlay = { song?.let { app.core.playSongs(songs, songs.indexOf(it)) } },
+                share = ShareItem(track.title, track.artist),
                 leading = { current ->
                     Box {
                         Cover(song?.coverArt ?: track.coverArt, Modifier.size(44.dp), size = 120, corner = 6.dp,

@@ -285,6 +285,7 @@ private struct TrackRow: View {
                 }
                 Button("Clear Rating") { model.setRating(song, 0) }
             }
+            if songs.count == 1 { ShareMenu(item: ShareItem(song)) }
         }
     }
 

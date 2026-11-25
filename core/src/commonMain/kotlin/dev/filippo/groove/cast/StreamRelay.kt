@@ -122,7 +122,26 @@ internal class StreamRelay(
 }
 
 /** This device's address on the interface that reaches [host]. */
-internal suspend fun localAddressToward(host: String): String? = runCatching {
+/** An IPv4 address of this device (as a big-endian int) and its network prefix length. */
+internal data class LanAddress(val address: Int, val prefix: Int)
+
+internal expect fun lanAddresses(): List<LanAddress>
+
+private fun ipv4(host: String): Int? = host.split('.').takeIf { it.size == 4 }
+    ?.map { it.toIntOrNull()?.takeIf { b -> b in 0..255 } ?: return null }?.fold(0) { acc, b -> (acc shl 8) or b }
+
+private fun Int.dotted() = listOf(24, 16, 8, 0).joinToString(".") { (this ushr it and 0xff).toString() }
+
+/** Prefers this device's address on the speaker's subnet, since a VPN can route (or block) the speaker on another interface. */
+internal suspend fun localAddressToward(host: String): String? {
+    val target = ipv4(host)
+    if (target != null) {
+        lanAddresses().firstOrNull { it.prefix in 1..31 && (it.address xor target) ushr (32 - it.prefix) == 0 }?.let { return it.address.dotted() }
+    }
+    return routeAddressToward(host)
+}
+
+private suspend fun routeAddressToward(host: String): String? = runCatching {
     val selector = SelectorManager()
     try {
         val socket = aSocket(selector).udp().connect(InetSocketAddress(host, 1900))

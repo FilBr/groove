@@ -94,6 +94,10 @@ struct AlbumTile: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { router.open(.album(album.id)) }
+        .contextMenu {
+            Button("Play") { model.playAlbum(album.id) }
+            ShareMenu(item: ShareItem(title: album.name, artist: album.artist ?? "", album: true))
+        }
         .animation(.easeOut(duration: 0.18), value: hover)
         if hovered == nil { tile.onHover { ownHover = $0 } } else { tile }
     }

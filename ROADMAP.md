@@ -41,6 +41,8 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Login: password-manager autofill (state-based fields + content types, commit on success); extra headers hidden behind "Advanced"
 - [x] Glass cards without elevation shadow (shadow bled through the translucent fill on Android)
 - [ ] Screenshot review past login (needs the user to sign in on the phone)
+- [ ] Better landscape mode on phones: use the width (e.g. side-by-side cover and controls in Now Playing, wider grids, a navigation rail instead of the bottom bar) instead of the stretched portrait layout
+- [ ] Show the playback device on the lock screen / media notification when playing elsewhere (cast speaker or another Groove device), e.g. "Living Room" as the subtitle line next to the artist. Later, optionally: put Groove devices and speakers in Android's media output switcher (MediaRoute2ProviderService, as Spotify does) so the device chip shows it natively
 
 - Note: the `ui` module doesn't compile until App.kt/AppState.kt are rewritten
 
@@ -94,6 +96,10 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Every saved setting can be removed: local address, each home Wi-Fi, Home Assistant, SoulSync (Mac + Compose)
 - [ ] Windows: read the Wi-Fi name (`netsh wlan show interfaces`, needs Location on Windows 11 24H2); until then reachability only
 - [x] Other devices show "Living Room via <device>" (speaker published in the Continuity status; player bar, device sheet, Home card, Android notification)
+
+- [x] Bug: casting to the Living Room failed on Android with "No network route to the speaker" while the Pangolin VPN is connected (needed for SoulSync): the speaker answers over DLNA, but the relay looked up its own address through the route to the speaker, which the VPN breaks. The relay now uses this device's address on the speaker's subnet (`lanAddresses`: NetworkInterface on Android/desktop, getifaddrs on Mac), falling back to the route lookup. Also, a speaker that is in Music Assistant moves there if DLNA never reached it at the start of a cast
+- [x] **Check:** with Pangolin on, cast to the Living Room from the phone
+- [ ] Optional: reach DLNA speakers over Wi-Fi despite a VPN (only if Pangolin allows apps to bypass it), and say so in the speaker picker when a VPN blocks them
 
 ### Device switching (Spotify Connect–style)
 
@@ -192,6 +198,11 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [ ] Optionally trigger a Navidrome scan when a download completes (needs admin user)
 
 ### Other
+
+- [x] Share a song or album: Share menu with song.link / Spotify / YouTube Music (Mac and desktop copy, Android opens the share sheet). The song.link API closed in July 2026, so Groove finds the song on Deezer (ISRC, else name) and links its song.link page (`song.link/d/<id>`, `album.link/d/<id>`), which lists every service; Spotify and YouTube Music links are searches. Falls back to a Spotify search when Deezer doesn't know the song; no lookups in Offline mode
+- [x] "Open in YouTube Music" for songs and albums not in the library (Discover, missing tracks, SoulSync search results and releases)
+- [ ] **Check:** Mac: right-click a song → Share → Copy Link, paste it (should be a song.link page for the right song); right-click a missing track / Discover song → Open in YouTube Music
+- [ ] **Check:** Android: long-press a song → Share → song.link opens the share sheet; long-press a song not in the library → Open in YouTube Music
 
 - [ ] Windows build on the PC (`gradlew.bat :desktopApp:packageMsi`)
 - [x] Refresh library button on the home page (small icon next to Shuffle all; Mac also ⌘R)

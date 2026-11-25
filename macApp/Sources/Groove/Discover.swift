@@ -245,6 +245,9 @@ struct RemoteAlbumTile: View {
         .contextMenu {
             Button("Request \(album.typeLabel)") { model.request(album) }
             if label != nil { Button("Remove from Wishlist") { model.unwish(album) } }
+            Divider()
+            OpenInYouTubeMusic(item: ShareItem(title: album.title, artist: album.artist, album: true))
+            ShareMenu(item: ShareItem(title: album.title, artist: album.artist, album: true))
         }
     }
 
@@ -351,7 +354,13 @@ private struct RemoteTrackRow: View {
         .padding(.horizontal, 10)
         .frame(height: artwork ? 56 : 46)
         .background(RoundedRectangle(cornerRadius: 10).fill(hover ? Color.white.opacity(0.06) : .clear))
+        .contentShape(Rectangle())
         .onHover { hover = $0 }
+        .contextMenu {
+            let item = ShareItem(title: track.title, artist: track.artist)
+            if !owned { OpenInYouTubeMusic(item: item) }
+            ShareMenu(item: item)
+        }
     }
 
     private var subtitle: String? {

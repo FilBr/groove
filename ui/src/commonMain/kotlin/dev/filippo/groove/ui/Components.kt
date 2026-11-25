@@ -303,6 +303,7 @@ private fun TrackMenu(song: Song, accent: Color, open: Boolean, onPlay: () -> Un
         }
         song.albumId?.let { id -> MenuItem("Go to album", Icons.Default.Album) { app.navigate(Screen.Album(id)); onDismiss() } }
         song.artistId?.let { id -> MenuItem("Go to artist", Icons.Default.Person) { app.navigate(Screen.Artist(id)); onDismiss() } }
+        ShareMenuItems(ShareItem(song), onDismiss)
     }
 }
 
