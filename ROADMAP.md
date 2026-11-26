@@ -189,6 +189,8 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Remove songs from a playlist (Mac: right-click, works on the selection; Android/desktop: long-press → Remove from playlist)
 - [x] Reorder playlist tracks: Mac drags rows (or the selection) with an insertion line, plus Move to Top / Bottom in the context menu; Android/desktop has an Edit mode with drag handles, saved on Done. Saved via `createPlaylist` with `playlistId` (replaces the entries; covered by the integration test), shown at once while the server catches up
 - [ ] **Check:** reorder a playlist by hand on the Mac and the phone (not tried on real data yet)
+- [x] Mac sidebar: hold a playlist under "Your playlists" for a moment, then drag it to reorder; the others make room as it moves. The order is kept on this Mac, new playlists go on top, right-click "Your playlists" → Reset Order removes it. With the sidebar collapsed, it opens over the page for the length of the hold and drag, then collapses again
+- [x] **Verified:** reorder the sidebar playlists (expanded and collapsed sidebar: it opens while dragging and collapses on drop), a plain click still opens a playlist, Reset Order
 - [x] Album ratings (OpenSubsonic `setRating`): stars under the album header on Mac and Android/desktop; tap the current rating to clear
 - [x] Song ratings in the Android/desktop track list: long-press menu with stars, favourite, go to album/artist; favourites show a small heart in the row
 - [ ] Visually check tonight's UI changes (screens were locked): album rating stars, shuffle/repeat buttons, home refresh icon, Mac shelf "see all" pages, Home "Playing on …" card, Compose track long-press menu, multi-select + playlist picker (both apps)
@@ -204,8 +206,8 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Android Search tab: from another tab an empty search opens with the keyboard; from a page opened in search it goes back to the results without the keyboard; on the results, tapping Search again clears the search, opens the keyboard and shows the history
 - [x] Mac: Back while the search field was focused left the cursor in it; Back now behaves like Esc
 - [x] Mac search works like Spotify's: clicking into the field opens a dropdown (recent searches before typing, the top artists, songs, albums and playlists while typing, arrow keys to move); Enter or "Show all results" opens the full results page; opening something from it keeps the results behind, so Back returns to them; Esc or a click outside closes the dropdown. On the results page itself, typing updates the page live and the dropdown only shows recent searches (empty field)
-- [ ] **Check:** search history on Android and Mac: open an artist, play a song, reopen from the list, remove one, clear; the same list shows on the other device after opening search there
-- [ ] **Check:** Android Search tab taps (Home → Search → artist → Search → Search) and the Mac dropdown (type, arrows, Enter, Back, Esc, click outside)
+- [x] **Verified:** search history on Android and Mac: open an artist, play a song, reopen from the list, remove one, clear; the same list shows on the other device after opening search there
+- [x] **Verified:** Android Search tab taps (Home → Search → artist → Search → Search) and the Mac dropdown (type, arrows, Enter, Back, Esc, click outside)
 - [x] Shuffle / repeat (Spotify-style: current song stays, the rest is shuffled; turning it off restores the order; repeat off/all/one; saved across launches; follows the session across devices and works as a remote control; Mac menu ⌃⌘S / ⌃⌘R)
 - [x] Shuffle / repeat buttons in the Android notification (media button preferences + player shuffle/repeat state; icons follow the mode)
 - [ ] Check the notification shuffle/repeat buttons by hand (phone was dozing; custom actions confirmed in `dumpsys media_session`)

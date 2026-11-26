@@ -42,6 +42,8 @@ struct MainView: View {
     @State private var showLyrics = false
     @AppStorage("sidebarCompact") private var storedCompact = false
     @State private var compactSidebar = UserDefaults.standard.bool(forKey: "sidebarCompact")
+    /// The collapsed sidebar opens over the page while a playlist is being reordered.
+    @State private var reorderPeek = false
     @FocusState private var searchFocused: Bool
     /// The query of the full results page, set by pressing Enter.
     @State private var searched: String?
@@ -59,10 +61,15 @@ struct MainView: View {
         HStack(spacing: 8) {
             VStack(spacing: 0) {
                 WindowDragArea().frame(height: Self.topStrip)
-                Sidebar(selection: selection, playlists: playlists, compact: compactSidebar, select: select)
-                    .glassCard(radius: 18)
+                Sidebar(selection: selection, playlists: playlists, compact: compactSidebar && !reorderPeek, select: select) { on in
+                    guard compactSidebar || !on else { return }
+                    withAnimation(.smooth(duration: 0.3)) { reorderPeek = on }
+                }
+                .glassCard(radius: 18)
             }
-            .frame(width: compactSidebar ? Sidebar.compactWidth : Sidebar.fullWidth)
+            .frame(width: compactSidebar && !reorderPeek ? Sidebar.compactWidth : Sidebar.fullWidth)
+            // Keeps the page laid out for the collapsed width, so the peek floats over it.
+            .frame(width: compactSidebar ? Sidebar.compactWidth : Sidebar.fullWidth, alignment: .leading)
             .zIndex(1)
 
             ZStack(alignment: .top) {

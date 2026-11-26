@@ -9,7 +9,11 @@ struct Sidebar: View {
     let playlists: [Playlist]
     let compact: Bool
     let select: (SidebarItem) -> Void
+    /// Told when a playlist is held for reordering and when it's dropped.
+    var reordering: (Bool) -> Void = { _ in }
     @AppStorage("playlistsExpanded") private var playlistsExpanded = true
+    /// Playlist ids in the order dragged by hand, newline-separated; empty keeps the server's order.
+    @AppStorage("sidebarPlaylistOrder") private var playlistOrder = ""
     @State private var tip: (title: String, midY: CGFloat)?
 
     static let fullWidth: CGFloat = 232
@@ -44,14 +48,13 @@ struct Sidebar: View {
                         }
                         .buttonStyle(.plain)
                         .allowsHitTesting(!compact)
+                        .contextMenu {
+                            if !playlistOrder.isEmpty { Button("Reset Order") { withAnimation(.snappy) { playlistOrder = "" } } }
+                        }
 
                         if playlistsExpanded {
-                            ForEach(playlists, id: \.id) { p in
-                                SidebarRow(title: p.name, coverArt: p.coverArt, selected: selection == .playlist(p.id), compact: compact, hoverChanged: hover) {
-                                    select(.playlist(p.id))
-                                }
-                            }
-                            .transition(.opacity)
+                            SidebarPlaylists(playlists: playlists, selection: selection, compact: compact, order: $playlistOrder, hoverChanged: hover, select: select, reordering: reordering)
+                                .transition(.opacity)
                         }
                     }
                 }
@@ -91,6 +94,112 @@ struct Sidebar: View {
 
     private func row(_ title: String, icon: String, item: SidebarItem) -> some View {
         SidebarRow(title: title, icon: icon, selected: selection == item, compact: compact, hoverChanged: hover) { select(item) }
+    }
+}
+
+/// "Your playlists" rows: hold one, then drag it to a new place. Rows only move visually until it's dropped.
+private struct SidebarPlaylists: View {
+    let playlists: [Playlist]
+    let selection: SidebarItem
+    let compact: Bool
+    @Binding var order: String
+    let hoverChanged: (String, CGRect?) -> Void
+    let select: (SidebarItem) -> Void
+    let reordering: (Bool) -> Void
+    @State private var held: Int?
+    @State private var holding = false
+    @State private var shift: CGFloat = 0
+    /// Set from the moment a row is held so letting go doesn't also open the playlist.
+    @State private var suppressTap = false
+    @State private var pointed: Int?
+
+    /// Row height plus spacing; playlist rows are all the same height.
+    private static let step: CGFloat = 36
+
+    /// Hand-ordered playlists in that order; ones it doesn't know yet (new ones) go on top.
+    private var ordered: [Playlist] {
+        let byId = Dictionary(playlists.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let ids = order.split(separator: "\n").map(String.init)
+        let known = Set(ids)
+        return playlists.filter { !known.contains($0.id) } + ids.compactMap { byId[$0] }
+    }
+
+    private var target: Int? {
+        guard let held else { return nil }
+        return min(max(held + Int((shift / Self.step).rounded()), 0), ordered.count - 1)
+    }
+
+    var body: some View {
+        let rows = ordered
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { i, p in
+                SidebarRow(title: p.name, coverArt: p.coverArt, selected: selection == .playlist(p.id), compact: compact,
+                           frozen: held != nil, hoverChanged: hoverChanged) {
+                    if holding { holding = false; reordering(false) }
+                    if !suppressTap { select(.playlist(p.id)) }
+                }
+                .scaleEffect(held == i ? 1.04 : 1)
+                .shadow(color: .black.opacity(held == i ? 0.4 : 0), radius: 10, y: 4)
+                .offset(y: offset(of: i))
+                .zIndex(held == i ? 1 : 0)
+                .onHover { inside in
+                    if held == nil { pointed = inside ? i : (pointed == i ? nil : pointed) }
+                }
+            }
+        }
+        .animation(.snappy(duration: 0.2), value: target)
+        .animation(.easeOut(duration: 0.15), value: held)
+        .simultaneousGesture(reorder(rows.count))
+    }
+
+    /// The held row follows the pointer; rows between it and its new place slide by one.
+    private func offset(of i: Int) -> CGFloat {
+        guard let held, let target else { return 0 }
+        if i == held { return shift }
+        if held < target, i > held, i <= target { return -Self.step }
+        if held > target, i >= target, i < held { return Self.step }
+        return 0
+    }
+
+    private func reorder(_ count: Int) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.3)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .onChanged { value in
+                guard case .second(true, let drag) = value else { return }
+                if !holding { holding = true; reordering(true) }
+                guard let drag else { return }
+                if held == nil {
+                    let i = pointed ?? Int(drag.startLocation.y / Self.step)
+                    guard (0..<count).contains(i) else { return }
+                    held = i
+                    suppressTap = true
+                }
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { shift = drag.translation.height }
+            }
+            .onEnded { _ in drop() }
+    }
+
+    private func drop() {
+        if let held, let target, held != target {
+            var ids = ordered.map(\.id)
+            ids.insert(ids.remove(at: held), at: target)
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) {
+                order = ids.joined(separator: "\n")
+                self.held = nil
+                shift = 0
+            }
+        } else {
+            withAnimation(.snappy(duration: 0.2)) {
+                self.held = nil
+                shift = 0
+            }
+        }
+        if holding { holding = false; reordering(false) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { suppressTap = false }
     }
 }
 
@@ -152,6 +261,8 @@ private struct SidebarRow: View {
     var coverArt: String? = nil
     let selected: Bool
     let compact: Bool
+    /// While playlists are being reordered: no hover growth, so every row keeps its height.
+    var frozen = false
     let hoverChanged: (String, CGRect?) -> Void
     let action: () -> Void
     @State private var hover = false
@@ -163,7 +274,7 @@ private struct SidebarRow: View {
 
     var body: some View {
         // In the rail the hovered item grows and takes real space, so only the rows below move.
-        let grow = compact && hover
+        let grow = compact && hover && !frozen
         Button(action: action) {
             HStack(spacing: 10) {
                 Group {
