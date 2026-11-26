@@ -43,6 +43,16 @@ struct MainView: View {
     @AppStorage("sidebarCompact") private var storedCompact = false
     @State private var compactSidebar = UserDefaults.standard.bool(forKey: "sidebarCompact")
     @FocusState private var searchFocused: Bool
+    /// The query of the full results page, set by pressing Enter.
+    @State private var searched: String?
+    @State private var dropdownOpen = false
+    @State private var suggestions = SearchSuggestions()
+    @State private var appearedAt = Date()
+    @State private var closedAt = Date.distantPast
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
+    private var onResultsPage: Bool { searched != nil && path.isEmpty }
+    /// On the results page, typing updates the page itself; the dropdown only offers recent searches there.
+    private var showsDropdown: Bool { dropdownOpen && !showLyrics && !(onResultsPage && !trimmedQuery.isEmpty) }
     @Namespace private var lyricsSpace
 
     var body: some View {
@@ -84,15 +94,35 @@ struct MainView: View {
                     Color.black
                 })
 
+                if showsDropdown {
+                    Color.black.opacity(0.001)
+                        .onTapGesture { closeDropdown() }
+                }
+
                 TopBar(
                     leadingInset: compactSidebar ? Self.toggleX + 26 + 8 - (16 + Sidebar.compactWidth) : 0,
-                    canGoBack: !path.isEmpty,
-                    back: { if !path.isEmpty { path.removeLast() } },
+                    canGoBack: !path.isEmpty || searched != nil || dropdownOpen,
+                    back: back,
                     query: $query,
-                    focus: $searchFocused
+                    focus: $searchFocused,
+                    cancel: closeDropdown,
+                    submit: submitSearch,
+                    move: { suggestions.move($0) }
                 )
                 .opacity(showLyrics ? 0 : 1)
                 .allowsHitTesting(!showLyrics)
+
+                if showsDropdown {
+                    SearchDropdown(
+                        client: client, query: query, playlists: playlists, suggestions: suggestions,
+                        open: { open($0) }, showAll: showAllResults, done: closeDropdown
+                    )
+                    .frame(maxWidth: 480)
+                    .padding(.top, 50)
+                    .padding(.leading, compactSidebar ? Self.toggleX + 26 + 8 - (16 + Sidebar.compactWidth) : 0)
+                    .transition(.opacity.combined(with: .offset(y: -6)))
+                    .zIndex(2)
+                }
 
                 if showLyrics {
                     LyricsCardBackground()
@@ -154,9 +184,15 @@ struct MainView: View {
             }
         }
         .onChange(of: query) {
-            path = NavigationPath()
-            if !query.isEmpty { setLyrics(false) }
+            suggestions.highlight = nil
+            if searchFocused && onResultsPage && !trimmedQuery.isEmpty { searched = trimmedQuery }
+            if searchFocused && !dropdownOpen && Date().timeIntervalSince(closedAt) > 0.3 { openDropdown() }
         }
+        .onChange(of: searchFocused) {
+            // Skips the focus macOS may give the field when the window opens.
+            if searchFocused && Date().timeIntervalSince(appearedAt) > 1 && Date().timeIntervalSince(closedAt) > 0.3 { openDropdown() }
+        }
+        .animation(.easeOut(duration: 0.15), value: showsDropdown)
         .task(id: "\(client.credentials.serverUrl)|\(model.playlistsVersion)") {
             if model.playlists.isEmpty { model.playlists = client.cachedPlaylists() ?? [] }
             if let fresh = try? await client.playlists() { model.playlists = fresh }
@@ -167,20 +203,58 @@ struct MainView: View {
     }
 
     private func select(_ item: SidebarItem) {
+        searched = nil
+        closeDropdown()
         query = ""
         setLyrics(false)
         if selection == item { path = NavigationPath() } else { selection = item }
     }
 
+    /// Pushes onto the current page, the results page included, so Back returns to it.
     private func open(_ route: Route) {
         setLyrics(false)
-        guard query.isEmpty else {
-            // Clearing the search resets the path, so push once that has happened.
-            query = ""
-            DispatchQueue.main.async { path.append(route) }
-            return
-        }
+        closeDropdown()
         path.append(route)
+    }
+
+    private func openDropdown() {
+        suggestions.highlight = nil
+        dropdownOpen = true
+        setLyrics(false)
+    }
+
+    /// Hides the dropdown and puts the field back to the results page's query.
+    private func closeDropdown() {
+        guard dropdownOpen || searchFocused else { return }
+        dropdownOpen = false
+        closedAt = Date()
+        searchFocused = false
+        query = searched ?? ""
+    }
+
+    /// Enter: the highlighted row, or the full results page.
+    private func submitSearch() {
+        if showsDropdown && suggestions.activate() { return }
+        showAllResults()
+    }
+
+    private func showAllResults() {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return }
+        searched = q
+        path = NavigationPath()
+        closeDropdown()
+    }
+
+    private func back() {
+        if dropdownOpen {
+            closeDropdown()
+        } else if !path.isEmpty {
+            path.removeLast()
+        } else if searched != nil {
+            searched = nil
+            query = ""
+        }
     }
 
     private func openArtist(of song: Song) {
@@ -232,7 +306,7 @@ struct MainView: View {
         if mode.contains("playlist"), let first = playlists.first { selection = .playlist(first.id) }
         if mode.contains("queue") { showQueue = true }
         if mode.contains("compact") { compactSidebar = true }
-        if let q = ProcessInfo.processInfo.environment["GROOVE_QUERY"] { query = q }
+        if let q = ProcessInfo.processInfo.environment["GROOVE_QUERY"] { query = q; searched = q }
         if mode.contains("lyrics") {
             try? await Task.sleep(for: .seconds(1.5))
             setLyrics(true)
@@ -241,8 +315,8 @@ struct MainView: View {
     #endif
 
     @ViewBuilder private var content: some View {
-        if !query.trimmingCharacters(in: .whitespaces).isEmpty {
-            SearchView(client: client, query: query, playlists: playlists)
+        if let searched {
+            SearchView(client: client, query: searched, playlists: playlists)
         } else {
             switch selection {
             case .home: HomeView(client: client)

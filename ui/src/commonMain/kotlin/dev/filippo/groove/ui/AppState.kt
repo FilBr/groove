@@ -51,6 +51,9 @@ class AppState(val core: GrooveCore) {
     var librarySection by mutableStateOf(LibrarySection.Albums)
     var searchQuery by mutableStateOf("")
 
+    /** Set to open the keyboard on the search field; the field clears it once focused. */
+    var focusSearch by mutableStateOf(false)
+
     /** Offline copies, as Compose state so rows can derive just their own song's status. */
     var downloads by mutableStateOf(core.downloads.state.value)
         private set
@@ -121,6 +124,9 @@ class AppState(val core: GrooveCore) {
     var libraryVersion by mutableIntStateOf(0)
         private set
 
+    /** Bumped when the skipped versions or how pages show them change. */
+    var variantRevision by mutableIntStateOf(0)
+
     /** Palette of the page being viewed (album, artist); tints the backdrop instead of the playing song. */
     var pagePalette by mutableStateOf<Palette?>(null)
         private set
@@ -187,7 +193,15 @@ class AppState(val core: GrooveCore) {
 
     fun select(tab: Tab) {
         selection.clear()
-        if (this.tab == tab) stacks.getValue(tab).let { while (it.size > 1) it.removeAt(it.lastIndex) }
+        val stack = stacks.getValue(tab)
+        if (tab == Tab.Search) {
+            when {
+                // Tapping Search on its own page starts a new search; from another tab, an empty search gets the keyboard.
+                this.tab == tab && stack.size == 1 -> { searchQuery = ""; focusSearch = true }
+                this.tab != tab && stack.size == 1 && searchQuery.isBlank() -> focusSearch = true
+            }
+        }
+        if (this.tab == tab) stack.let { while (it.size > 1) it.removeAt(it.lastIndex) }
         this.tab = tab
         playerOpen = false
     }

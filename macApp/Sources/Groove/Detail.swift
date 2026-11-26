@@ -10,11 +10,14 @@ enum TrackStyle {
 /// With details on, rows also show favourite, plays, rating and audio format when there's room.
 struct TrackList: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.searchHistory) private var searchHistory
     let songs: [Song]
     let style: TrackStyle
     var details = true
     var sources = true
     var showsArtist = true
+    /// Ids of rows shown faded: versions skipped when shuffling (Settings → Playback).
+    var dimmed: Set<String> = []
     /// Set on playlist pages: removes the entries at the given positions.
     var remove: (([Int]) -> Void)?
     /// Set on playlist pages: moves the entries at the given positions to an insertion point (0...count).
@@ -58,8 +61,11 @@ struct TrackList: View {
                         { to in move(moving(i), to); selection = [] }
                     },
                     count: songs.count
-                ) { model.play(songs, at: i) }
-                .opacity(dragFrom.map { moving($0).contains(i) } == true || (model.offline && !model.downloads.playable(id: song.id)) ? 0.4 : 1)
+                ) {
+                    searchHistory?.addSong(song: song)
+                    model.play(songs, at: i)
+                }
+                .opacity(dragFrom.map { moving($0).contains(i) } == true || (model.offline && !model.downloads.playable(id: song.id)) || dimmed.contains(song.id) ? 0.4 : 1)
             }
         }
         .overlay(alignment: .topLeading) {
@@ -149,6 +155,39 @@ struct TrackList: View {
 }
 
 enum TrackColumns { case none, compact, full }
+
+/// What an album or artist track list shows once skipped versions are dimmed or hidden (Settings → Playback).
+struct VariantFilter {
+    let songs: [Song]
+    let dimmed: Set<String>
+    let footer: String?
+
+    @MainActor init(_ all: [Song], model: AppModel, reveal: Bool) {
+        let ids = model.variantIds(all)
+        let count = ids.count == 1 ? "1 version" : "\(ids.count) versions"
+        if ids.isEmpty {
+            (songs, dimmed, footer) = (all, [], nil)
+        } else if model.core.variantDisplay == .hide {
+            (songs, dimmed, footer) = reveal ? (all, ids, "Hide \(count)") : (all.filter { !ids.contains($0.id) }, [], "\(count) hidden · Show")
+        } else {
+            (songs, dimmed, footer) = (all, ids, nil)
+        }
+    }
+}
+
+/// The "versions hidden · Show" line under a filtered track list.
+struct VariantToggle: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Kicker(text: label, size: 9).foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 12)
+    }
+}
 
 private enum TrackMetrics {
     static let heart: CGFloat = 22
@@ -586,6 +625,7 @@ struct AlbumView: View {
     @Environment(AppModel.self) private var model
     let client: SubsonicClient
     let id: String
+    @State private var revealVariants = false
 
     var body: some View {
         Loading(id: id, cached: { client.cachedAlbum(id: id) ?? model.core.downloads.album(id: id) }, load: {
@@ -606,10 +646,16 @@ struct AlbumView: View {
                         rating: (album.id, Int(album.userRating?.int32Value ?? 0)),
                         download: .album(album)
                     )
-                    TrackList(songs: album.song, style: .numbered(albumArtist: album.artist))
+                    let variants = VariantFilter(album.song, model: model, reveal: revealVariants)
+                    TrackList(songs: variants.songs, style: .numbered(albumArtist: album.artist), dimmed: variants.dimmed)
                         .padding(10)
                         .glassCard()
                         .padding(.horizontal, Metrics.pagePadding)
+                    if let footer = variants.footer {
+                        VariantToggle(label: footer) { withAnimation(.snappy(duration: 0.3)) { revealVariants.toggle() } }
+                            .padding(.horizontal, Metrics.pagePadding)
+                            .padding(.top, -10)
+                    }
                     MissingTracks(album: album)
                         .padding(.horizontal, Metrics.pagePadding)
                         .padding(.top, 20)

@@ -23,6 +23,8 @@ import dev.filippo.groove.player.PlayerController
 import dev.filippo.groove.player.QueueMemory
 import dev.filippo.groove.player.RepeatMode
 import dev.filippo.groove.player.TrackVariant
+import dev.filippo.groove.player.VariantDisplay
+import dev.filippo.groove.search.SearchHistory
 import dev.filippo.groove.player.withoutVariants
 import dev.filippo.groove.subsonic.Credentials
 import dev.filippo.groove.subsonic.ServerStatus
@@ -257,6 +259,13 @@ class GrooveCore(
     /** Albums and playlists saved for offline listening; the app calls `downloads.enable(folder)` to turn it on. */
     val downloads = Downloads(http, scope) { client.value }
 
+    /** Recent searches, shown when the search field is empty; shared with the other devices through the server. */
+    val searchHistory = SearchHistory(store, scope) { client.value }
+
+    init {
+        scope.launch { client.collect { if (it != null) runCatching { searchHistory.refresh() } } }
+    }
+
     val player = PlayerController(engines, { client.value }, scope) { downloads.localUrl(it) }
 
     private val _downloadsWifiOnly = MutableStateFlow(store.read("downloadsWifiOnly") == "1")
@@ -310,6 +319,18 @@ class GrooveCore(
     var skippedVariants: Set<TrackVariant>
         get() = TrackVariant.parse(store.read("skippedVariants"))
         set(value) { store.write("skippedVariants", TrackVariant.format(value)) }
+
+    var variantDisplay: VariantDisplay
+        get() = VariantDisplay.entries.firstOrNull { it.name == store.read("variantDisplay") } ?: VariantDisplay.SHOW
+        set(value) { store.write("variantDisplay", value.name.takeIf { value != VariantDisplay.SHOW }) }
+
+    /** Ids in [songs] that album and artist pages dim or hide: skipped versions, unless that's all of them (a live album, say). */
+    fun variantIds(songs: List<Song>): Set<String> {
+        val skipped = skippedVariants
+        if (variantDisplay == VariantDisplay.SHOW || skipped.isEmpty()) return emptySet()
+        val ids = songs.filter { song -> skipped.any { it.matches(song) } }.map { it.id }.toSet()
+        return if (ids.size == songs.map { it.id }.toSet().size) emptySet() else ids
+    }
 
     fun setVariantSkipped(variant: TrackVariant, skipped: Boolean) {
         skippedVariants = if (skipped) skippedVariants + variant else skippedVariants - variant

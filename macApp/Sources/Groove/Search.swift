@@ -34,6 +34,7 @@ struct SearchView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 - 2 * Metrics.pagePadding }
         }
         .debugBottom()
+        .environment(\.searchHistory, model.core.searchHistory)
         .task(id: "\(trimmed)|\(model.libraryVersion)|\(model.offline)") {
             let q = trimmed
             if q != searched { try? await Task.sleep(for: .milliseconds(250)) }
@@ -95,7 +96,9 @@ struct SearchView: View {
                 if let top {
                     VStack(alignment: .leading, spacing: 14) {
                         SearchHeading(title: "Top result")
-                        TopResultCard(top: top, play: { play(top) }).frame(height: 236)
+                        TopResultCard(top: top, play: { play(top) })
+                            .frame(height: 236)
+                            .simultaneousGesture(TapGesture().onEnded { top.record(in: model.core.searchHistory) })
                     }
                     .frame(width: r.song.isEmpty ? nil : min(420, width * 0.42))
                 }
@@ -214,6 +217,14 @@ private enum TopResult {
         case .artist(let a): a.coverArt
         case .album(let a): a.coverArt
         case .song(let s): s.coverArt
+        }
+    }
+
+    func record(in history: SearchHistory) {
+        switch self {
+        case .artist(let a): history.addArtist(artist: a)
+        case .album(let a): history.addAlbum(album: a)
+        case .song(let s): history.addSong(song: s)
         }
     }
 
@@ -340,3 +351,4 @@ private struct SearchSkeleton: View {
         .shimmer()
     }
 }
+

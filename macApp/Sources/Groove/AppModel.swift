@@ -15,6 +15,14 @@ private final class Observer: NSObject, StateObserver {
 @MainActor @Observable
 final class AppModel {
     let core: GrooveCore
+
+    /// Ids of the skipped versions album and artist pages dim or hide; observed through [variantRevision].
+    func variantIds(_ songs: [Song]) -> Set<String> {
+        _ = variantRevision
+        return core.variantIds(songs: songs)
+    }
+
+    func variantsChanged() { variantRevision += 1 }
     let engine: AVEngine
 
     private(set) var client: SubsonicClient?
@@ -75,6 +83,8 @@ final class AppModel {
     private(set) var acquire: SoulSyncState?
     /// Bumped to make visible pages reload from the server (Cmd+R, or new downloads arriving).
     private(set) var libraryVersion = 0
+    /// Bumped when the skipped versions or how album pages show them change.
+    private(set) var variantRevision = 0
     var playlists: [Playlist] = []
     /// Bumped after editing playlists so the sidebar reloads them.
     private(set) var playlistsVersion = 0

@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -27,7 +28,9 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,14 +38,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import dev.filippo.groove.discover.Names
 import dev.filippo.groove.subsonic.SearchResult
+import dev.filippo.groove.search.RecentKind
+import dev.filippo.groove.search.RecentSearch
 
 private enum class SearchFilter(val label: String) { All("All"), Songs("Songs"), Artists("Artists"), Albums("Albums") }
 
@@ -52,54 +62,121 @@ fun SearchScreen() {
     val client = LocalClient.current
     var debounced by remember { mutableStateOf(app.searchQuery.trim()) }
     var filter by remember { mutableStateOf(SearchFilter.All) }
-    LaunchedEffect(app.searchQuery) { delay(300); debounced = app.searchQuery.trim() }
+    LaunchedEffect(app.searchQuery) {
+        if (app.searchQuery.isNotBlank()) delay(300)
+        debounced = app.searchQuery.trim()
+    }
     // Offline, search what's downloaded instead.
     val result by load(client, debounced, app.libraryVersion, cached = { if (app.offline && debounced.isNotEmpty()) app.core.downloads.search(debounced) else null }) {
         if (debounced.isEmpty()) null else client.search(debounced)
     }
     val pad = LocalPagePadding.current
+    val history = app.core.searchHistory
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(28.dp)) {
-        item {
-            Column(Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) {
-                PageHeader("Find anything", "Search")
-                SearchField(app.searchQuery, { app.searchQuery = it }, Modifier.padding(top = 20.dp))
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()).padding(top = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) { SearchFilter.entries.forEach { f -> FilterChip(f.label, filter == f) { filter = f } } }
-            }
-        }
-        val r = (result as? Load.Ok)?.value
-        when {
-            debounced.isEmpty() -> item { EmptyState("What do you want to play?", "Search your library for artists, albums and songs.") }
-            result is Load.Loading -> item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { Spinner() } }
-            r == null -> {}
-            r.artist.isEmpty() && r.album.isEmpty() && r.song.isEmpty() -> item {
-                // With SoulSync, its results follow right below, so keep this to one line.
-                if (app.discoverEnabled) Text("Nothing in your library matches “$debounced”.", Modifier.padding(horizontal = Metrics.page), style = body(13.sp, color = Ink.secondary))
-                else EmptyState("No results", "Nothing in your ${if (app.offline) "downloads" else "library"} matches “$debounced”.")
-            }
-            else -> {
-                if (filter in setOf(SearchFilter.All, SearchFilter.Songs) && r.song.isNotEmpty()) item {
-                    Column(Modifier.padding(horizontal = Metrics.page - 6.dp)) {
-                        SectionHeader("Songs", Modifier.padding(start = 6.dp), size = 22.sp)
-                        val songs = if (filter == SearchFilter.All) r.song.take(5) else r.song
-                        TrackCard(songs, RowStyle.Artwork, Palette.Fallback.accent, Modifier.padding(top = 14.dp)) { i -> app.core.playSongs(r.song, i) }
+    CompositionLocalProvider(LocalSearchHistory provides history) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(28.dp)) {
+            item {
+                Column(Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) {
+                    PageHeader("Find anything", "Search")
+                    val focus = remember { FocusRequester() }
+                val keyboard = LocalSoftwareKeyboardController.current
+                SearchField(app.searchQuery, { app.searchQuery = it }, Modifier.padding(top = 20.dp), focus = focus)
+                LaunchedEffect(app.focusSearch) {
+                    if (app.focusSearch) {
+                        delay(100)
+                        runCatching { focus.requestFocus() }
+                        keyboard?.show()
+                        app.focusSearch = false
                     }
                 }
-                if (filter in setOf(SearchFilter.All, SearchFilter.Artists) && r.artist.isNotEmpty()) item {
-                    Shelf("Artists") { items(r.artist, key = { it.id }) { ArtistTile(it, Modifier.width(124.dp)) } }
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()).padding(top = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) { SearchFilter.entries.forEach { f -> FilterChip(f.label, filter == f) { filter = f } } }
                 }
-                if (filter in setOf(SearchFilter.All, SearchFilter.Albums) && r.album.isNotEmpty()) item {
-                    Shelf("Albums") { items(r.album, key = { it.id }) { AlbumTile(it, Modifier.width(Metrics.tile)) } }
+            }
+            val r = (result as? Load.Ok)?.value
+            when {
+                debounced.isEmpty() -> item { RecentSearches() }
+                result is Load.Loading -> item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { Spinner() } }
+                r == null -> {}
+                r.artist.isEmpty() && r.album.isEmpty() && r.song.isEmpty() -> item {
+                    // With SoulSync, its results follow right below, so keep this to one line.
+                    if (app.discoverEnabled) Text("Nothing in your library matches “$debounced”.", Modifier.padding(horizontal = Metrics.page), style = body(13.sp, color = Ink.secondary))
+                    else EmptyState("No results", "Nothing in your ${if (app.offline) "downloads" else "library"} matches “$debounced”.")
+                }
+                else -> {
+                    if (filter in setOf(SearchFilter.All, SearchFilter.Songs) && r.song.isNotEmpty()) item {
+                        Column(Modifier.padding(horizontal = Metrics.page - 6.dp)) {
+                            SectionHeader("Songs", Modifier.padding(start = 6.dp), size = 22.sp)
+                            val songs = if (filter == SearchFilter.All) r.song.take(5) else r.song
+                            TrackCard(songs, RowStyle.Artwork, Palette.Fallback.accent, Modifier.padding(top = 14.dp)) { i ->
+                                history.addSong(r.song[i])
+                                app.core.playSongs(r.song, i)
+                            }
+                        }
+                    }
+                    if (filter in setOf(SearchFilter.All, SearchFilter.Artists) && r.artist.isNotEmpty()) item {
+                        Shelf("Artists") { items(r.artist, key = { it.id }) { ArtistTile(it, Modifier.width(124.dp)) } }
+                    }
+                    if (filter in setOf(SearchFilter.All, SearchFilter.Albums) && r.album.isNotEmpty()) item {
+                        Shelf("Albums") { items(r.album, key = { it.id }) { AlbumTile(it, Modifier.width(Metrics.tile)) } }
+                    }
+                }
+            }
+            if (debounced.isNotEmpty() && app.discoverEnabled) {
+                val library = r ?: SearchResult()
+                item(key = "soulsync") { RemoteSearchResults(debounced, library, filter.name) }
+            }
+        }
+    }
+}
+
+/** Shown before typing: what was recently opened from search, newest first. */
+@Composable
+private fun RecentSearches() {
+    val app = LocalApp.current
+    val history = app.core.searchHistory
+    val items by history.items.collectAsState()
+    LaunchedEffect(Unit) { runCatching { history.refresh() } }
+    if (items.isEmpty()) {
+        EmptyState("What do you want to play?", "Search your library for artists, albums and songs.")
+        return
+    }
+    Column(Modifier.padding(horizontal = Metrics.page - 6.dp)) {
+        SectionHeader("Recent searches", Modifier.padding(start = 6.dp), size = 22.sp) {
+            Text("Clear", Modifier.clip(CircleShape).tap { history.clear() }.padding(horizontal = 10.dp, vertical = 6.dp), style = body(13.sp, FontWeight.Medium, Ink.secondary))
+        }
+        Column(Modifier.padding(top = 14.dp).fillMaxWidth().glassCard(radius = 20.dp).padding(6.dp)) {
+            items.forEachIndexed { i, item ->
+                if (i > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Ink.hairline))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).tap { openRecent(app, item) }.padding(start = 10.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Cover(item.coverArt, Modifier.size(44.dp), size = 120, corner = if (item.kind == RecentKind.ARTIST) 999.dp else 6.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(item.title, style = body(15.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOfNotNull(item.kind.label, item.subtitle).joinToString(" · "),
+                            style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(Icons.Default.Close, "Remove", Modifier.size(40.dp).clip(CircleShape).tap { history.remove(item) }.padding(11.dp), tint = Ink.secondary)
                 }
             }
         }
-        if (debounced.isNotEmpty() && app.discoverEnabled) {
-            val library = r ?: SearchResult()
-            item(key = "soulsync") { RemoteSearchResults(debounced, library, filter.name) }
-        }
+    }
+}
+
+private fun openRecent(app: AppState, item: RecentSearch) {
+    app.core.searchHistory.add(item)
+    when (item.kind) {
+        RecentKind.SONG -> item.song?.let { app.core.playSongs(listOf(it)) }
+        RecentKind.ALBUM -> app.navigate(Screen.Album(item.id))
+        RecentKind.ARTIST -> app.navigate(Screen.Artist(item.id))
+        RecentKind.PLAYLIST -> app.navigate(Screen.Playlist(item.id))
     }
 }
 
@@ -146,7 +223,7 @@ private fun Shelf(title: String, content: androidx.compose.foundation.lazy.LazyL
 }
 
 @Composable
-fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "What do you want to play?") {
+fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "What do you want to play?", focus: FocusRequester? = null) {
     Row(
         modifier.fillMaxWidth().height(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.28f)).border(1.dp, Ink.stroke, CircleShape).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -156,7 +233,7 @@ fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = 
         Box(Modifier.weight(1f)) {
             if (value.isEmpty()) Text(placeholder, style = body(15.sp, color = Ink.tertiary))
             BasicTextField(
-                value, onChange, Modifier.fillMaxWidth(), singleLine = true,
+                value, onChange, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier), singleLine = true,
                 textStyle = body(15.sp), cursorBrush = SolidColor(Color.White),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             )

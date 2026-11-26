@@ -195,7 +195,17 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Discography filters like SoulSync: albums, EPs, singles, live, compilations, featured ("Appears on": search3 songs crediting the artist on other artists' albums)
 - [ ] Check "Appears on" against the real library (test server has no features); search3 caps at 500 songs, so very prolific artists may miss some
 - [x] Track-variant filters: skip live / instrumental / remix / acoustic / demo / karaoke versions (title patterns) when shuffling and in autoplay; Settings → Playback on both apps; never empties a queue
-- [ ] Variant filters on artist/album pages too (hide or dim versions), if wanted
+- [x] Versions on album pages and artist popular songs: Settings → Playback → Show / Dim / Hide for the versions skipped when shuffling (Mac: segmented picker). Hide leaves a "N versions hidden · Show" line; albums made only of them (live albums) always show everything; Play and Shuffle use what's shown
+- [ ] **Check:** pick Live, set Dim then Hide, open a studio album with a live bonus track and an artist with live songs in Popular (Android and Mac)
+- [x] Medium-width screens (600–840 dp: small tablets, unfolded foldables, split screen) use the frosted side rail instead of the bottom tab bar; 840 dp and wider keep the sidebar layout
+- [ ] **Check:** split screen on the phone (or a tablet) shows the rail
+- [x] Spotify-style search history: artists, albums, songs and playlists opened or played from search results are kept (newest first, up to 20, shared core `SearchHistory`). Tapping one opens it again (songs play) and moves it to the top; ✕ removes one, "Clear" removes all
+- [x] Search history shared between devices through a hidden "Groove · Search history" playlist (comment holds the list; hidden like the Continuity mailboxes). Opens, removals and clears carry timestamps and merge, so a removal on one device doesn't come back from another. Pulled when search opens and at startup, pushed 2 s after a change
+- [x] Android Search tab: from another tab an empty search opens with the keyboard; from a page opened in search it goes back to the results without the keyboard; on the results, tapping Search again clears the search, opens the keyboard and shows the history
+- [x] Mac: Back while the search field was focused left the cursor in it; Back now behaves like Esc
+- [x] Mac search works like Spotify's: clicking into the field opens a dropdown (recent searches before typing, the top artists, songs, albums and playlists while typing, arrow keys to move); Enter or "Show all results" opens the full results page; opening something from it keeps the results behind, so Back returns to them; Esc or a click outside closes the dropdown. On the results page itself, typing updates the page live and the dropdown only shows recent searches (empty field)
+- [ ] **Check:** search history on Android and Mac: open an artist, play a song, reopen from the list, remove one, clear; the same list shows on the other device after opening search there
+- [ ] **Check:** Android Search tab taps (Home → Search → artist → Search → Search) and the Mac dropdown (type, arrows, Enter, Back, Esc, click outside)
 - [x] Shuffle / repeat (Spotify-style: current song stays, the rest is shuffled; turning it off restores the order; repeat off/all/one; saved across launches; follows the session across devices and works as a remote control; Mac menu ⌃⌘S / ⌃⌘R)
 - [x] Shuffle / repeat buttons in the Android notification (media button preferences + player shuffle/repeat state; icons follow the mode)
 - [ ] Check the notification shuffle/repeat buttons by hand (phone was dozing; custom actions confirmed in `dumpsys media_session`)

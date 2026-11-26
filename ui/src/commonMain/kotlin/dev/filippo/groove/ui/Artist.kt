@@ -106,11 +106,13 @@ private fun ArtistPage(artist: ArtistDetail) {
                 }
             }
         }
-        (popular as? Load.Ok)?.value?.takeIf { it.isNotEmpty() }?.let { songs ->
+        (popular as? Load.Ok)?.value?.takeIf { it.isNotEmpty() }?.let { all ->
             item {
+                val variants = rememberVariantView(all)
+                val songs = variants.songs
                 Column(Modifier.padding(horizontal = Metrics.page - 6.dp)) {
                     SectionHeader("Popular", Modifier.padding(start = 6.dp), size = 22.sp)
-                    TrackCard(songs.take(5), RowStyle.Artwork, p.accent, Modifier.padding(top = 14.dp), albumArtist = artist.name) { i ->
+                    TrackCard(songs.take(5), RowStyle.Artwork, p.accent, Modifier.padding(top = 14.dp), albumArtist = artist.name, variants = variants) { i ->
                         app.core.playSongs(songs, i)
                     }
                 }

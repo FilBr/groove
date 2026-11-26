@@ -44,13 +44,15 @@ fun AlbumScreen(id: String) {
         client.album(id).also { downloads.syncAlbum(it) }
     }
     Loaded(album) { a ->
+        val variants = rememberVariantView(a.song)
         CollectionPage(
             kicker = "Album" + (a.year?.let { " · $it" } ?: ""),
             title = a.name,
             artist = a.artist,
             onArtist = a.artistId?.let { { app.navigate(Screen.Artist(it)) } },
             coverArt = a.coverArt,
-            songs = a.song,
+            songs = variants.songs,
+            variants = variants,
             style = RowStyle.Numbered,
             rating = a.id to (a.userRating ?: 0),
             download = a.id to { downloads.saveAlbum(a) },
@@ -84,6 +86,7 @@ fun PlaylistScreen(id: String) {
 private fun CollectionPage(
     kicker: String, title: String, artist: String?, onArtist: (() -> Unit)?, coverArt: String?, songs: List<Song>, style: RowStyle,
     rating: Pair<String, Int>? = null,
+    variants: VariantView? = null,
     onRemove: ((Int) -> Unit)? = null,
     onReorder: ((List<Song>) -> Unit)? = null,
     /** Collection id and how to save it offline. */
@@ -166,7 +169,7 @@ private fun CollectionPage(
         item {
             if (songs.isEmpty()) EmptyState("Nothing here yet")
             else if (editing) ReorderCard(entries, style, p.accent, Modifier.padding(horizontal = Metrics.page - 6.dp))
-            else TrackCard(songs, style, p.accent, Modifier.padding(horizontal = Metrics.page - 6.dp), albumArtist = artist, onRemove = onRemove) { i ->
+            else TrackCard(songs, style, p.accent, Modifier.padding(horizontal = Metrics.page - 6.dp), albumArtist = artist, onRemove = onRemove, variants = variants) { i ->
                 app.core.playSongs(songs, i)
             }
         }

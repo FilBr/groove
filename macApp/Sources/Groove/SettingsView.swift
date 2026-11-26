@@ -41,6 +41,7 @@ private struct AccountSettings: View {
 private struct PlaybackSettings: View {
     @Environment(AppModel.self) private var model
     @State private var skipped: Set<String> = []
+    @State private var display = VariantDisplay.show
 
     var body: some View {
         Form {
@@ -50,6 +51,7 @@ private struct PlaybackSettings: View {
                         get: { skipped.contains(v.name) },
                         set: { on in
                             model.core.setVariantSkipped(variant: v, skipped: on)
+                            model.variantsChanged()
                             load()
                         }
                     ))
@@ -61,6 +63,25 @@ private struct PlaybackSettings: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Picker("These versions", selection: Binding(
+                    get: { display },
+                    set: { d in
+                        model.core.variantDisplay = d
+                        model.variantsChanged()
+                        display = d
+                    }
+                )) {
+                    ForEach(VariantDisplay.entries, id: \.name) { d in Text(d.label).tag(d) }
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                Text("On album pages and popular songs")
+            } footer: {
+                Text("Albums made only of these versions, like live albums, always show everything.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .scrollDisabled(true)
@@ -68,7 +89,10 @@ private struct PlaybackSettings: View {
         .onAppear(perform: load)
     }
 
-    private func load() { skipped = Set(model.core.skippedVariants.map(\.name)) }
+    private func load() {
+        skipped = Set(model.core.skippedVariants.map(\.name))
+        display = model.core.variantDisplay
+    }
 }
 
 private struct StorageSettings: View {

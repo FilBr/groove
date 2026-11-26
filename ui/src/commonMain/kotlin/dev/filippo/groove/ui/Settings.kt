@@ -48,6 +48,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.Composable
 import dev.filippo.groove.player.TrackVariant
+import dev.filippo.groove.player.VariantDisplay
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -247,7 +248,7 @@ fun SettingsPageScreen(section: SettingsSection) {
             SettingsSection.Server -> listOf({ ServerCard() })
             SettingsSection.HomeNetwork -> listOf({ HomeWifiCard() }, { NavidromeLocalCard() }, { HomeAssistantLocalCard() })
             SettingsSection.Speakers -> listOf({ HomeAssistantCard() }, { SpeakersFoundCard() })
-            SettingsSection.Playback -> listOf({ PlaybackCard() })
+            SettingsSection.Playback -> listOf({ PlaybackCard() }, { VariantDisplayCard() })
             SettingsSection.Storage -> listOf({ DownloadsCard() }, { StorageCard() })
             SettingsSection.Devices -> listOf({ DevicesCard() })
             SettingsSection.SoulSync -> listOf({ SoulSyncCard() })
@@ -400,6 +401,7 @@ private fun SpeakersFoundCard() {
 @Composable
 private fun PlaybackCard() {
     val core = LocalApp.current.core
+    val app = LocalApp.current
     var skipped by remember { mutableStateOf(core.skippedVariants) }
     SettingsCard("Shuffle & autoplay", "Skip versions", "Leave these versions out when shuffling and when autoplay picks similar songs. Recognised from the title, e.g. \"(Live)\".") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -407,6 +409,25 @@ private fun PlaybackCard() {
                 FilterChip(v.label, v in skipped) {
                     core.setVariantSkipped(v, v !in skipped)
                     skipped = core.skippedVariants
+                    app.variantRevision++
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VariantDisplayCard() {
+    val app = LocalApp.current
+    val core = app.core
+    var display by remember { mutableStateOf(core.variantDisplay) }
+    SettingsCard("Albums & artists", "On album pages", "How album pages and an artist's popular songs show the versions above. Albums made only of them, like live albums, always show everything.") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            VariantDisplay.entries.forEach { d ->
+                FilterChip(d.label, d == display) {
+                    core.variantDisplay = d
+                    display = d
+                    app.variantRevision++
                 }
             }
         }

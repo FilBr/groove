@@ -73,12 +73,16 @@ import dev.filippo.groove.subsonic.Album
 import dev.filippo.groove.subsonic.Artist
 import dev.filippo.groove.subsonic.Playlist
 import dev.filippo.groove.subsonic.Song
+import dev.filippo.groove.search.SearchHistory
+import dev.filippo.groove.player.VariantDisplay
 import dev.filippo.groove.subsonic.SubsonicClient
 import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
 
 val LocalApp = compositionLocalOf<AppState> { error("No AppState") }
 val LocalClient = compositionLocalOf<SubsonicClient> { error("No client") }
+/** Set under search results: tiles opened there go into the recent searches. */
+val LocalSearchHistory = compositionLocalOf<SearchHistory?> { null }
 
 expect fun hourOfDay(): Int
 expect fun todayLabel(): String
@@ -143,7 +147,8 @@ fun rememberCoverPalette(coverArt: String?): Palette? {
 @Composable
 fun AlbumTile(album: Album, modifier: Modifier = Modifier, subtitle: String? = album.artist) {
     val app = LocalApp.current
-    Column(modifier.tap { app.navigate(Screen.Album(album.id)) }) {
+    val history = LocalSearchHistory.current
+    Column(modifier.tap { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }) {
         Cover(album.coverArt, Modifier.fillMaxWidth().shadow(10.dp, RoundedCornerShape(10.dp)), corner = 10.dp)
         Spacer(Modifier.height(10.dp))
         Text(album.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -156,7 +161,8 @@ fun AlbumTile(album: Album, modifier: Modifier = Modifier, subtitle: String? = a
 @Composable
 fun ArtistTile(artist: Artist, modifier: Modifier = Modifier) {
     val app = LocalApp.current
-    Column(modifier.tap { app.navigate(Screen.Artist(artist.id)) }, horizontalAlignment = Alignment.CenterHorizontally) {
+    val history = LocalSearchHistory.current
+    Column(modifier.tap { history?.addArtist(artist); app.navigate(Screen.Artist(artist.id)) }, horizontalAlignment = Alignment.CenterHorizontally) {
         Cover(artist.coverArt, Modifier.fillMaxWidth(), corner = 999.dp)
         Spacer(Modifier.height(10.dp))
         Text(artist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -167,7 +173,8 @@ fun ArtistTile(artist: Artist, modifier: Modifier = Modifier) {
 @Composable
 fun PlaylistTile(playlist: Playlist, modifier: Modifier = Modifier) {
     val app = LocalApp.current
-    Column(modifier.tap { app.navigate(Screen.Playlist(playlist.id)) }) {
+    val history = LocalSearchHistory.current
+    Column(modifier.tap { history?.addPlaylist(playlist); app.navigate(Screen.Playlist(playlist.id)) }) {
         Cover(playlist.coverArt, Modifier.fillMaxWidth(), corner = 10.dp)
         Spacer(Modifier.height(10.dp))
         Text(playlist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -331,13 +338,41 @@ fun RatingStars(rating: Int, accent: Color, modifier: Modifier = Modifier, onSet
     }
 }
 
+/** What an album or artist track list shows once skipped versions are dimmed or hidden (Settings → Playback). */
+class VariantView(val songs: List<Song>, val dimmed: Set<String>, val footer: String?, val toggle: () -> Unit)
+
+@Composable
+fun rememberVariantView(songs: List<Song>): VariantView {
+    val app = LocalApp.current
+    var reveal by remember(songs) { mutableStateOf(false) }
+    val revision = app.variantRevision
+    val (ids, hide) = remember(songs, revision) { app.core.variantIds(songs) to (app.core.variantDisplay == VariantDisplay.HIDE) }
+    val count = plural(ids.size, "version")
+    return when {
+        ids.isEmpty() -> VariantView(songs, emptySet(), null) {}
+        hide && !reveal -> VariantView(songs.filter { it.id !in ids }, emptySet(), "$count hidden · Show") { reveal = true }
+        hide -> VariantView(songs, ids, "Hide $count") { reveal = false }
+        else -> VariantView(songs, ids, null) {}
+    }
+}
+
 /** Glass card holding a list of tracks separated by hairlines. */
 @Composable
-fun TrackCard(songs: List<Song>, style: RowStyle, accent: Color, modifier: Modifier = Modifier, albumArtist: String? = null, onRemove: ((Int) -> Unit)? = null, onPlay: (Int) -> Unit) {
+fun TrackCard(songs: List<Song>, style: RowStyle, accent: Color, modifier: Modifier = Modifier, albumArtist: String? = null, onRemove: ((Int) -> Unit)? = null, variants: VariantView? = null, onPlay: (Int) -> Unit) {
     Column(modifier.fillMaxWidth().glassCard(radius = 20.dp).padding(6.dp)) {
         songs.forEachIndexed { i, song ->
             if (i > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Ink.hairline))
-            TrackRow(song, i, style, accent, { onPlay(i) }, showArtist = albumArtist == null || song.artist != albumArtist, onRemove = onRemove?.let { { it(i) } })
+            Box(Modifier.alpha(if (variants != null && song.id in variants.dimmed) 0.4f else 1f)) {
+                TrackRow(song, i, style, accent, { onPlay(i) }, showArtist = albumArtist == null || song.artist != albumArtist, onRemove = onRemove?.let { { it(i) } })
+            }
+        }
+        variants?.footer?.let { label ->
+            Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Ink.hairline))
+            Text(
+                label,
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { variants.toggle() }.padding(horizontal = 12.dp, vertical = 12.dp),
+                style = body(13.sp, FontWeight.Medium, Ink.secondary),
+            )
         }
     }
 }

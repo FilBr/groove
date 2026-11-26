@@ -214,6 +214,9 @@ struct TopBar: View {
     let back: () -> Void
     @Binding var query: String
     var focus: FocusState<Bool>.Binding
+    var cancel: () -> Void = {}
+    var submit: () -> Void = {}
+    var move: (Int) -> Void = { _ in }
 
     var body: some View {
         ZStack {
@@ -224,7 +227,7 @@ struct TopBar: View {
                 }
                 Spacer()
             }
-            SearchField(query: $query, focus: focus)
+            SearchField(query: $query, focus: focus, cancel: cancel, submit: submit, move: move)
                 .padding(.horizontal, 44)
         }
         .padding(.leading, leadingInset)
@@ -239,6 +242,9 @@ struct TopBar: View {
 private struct SearchField: View {
     @Binding var query: String
     var focus: FocusState<Bool>.Binding
+    let cancel: () -> Void
+    let submit: () -> Void
+    let move: (Int) -> Void
 
     var body: some View {
         let focused = focus.wrappedValue
@@ -251,12 +257,12 @@ private struct SearchField: View {
                 .font(.system(size: 13))
                 .focused(focus)
                 .autocorrectionDisabled()
-                .onExitCommand {
-                    query = ""
-                    focus.wrappedValue = false
-                }
+                .onSubmit(submit)
+                .onKeyPress(.downArrow) { move(1); return .handled }
+                .onKeyPress(.upArrow) { move(-1); return .handled }
+                .onExitCommand(perform: cancel)
             if !query.isEmpty {
-                Button { query = "" } label: {
+                Button { query = ""; focus.wrappedValue = true } label: {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 12))
                 }
                 .buttonStyle(.plain)

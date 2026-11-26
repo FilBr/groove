@@ -68,6 +68,7 @@ extension View {
 struct AlbumTile: View {
     @Environment(AppModel.self) private var model
     @Environment(\.router) private var router
+    @Environment(\.searchHistory) private var searchHistory
     let album: Album
     var subtitle: String? = nil
     /// Passed in by grids that track the pointer once for all tiles; nil tracks it per tile.
@@ -93,7 +94,7 @@ struct AlbumTile: View {
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .onTapGesture { router.open(.album(album.id)) }
+        .onTapGesture { searchHistory?.addAlbum(album: album); router.open(.album(album.id)) }
         .contextMenu {
             Button("Play") { model.playAlbum(album.id) }
             ShareMenu(item: ShareItem(title: album.name, artist: album.artist ?? "", album: true))
@@ -129,6 +130,7 @@ struct AlbumTileSkeleton: View {
 
 struct ArtistTile: View {
     @Environment(\.router) private var router
+    @Environment(\.searchHistory) private var searchHistory
     let artist: Artist
     var hovered: Bool? = nil
     @State private var ownHover = false
@@ -146,7 +148,7 @@ struct ArtistTile: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .onTapGesture { router.open(.artist(artist.id)) }
+        .onTapGesture { searchHistory?.addArtist(artist: artist); router.open(.artist(artist.id)) }
         .animation(.easeOut(duration: 0.18), value: hover)
         if hovered == nil { tile.onHover { ownHover = $0 } } else { tile }
     }
@@ -500,6 +502,7 @@ struct PlaylistsView: View {
 
 struct PlaylistTile: View {
     @Environment(\.router) private var router
+    @Environment(\.searchHistory) private var searchHistory
     let playlist: Playlist
     var hovered: Bool? = nil
     @State private var ownHover = false
@@ -517,7 +520,7 @@ struct PlaylistTile: View {
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .onTapGesture { router.open(.playlist(playlist.id)) }
+        .onTapGesture { searchHistory?.addPlaylist(playlist: playlist); router.open(.playlist(playlist.id)) }
         .animation(.easeOut(duration: 0.18), value: hover)
         if hovered == nil { tile.onHover { ownHover = $0 } } else { tile }
     }
@@ -622,4 +625,6 @@ final class Router {
 
 extension EnvironmentValues {
     @Entry var router = Router()
+    /// Set under search results: what's opened there goes into the recent searches.
+    @Entry var searchHistory: SearchHistory? = nil
 }

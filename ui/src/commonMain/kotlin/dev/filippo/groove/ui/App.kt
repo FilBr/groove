@@ -105,8 +105,10 @@ fun App(app: AppState) {
                         BoxWithConstraints(Modifier.fillMaxSize()) {
                             when {
                                 // A phone on its side: too short for the wide layout's player bar and side panel.
-                                maxWidth > maxHeight && maxHeight < 560.dp -> LandscapeLayout(app, haze)
+                                maxWidth > maxHeight && maxHeight < 560.dp -> RailLayout(app, haze)
                                 maxWidth >= 840.dp -> WideLayout(app)
+                                // Small tablets, unfolded foldables and split screen.
+                                maxWidth >= 600.dp -> RailLayout(app, haze)
                                 else -> PhoneLayout(app, haze)
                             }
                             MessageToast(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
@@ -195,9 +197,9 @@ private fun PhoneLayout(app: AppState, haze: HazeState) {
     }
 }
 
-/** Phone in landscape: a frosted rail of tabs on the side, the mini player under the content, side-by-side now playing. */
+/** Phone in landscape or a medium-width screen: a frosted rail of tabs on the side, the mini player under the content. */
 @Composable
-private fun LandscapeLayout(app: AppState, haze: HazeState) {
+private fun RailLayout(app: AppState, haze: HazeState) {
     val now by app.core.nowPlaying.collectAsState()
     val hasSong = now.current != null
     val top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()

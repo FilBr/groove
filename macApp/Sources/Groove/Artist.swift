@@ -47,6 +47,7 @@ private struct ArtistPage: View {
     @State private var songs: [Song]?
     @State private var popular: [Song] = []
     @State private var showAllPopular = false
+    @State private var revealVariants = false
     @State private var filter: ReleaseKind = .all
     @State private var appearsOn: [Album] = []
     @State private var palette: Palette?
@@ -97,10 +98,14 @@ private struct ArtistPage: View {
         if !popular.isEmpty {
             VStack(alignment: .leading, spacing: 16) {
                 SectionHeader(title: "Popular")
-                TrackList(songs: Array(popular.prefix(showAllPopular ? 10 : 5)), style: .withArtwork, sources: false, showsArtist: false)
+                let variants = VariantFilter(popular, model: model, reveal: revealVariants)
+                TrackList(songs: Array(variants.songs.prefix(showAllPopular ? 10 : 5)), style: .withArtwork, sources: false, showsArtist: false, dimmed: variants.dimmed)
                     .padding(10)
                     .glassCard()
-                if popular.count > 5 {
+                if let footer = variants.footer {
+                    VariantToggle(label: footer) { withAnimation(.snappy(duration: 0.3)) { revealVariants.toggle() } }
+                }
+                if variants.songs.count > 5 {
                     Button { withAnimation(.snappy(duration: 0.3)) { showAllPopular.toggle() } } label: {
                         Kicker(text: showAllPopular ? "Show less" : "Show more", size: 9).foregroundStyle(.secondary)
                     }

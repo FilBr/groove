@@ -168,9 +168,16 @@ data class Playlist(
 ) {
     /** Hidden playlists Groove uses as a per-device mailbox for Continuity. */
     val isContinuity: Boolean get() = comment?.startsWith(CONTINUITY_MARKER) == true
+
+    /** The hidden playlist that carries the search history between devices. */
+    val isSearchHistory: Boolean get() = comment?.startsWith(SEARCH_HISTORY_MARKER) == true
+
+    /** Groove's own bookkeeping playlists, left out of playlist lists. */
+    val isHidden: Boolean get() = isContinuity || isSearchHistory
 }
 
 internal const val CONTINUITY_MARKER = "NAVI-CONTINUITY:"
+internal const val SEARCH_HISTORY_MARKER = "GROOVE-SEARCH:"
 
 @Serializable
 data class PlaylistDetail(

@@ -122,7 +122,7 @@ class SubsonicClient(
 
     fun cachedArtist(id: String): ArtistDetail? = peek("getArtist", mapOf("id" to id))?.artist
 
-    fun cachedPlaylists(): List<Playlist>? = peek("getPlaylists")?.playlists?.playlist?.filterNot { it.isContinuity }
+    fun cachedPlaylists(): List<Playlist>? = peek("getPlaylists")?.playlists?.playlist?.filterNot { it.isHidden }
 
     fun cachedPlaylist(id: String): PlaylistDetail? = peek("getPlaylist", mapOf("id" to id))?.playlist
 
@@ -168,7 +168,7 @@ class SubsonicClient(
             .sortedByDescending { it.year ?: 0 }
 
     @Throws(Exception::class)
-    suspend fun playlists(): List<Playlist> = call("getPlaylists", cached = true).playlists?.playlist.orEmpty().filterNot { it.isContinuity }
+    suspend fun playlists(): List<Playlist> = call("getPlaylists", cached = true).playlists?.playlist.orEmpty().filterNot { it.isHidden }
 
     /** Every playlist including Continuity mailboxes, never cached. */
     internal suspend fun allPlaylists(): List<Playlist> = call("getPlaylists").playlists?.playlist.orEmpty()

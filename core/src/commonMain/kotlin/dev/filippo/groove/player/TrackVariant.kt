@@ -23,6 +23,13 @@ enum class TrackVariant(val label: String, private val words: String) {
     }
 }
 
+/** How album pages and artist top songs show the versions skipped when shuffling. */
+enum class VariantDisplay(val label: String) {
+    SHOW("Show"),
+    DIM("Dim"),
+    HIDE("Hide"),
+}
+
 /** Songs that aren't one of [excluded]; returns everything when nothing would be left. */
 fun List<Song>.withoutVariants(excluded: Set<TrackVariant>): List<Song> {
     if (excluded.isEmpty()) return this
