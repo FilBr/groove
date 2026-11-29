@@ -59,7 +59,7 @@ jobs:
           cd mpv
           export PKG_CONFIG_PATH=/opt/audio/lib/pkgconfig
           meson setup build --buildtype=release -Dauto_features=disabled -Dprefer_static=true \
-            -Dlibmpv=true -Dcplayer=false -Ddefault_library=shared -Dwasapi=enabled \
+            -Dlibmpv=true -Dcplayer=false -Ddefault_library=shared -Dwasapi=enabled -Dwin32-threads=enabled \
             -Dgl=disabled -Dgbm=disabled -Dlua=disabled -Dgpl=false -Dbuild-date=false \
             -Dc_link_args='-static -s'
           ninja -C build
