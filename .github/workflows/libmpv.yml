@@ -1,0 +1,89 @@
+name: Audio-only libmpv
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  MPV: v0.42.0
+  FFMPEG: n9.1
+  LIBPLACEBO: v7.387.0
+  TAG: libmpv-audio-0.42.0
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git make diffutils
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-nasm mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-libass
+
+      - name: FFmpeg (audio decoders, audio containers, HTTPS via Schannel)
+        run: |
+          git clone --depth 1 --branch $FFMPEG https://github.com/FFmpeg/FFmpeg.git ffmpeg
+          cd ffmpeg
+          ./configure --prefix=/opt/audio --enable-static --disable-shared --disable-programs --disable-doc \
+            --disable-everything --disable-autodetect --disable-avdevice --enable-w32threads --enable-schannel \
+            --enable-protocol=file,http,https,tcp,tls,crypto,data \
+            --enable-demuxer=flac,mp3,mov,ogg,matroska,wav,aiff,asf,ape,wv,dsf,aac,tta,w64,caf,mpc,mpc8,ac3,eac3 \
+            --enable-decoder='flac,mp3,mp3float,mp2,mp2float,aac,aac_fixed,aac_latm,alac,vorbis,opus,wmav1,wmav2,wmapro,wmalossless,ape,wavpack,tta,dsd_*,ac3,eac3,mpc7,mpc8,pcm_*' \
+            --enable-parser=flac,mpegaudio,aac,aac_latm,opus,vorbis,ac3 \
+            --enable-filter=aresample,aformat,anull,abuffer,abuffersink,volume,atempo,format,null,buffer,buffersink
+          make -j$(nproc) && make install
+
+      - name: libplacebo (no GPU backends)
+        run: |
+          git clone --depth 1 --branch $LIBPLACEBO --recurse-submodules https://code.videolan.org/videolan/libplacebo.git
+          cd libplacebo
+          meson setup build --prefix=/opt/audio --buildtype=release -Ddefault_library=static \
+            -Dvulkan=disabled -Dopengl=disabled -Dd3d11=disabled -Dglslang=disabled -Dshaderc=disabled \
+            -Dlcms=disabled -Ddovi=disabled -Dlibdovi=disabled -Dxxhash=disabled -Dunwind=disabled \
+            -Ddemos=false -Dtests=false
+          ninja -C build install
+
+      - name: libmpv
+        run: |
+          git clone --depth 1 --branch $MPV https://github.com/mpv-player/mpv.git
+          cd mpv
+          export PKG_CONFIG_PATH=/opt/audio/lib/pkgconfig
+          meson setup build --buildtype=release -Dauto_features=disabled -Dprefer_static=true \
+            -Dlibmpv=true -Dcplayer=false -Ddefault_library=shared -Dwasapi=enabled \
+            -Dc_link_args='-static -s'
+          ninja -C build
+          mkdir -p ../out && cp build/libmpv-2.dll ../out/
+          ls -l ../out
+
+      - name: Only system DLLs
+        run: |
+          objdump -p out/libmpv-2.dll | grep "DLL Name" | tee deps.txt
+          ! grep -iE "DLL Name: (lib|av|sw|ass|placebo)" deps.txt
+
+      - name: Smoke test
+        run: |
+          pacman -S --noconfirm mingw-w64-ucrt-x86_64-ffmpeg >/dev/null
+          mkdir -p t
+          for spec in "flac:flac" "mp3:libmp3lame" "m4a:aac" "alac.m4a:alac" "ogg:libvorbis" "opus:libopus" "wav:pcm_s16le"; do
+            ffmpeg -loglevel error -y -f lavfi -i sine=frequency=440:duration=2 -c:a "${spec#*:}" "t/test.${spec%%:*}"
+          done
+          python .github/scripts/mpv_smoke.py out/libmpv-2.dll t/* https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg
+
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --latest=false \
+            --title "Audio-only libmpv ${MPV#v}" --notes "libmpv $MPV, FFmpeg $FFMPEG (audio decoders only), libplacebo $LIBPLACEBO; bundled in the Windows installer. Built by the libmpv workflow."
+          gh release upload "$TAG" out/libmpv-2.dll --clobber
