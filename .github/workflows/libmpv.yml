@@ -60,6 +60,7 @@ jobs:
           export PKG_CONFIG_PATH=/opt/audio/lib/pkgconfig
           meson setup build --buildtype=release -Dauto_features=disabled -Dprefer_static=true \
             -Dlibmpv=true -Dcplayer=false -Ddefault_library=shared -Dwasapi=enabled \
+            -Dgl=disabled -Dgbm=disabled -Dlua=disabled -Dgpl=false -Dbuild-date=false \
             -Dc_link_args='-static -s'
           ninja -C build
           mkdir -p ../out && cp build/libmpv-2.dll ../out/
