@@ -74,7 +74,14 @@ data class AlbumDetail(
     /** MusicBrainz release id. */
     val musicBrainzId: String? = null,
     val userRating: Int? = null,
-)
+    /** OpenSubsonic: names of individual discs ("Bonus Disc"). */
+    val discTitles: List<DiscTitle> = emptyList(),
+) {
+    fun discTitle(disc: Int): String? = discTitles.firstOrNull { it.disc == disc }?.title?.takeIf { it.isNotBlank() }
+}
+
+@Serializable
+data class DiscTitle(val disc: Int, val title: String = "")
 
 @Serializable
 data class Song(

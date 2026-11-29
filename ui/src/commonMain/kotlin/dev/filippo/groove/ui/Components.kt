@@ -377,13 +377,31 @@ fun rememberVariantView(songs: List<Song>): VariantView {
     }
 }
 
-/** Glass card holding a list of tracks separated by hairlines. */
+/** "Disc 2 · Bonus" label above each disc's tracks on multi-disc albums. */
 @Composable
-fun TrackCard(songs: List<Song>, style: RowStyle, accent: Color, modifier: Modifier = Modifier, albumArtist: String? = null, onRemove: ((Int) -> Unit)? = null, variants: VariantView? = null, onPlay: (Int) -> Unit) {
+fun DiscHeader(disc: Int, title: String?, first: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = if (first) 10.dp else 22.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Default.Album, null, Modifier.size(16.dp), tint = Ink.secondary)
+        Text(
+            listOfNotNull("Disc $disc", title).joinToString(" · "), Modifier.padding(start = 8.dp),
+            style = body(13.sp, FontWeight.SemiBold, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Disc numbers of a track list, or null when everything is on one disc. */
+fun <T> discsOf(items: List<T>, disc: (T) -> Int?): List<Int>? = items.map { disc(it) ?: 1 }.takeIf { it.distinct().size > 1 }
+
+/** Glass card holding a list of tracks separated by hairlines; [discTitle] adds disc headers to multi-disc albums. */
+@Composable
+fun TrackCard(songs: List<Song>, style: RowStyle, accent: Color, modifier: Modifier = Modifier, albumArtist: String? = null, onRemove: ((Int) -> Unit)? = null, variants: VariantView? = null, discTitle: ((Int) -> String?)? = null, onPlay: (Int) -> Unit) {
     val app = LocalApp.current
+    val discs = if (discTitle != null) discsOf(songs) { it.discNumber } else null
     Column(modifier.fillMaxWidth().glassCard(radius = 20.dp).padding(6.dp)) {
         songs.forEachIndexed { i, song ->
-            if (i > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Ink.hairline))
+            val disc = discs?.get(i)
+            if (disc != null && (i == 0 || discs[i - 1] != disc)) DiscHeader(disc, discTitle?.invoke(disc), i == 0)
+            else if (i > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Ink.hairline))
             Box(Modifier.alpha(if (variants != null && song.id in variants.dimmed) 0.4f else 1f)) {
                 TrackRow(song, i, style, accent, { if (app.prefs.tapPlaysOnlySong) app.core.playSongs(listOf(song)) else onPlay(i) }, showArtist = albumArtist == null || song.artist != albumArtist, onRemove = onRemove?.let { { it(i) } })
             }

@@ -307,9 +307,14 @@ struct RemoteTrackList: View {
     var owned: Set<String> = []
 
     var body: some View {
+        let discs = artwork ? nil : discNumbers(tracks.map { Int($0.disc) })
         LazyVStack(spacing: 0) {
             ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
-                if i > 0 { Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.horizontal, 10) }
+                if let discs, i == 0 || discs[i - 1] != discs[i] {
+                    DiscHeader(disc: discs[i], title: nil, first: i == 0)
+                } else if i > 0 {
+                    Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.horizontal, 10)
+                }
                 RemoteTrackRow(track: track, index: i, album: album, artwork: artwork, albumArtist: albumArtist,
                                owned: owned.contains(track.id))
             }

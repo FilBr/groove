@@ -22,6 +22,8 @@ struct TrackList: View {
     var remove: (([Int]) -> Void)?
     /// Set on playlist pages: moves the entries at the given positions to an insertion point (0...count).
     var move: (([Int], Int) -> Void)?
+    /// Set on album pages: adds disc headers when the album spans several discs.
+    var discTitle: ((Int) -> String?)?
     @State private var width: CGFloat = 0
     @State private var dragFrom: Int?
     @State private var dropAt: Int?
@@ -48,10 +50,15 @@ struct TrackList: View {
 
     var body: some View {
         let sources = sourceWidth
+        let discs = discTitle == nil ? nil : discNumbers(songs.map { $0.discNumber.map { Int($0.int32Value) } })
         LazyVStack(spacing: 0) {
             if columns != .none { TrackHeader(style: style, columns: columns, sourceWidth: sources) }
             ForEach(Array(songs.enumerated()), id: \.offset) { i, song in
-                if i > 0 { Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.horizontal, 10) }
+                if let discs, i == 0 || discs[i - 1] != discs[i] {
+                    DiscHeader(disc: discs[i], title: discTitle?(discs[i]), first: i == 0)
+                } else if i > 0 {
+                    Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.horizontal, 10)
+                }
                 TrackRow(
                     song: song, index: i, style: style, columns: columns, sourceWidth: sources, showsArtist: showsArtist,
                     hover: hovered == i, selected: selection.contains(i), compact: compact,
@@ -203,6 +210,31 @@ private enum TrackMetrics {
 
 private extension TrackStyle {
     func rowHeight(compact: Bool) -> CGFloat { compact ? (isArtwork ? 44 : 36) : (isArtwork ? 56 : 46) }
+}
+
+/// Disc number of each track, or nil when everything is on one disc.
+func discNumbers(_ discs: [Int?]) -> [Int]? {
+    let list = discs.map { $0 ?? 1 }
+    return Set(list).count > 1 ? list : nil
+}
+
+/// "Disc 2 · Bonus" label above each disc's tracks on multi-disc albums.
+struct DiscHeader: View {
+    let disc: Int
+    let title: String?
+    let first: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "opticaldisc").font(.system(size: 12))
+            Text(["Disc \(disc)", title].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            Spacer()
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10)
+        .padding(.top, first ? 8 : 20)
+        .padding(.bottom, 6)
+    }
 }
 
 private struct TrackHeader: View {
@@ -656,7 +688,8 @@ struct AlbumView: View {
                         download: .album(album)
                     )
                     let variants = VariantFilter(album.song, model: model, reveal: revealVariants)
-                    TrackList(songs: variants.songs, style: .numbered(albumArtist: album.artist), dimmed: variants.dimmed)
+                    TrackList(songs: variants.songs, style: .numbered(albumArtist: album.artist), dimmed: variants.dimmed,
+                              discTitle: { album.discTitle(disc: Int32($0)) })
                         .padding(10)
                         .glassCard()
                         .padding(.horizontal, Metrics.pagePadding)

@@ -251,6 +251,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
   - [ ] Crossfade between songs (not started; gapless already works on Android through media3)
 - [x] Windows: replace vlcj with a bundled libmpv engine (`libmpv-2.dll` in the installer, small JNA binding) so VLC needn't be installed; gapless via mpv's playlist prefetch
 - [x] Windows: trim the installer with a ProGuard release build (app jars 105 → 54 MB)
+- [x] Multi-disc albums: "Disc N" headers (with OpenSubsonic disc titles) on library album pages and SoulSync release pages (Android, Mac, Windows)
 - [ ] Windows: ReplayGain toggle (mpv `replaygain=track|album`)
 - [ ] **Check:** 0.1.1 msi on the Windows PC without VLC: plays, seeks, gapless album, next/prev, quit
 - [ ] Windows: audio-only libmpv build (shinchiro's dll is 122 MB with all video codecs; installer is 110 MB)

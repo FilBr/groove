@@ -56,6 +56,7 @@ fun AlbumScreen(id: String) {
             style = RowStyle.Numbered,
             rating = a.id to (a.userRating ?: 0),
             download = a.id to { downloads.saveAlbum(a) },
+            discTitle = a::discTitle,
             footer = { MissingTracks(a) },
         )
     }
@@ -91,6 +92,7 @@ private fun CollectionPage(
     onReorder: ((List<Song>) -> Unit)? = null,
     /** Collection id and how to save it offline. */
     download: Pair<String, () -> Unit>? = null,
+    discTitle: ((Int) -> String?)? = null,
     footer: (@Composable () -> Unit)? = null,
 ) {
     val app = LocalApp.current
@@ -169,7 +171,7 @@ private fun CollectionPage(
         item {
             if (songs.isEmpty()) EmptyState("Nothing here yet")
             else if (editing) ReorderCard(entries, style, p.accent, Modifier.padding(horizontal = Metrics.page - 6.dp))
-            else TrackCard(songs, style, p.accent, Modifier.padding(horizontal = Metrics.page - 6.dp), albumArtist = artist, onRemove = onRemove, variants = variants) { i ->
+            else TrackCard(songs, style, p.accent, Modifier.padding(horizontal = Metrics.page - 6.dp), albumArtist = artist, onRemove = onRemove, variants = variants, discTitle = discTitle) { i ->
                 app.core.playSongs(songs, i)
             }
         }

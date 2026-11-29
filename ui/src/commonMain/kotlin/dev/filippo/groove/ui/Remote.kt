@@ -424,7 +424,10 @@ private fun RemoteAlbumPage(album: RemoteAlbum, tracks: List<RemoteTrack>) {
         }
         item {
             Column(Modifier.padding(horizontal = Metrics.page - 6.dp).glassCard(radius = 18.dp).padding(vertical = 6.dp)) {
+                val discs = discsOf(tracks) { it.disc }
                 tracks.forEachIndexed { i, t ->
+                    val disc = discs?.get(i)
+                    if (disc != null && (i == 0 || discs[i - 1] != disc)) DiscHeader(disc, null, i == 0)
                     val song = owned[t.id]
                     RequestRow(
                         title = t.title,
@@ -551,7 +554,10 @@ fun MissingTracks(album: AlbumDetail) {
 @Composable
 fun RemoteTrackCard(tracks: List<RemoteTrack>, modifier: Modifier = Modifier, album: RemoteAlbum? = null, albumArtist: String? = null, artwork: Boolean = false) {
     Column(modifier.glassCard(radius = 18.dp).padding(vertical = 6.dp)) {
+        val discs = if (artwork) null else discsOf(tracks) { it.disc }
         tracks.forEachIndexed { i, t ->
+            val disc = discs?.get(i)
+            if (disc != null && (i == 0 || discs[i - 1] != disc)) DiscHeader(disc, null, i == 0)
             RequestRow(
                 title = t.title,
                 subtitle = if (artwork) listOf(t.artist, t.albumTitle).filter { it.isNotEmpty() }.joinToString(" · ")
