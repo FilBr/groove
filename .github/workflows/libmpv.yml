@@ -58,6 +58,9 @@ jobs:
           git clone --depth 1 --branch $MPV https://github.com/mpv-player/mpv.git
           cd mpv
           export PKG_CONFIG_PATH=/opt/audio/lib/pkgconfig
+          # harfbuzz and graphite2 are C++; linked statically they need the C++ runtime too
+          sed -i '/^Libs.private:/ s/$/ -lstdc++/' /ucrt64/lib/pkgconfig/harfbuzz.pc /ucrt64/lib/pkgconfig/graphite2.pc
+          grep -q '^Libs.private:' /ucrt64/lib/pkgconfig/graphite2.pc || echo 'Libs.private: -lstdc++' >> /ucrt64/lib/pkgconfig/graphite2.pc
           meson setup build --buildtype=release -Dauto_features=disabled -Dprefer_static=true \
             -Dlibmpv=true -Dcplayer=false -Ddefault_library=shared -Dwasapi=enabled -Dwin32-threads=enabled \
             -Dgl=disabled -Dgbm=disabled -Dlua=disabled -Dgpl=false -Dbuild-date=false \
