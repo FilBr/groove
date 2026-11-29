@@ -1,0 +1,33 @@
+name: Windows installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the installer to
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  msi:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew.bat :desktopApp:packageMsi --console=plain
+      - name: Attach to release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          msi=$(ls desktopApp/build/compose/binaries/main/msi/*.msi)
+          cp "$msi" "Groove-${{ inputs.tag }}.msi"
+          gh release upload "${{ inputs.tag }}" "Groove-${{ inputs.tag }}.msi" --clobber

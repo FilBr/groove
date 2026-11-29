@@ -23,7 +23,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi)
             packageName = "Groove"
-            packageVersion = "1.0.0"
+            packageVersion = "0.1.0"
             modules("java.naming", "java.net.http", "jdk.unsupported")
             macOS {
                 bundleID = "dev.filippo.groove"
