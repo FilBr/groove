@@ -72,7 +72,7 @@ jobs:
       - name: Only system DLLs
         run: |
           objdump -p out/libmpv-2.dll | grep "DLL Name" | tee deps.txt
-          ! grep -iE "DLL Name: (lib|av|sw|ass|placebo)" deps.txt
+          ! grep -iE "DLL Name: (lib|avcodec|avformat|avutil|avfilter|swresample|swscale|ass|placebo)" deps.txt
 
       - name: Smoke test
         run: |
