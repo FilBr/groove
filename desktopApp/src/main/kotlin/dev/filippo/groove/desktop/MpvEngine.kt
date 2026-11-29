@@ -1,0 +1,250 @@
+package dev.filippo.groove.desktop
+
+import com.sun.jna.Pointer
+import dev.filippo.groove.player.AudioEngine
+import dev.filippo.groove.player.EngineItem
+import dev.filippo.groove.player.EngineListener
+import dev.filippo.groove.player.EngineState
+import dev.filippo.groove.player.RepeatMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * Plays the queue through libmpv. mpv's own playlist only ever holds the current song and the next one,
+ * so it can prefetch and play gaplessly; the queue itself stays here. All commands run on one thread.
+ */
+class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
+    private val mpv = Mpv.load()
+    private val handle: Pointer = mpv.mpv_create() ?: error("mpv_create failed")
+    private val thread = Executors.newSingleThreadExecutor { Thread(it, "mpv").apply { isDaemon = true } }
+    private val scope = CoroutineScope(SupervisorJob() + thread.asCoroutineDispatcher())
+
+    private var items: List<EngineItem> = emptyList()
+    private var repeat = RepeatMode.OFF
+    private var currentEntry = -1L
+    private var nextEntry = -1L
+    private var nextIndex = -1
+    private var nextUrl: String? = null
+    private var loaded = false
+    private var ended = false
+    private var paused = true
+    private var waiting = false
+    @Volatile private var running = true
+    private val events: Thread
+
+    private val _state = MutableStateFlow(EngineState())
+    override fun setListener(listener: EngineListener) {
+        scope.launch { _state.collect { listener.onStateChanged(it) } }
+    }
+
+    init {
+        mapOf(
+            "video" to "no", "audio-display" to "no", "idle" to "yes", "keep-open" to "no",
+            "terminal" to "no", "config" to "no", "load-scripts" to "no", "ytdl" to "no",
+            "input-default-bindings" to "no", "media-controls" to "no",
+            "gapless-audio" to "weak", "prefetch-playlist" to "yes", "cache" to "yes",
+            "audio-client-name" to "Groove",
+        ).plus(options).forEach { (k, v) -> mpv.mpv_set_option_string(handle, k, v) }
+        check(mpv.mpv_initialize(handle) >= 0) { "mpv_initialize failed" }
+        mpv.mpv_observe_property(handle, 1, "pause", Mpv.FORMAT_FLAG)
+        mpv.mpv_observe_property(handle, 2, "paused-for-cache", Mpv.FORMAT_FLAG)
+        events = Thread(::eventLoop, "mpv-events").apply { isDaemon = true; start() }
+        scope.launch {
+            while (true) {
+                delay(500)
+                if (_state.value.index >= 0 && loaded && !ended) {
+                    val position = property("time-pos")?.toDoubleOrNull()
+                    val duration = property("duration")?.toDoubleOrNull()
+                    _state.update {
+                        it.copy(
+                            positionMs = position?.let { p -> (p * 1000).toLong().coerceAtLeast(0) } ?: it.positionMs,
+                            durationMs = duration?.takeIf { d -> d > 0 }?.let { d -> (d * 1000).toLong() } ?: it.durationMs,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun eventLoop() {
+        while (running) {
+            val event = mpv.mpv_wait_event(handle, -1.0)
+            val id = event.getInt(0)
+            val data = event.getPointer(16)
+            when (id) {
+                Mpv.EVENT_SHUTDOWN -> return
+                Mpv.EVENT_START_FILE -> { val entry = data.getLong(0); scope.launch { started(entry) } }
+                Mpv.EVENT_FILE_LOADED -> scope.launch { loaded = true; publish() }
+                Mpv.EVENT_END_FILE -> {
+                    val reason = data.getInt(0)
+                    val entry = data.getLong(8)
+                    scope.launch { finished(entry, reason) }
+                }
+                Mpv.EVENT_PROPERTY_CHANGE -> {
+                    val name = data.getPointer(0).getString(0)
+                    val value = data.getInt(8) == Mpv.FORMAT_FLAG && data.getPointer(16)?.getInt(0) == 1
+                    scope.launch {
+                        when (name) {
+                            "pause" -> paused = value
+                            "paused-for-cache" -> waiting = value
+                        }
+                        publish()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun publish() {
+        _state.update { it.copy(playing = !paused && !ended && it.index >= 0, buffering = !ended && (!loaded || waiting)) }
+    }
+
+    private fun command(vararg args: String) = mpv.mpv_command(handle, arrayOf(*args, null))
+
+    private fun property(name: String): String? {
+        val p = mpv.mpv_get_property_string(handle, name) ?: return null
+        return try { p.getString(0) } finally { mpv.mpv_free(p) }
+    }
+
+    private fun entries(): List<Long> {
+        val count = property("playlist/count")?.toIntOrNull() ?: 0
+        return (0 until count).mapNotNull { property("playlist/$it/id")?.toLongOrNull() }
+    }
+
+    private fun remove(entry: Long) {
+        val i = entries().indexOf(entry)
+        if (i >= 0) command("playlist-remove", "$i")
+    }
+
+    private fun start(index: Int, positionMs: Long, play: Boolean) {
+        val item = items.getOrNull(index) ?: return
+        _state.value = EngineState(index = index, positionMs = positionMs, durationMs = item.durationMs, playing = false, buffering = true)
+        loaded = false
+        ended = false
+        nextEntry = -1
+        nextUrl = null
+        mpv.mpv_set_property_string(handle, "pause", if (play) "no" else "yes")
+        paused = !play
+        val options = if (positionMs > 0) "start=${positionMs / 1000.0}" else ""
+        command("loadfile", item.url, "replace", "-1", options)
+        currentEntry = entries().lastOrNull() ?: -1
+        queueNext()
+        publish()
+    }
+
+    /** Puts the song after the current one into mpv's playlist so it's prefetched and joined without a gap. */
+    private fun queueNext() {
+        val index = _state.value.index
+        if (index < 0 || ended) return
+        val wanted = when {
+            repeat == RepeatMode.ONE -> index
+            index + 1 < items.size -> index + 1
+            repeat == RepeatMode.ALL && items.isNotEmpty() -> 0
+            else -> -1
+        }
+        val url = items.getOrNull(wanted)?.url
+        if (nextEntry >= 0 && url == nextUrl && wanted == nextIndex) return
+        if (nextEntry >= 0) remove(nextEntry)
+        nextEntry = -1
+        nextIndex = wanted
+        nextUrl = url
+        if (url == null) return
+        command("loadfile", url, "append", "-1", "")
+        nextEntry = entries().lastOrNull()?.takeIf { it != currentEntry } ?: -1
+    }
+
+    private fun started(entry: Long) {
+        if (entry != nextEntry || nextIndex < 0) return
+        val item = items.getOrNull(nextIndex)
+        currentEntry = entry
+        nextEntry = -1
+        nextUrl = null
+        loaded = false
+        _state.update { it.copy(index = nextIndex, positionMs = 0, durationMs = item?.durationMs ?: 0) }
+        entries().filter { it != currentEntry }.forEach(::remove)
+        queueNext()
+        publish()
+    }
+
+    private fun finished(entry: Long, reason: Int) {
+        if (entry != currentEntry || nextEntry >= 0) return
+        if (reason != Mpv.END_EOF && reason != Mpv.END_ERROR) return
+        ended = true
+        _state.update { it.copy(positionMs = it.durationMs) }
+        publish()
+    }
+
+    override fun setQueue(items: List<EngineItem>, startIndex: Int, startPositionMs: Long, playWhenReady: Boolean) {
+        scope.launch {
+            this@MpvEngine.items = items
+            start(startIndex, startPositionMs, playWhenReady)
+        }
+    }
+
+    override fun play() {
+        scope.launch {
+            val s = _state.value
+            when {
+                s.index < 0 -> Unit
+                ended -> start(s.index, if (s.positionMs >= s.durationMs) 0 else s.positionMs, play = true)
+                else -> { mpv.mpv_set_property_string(handle, "pause", "no"); paused = false; publish() }
+            }
+        }
+    }
+
+    override fun pause() {
+        scope.launch { mpv.mpv_set_property_string(handle, "pause", "yes"); paused = true; publish() }
+    }
+
+    override fun seekTo(positionMs: Long) {
+        scope.launch {
+            val s = _state.value
+            when {
+                s.index < 0 -> Unit
+                ended || !loaded -> start(s.index, positionMs, play = !paused && !ended)
+                else -> command("seek", "${positionMs / 1000.0}", "absolute")
+            }
+            _state.update { it.copy(positionMs = positionMs) }
+        }
+    }
+
+    override fun skipTo(index: Int) { scope.launch { start(index, 0, play = true) } }
+
+    override fun addItems(items: List<EngineItem>) {
+        scope.launch {
+            val s = _state.value
+            this@MpvEngine.items = this@MpvEngine.items + items
+            if (ended && s.index + 1 < this@MpvEngine.items.size) start(s.index + 1, 0, play = true) else queueNext()
+        }
+    }
+
+    override fun replaceQueue(items: List<EngineItem>, index: Int) {
+        scope.launch {
+            this@MpvEngine.items = items
+            _state.update { it.copy(index = index) }
+            queueNext()
+        }
+    }
+
+    override fun setRepeat(mode: Int) { scope.launch { repeat = mode; queueNext() } }
+
+    fun release() {
+        running = false
+        scope.cancel()
+        thread.shutdown()
+        thread.awaitTermination(2, TimeUnit.SECONDS)
+        runCatching {
+            command("quit")
+            events.join(2_000)
+            mpv.mpv_terminate_destroy(handle)
+        }
+    }
+}

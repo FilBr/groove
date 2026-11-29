@@ -4,7 +4,7 @@ A personal music player for [Navidrome](https://www.navidrome.org) (or any OpenS
 
 - **macOS**: native SwiftUI app with an AVPlayer engine.
 - **Android**: Compose app with a media3/ExoPlayer engine and a media session (notification, lock screen, Bluetooth controls).
-- **Windows / desktop**: Compose Desktop app using VLC (vlcj) for playback.
+- **Windows / desktop**: Compose Desktop app using libmpv for playback (bundled in the installer).
 
 All three share a Kotlin Multiplatform core that holds the Subsonic client, the player queue, Continuity, autoplay and SoulSync.
 
@@ -25,7 +25,7 @@ All three share a Kotlin Multiplatform core that holds the Subsonic client, the 
 | `core`       | Kotlin Multiplatform: Subsonic client, player controller, Continuity, caches. Exported to Swift as the `GrooveCore` XCFramework |
 | `ui`         | Compose Multiplatform screens shared by Android and desktop                            |
 | `androidApp` | Android app: ExoPlayer engine, media session service                                   |
-| `desktopApp` | Desktop (Windows) app: VLC engine                                                      |
+| `desktopApp` | Desktop (Windows) app: libmpv engine (JNA)                                             |
 | `macApp`     | SwiftUI app (SwiftPM) on top of `GrooveCore`                                             |
 | `hub`        | Optional Ktor relay for instant Continuity (not deployed; polling is used instead)     |
 
@@ -46,7 +46,7 @@ adb install -r androidApp/build/outputs/apk/debug/*.apk
 gradlew.bat :desktopApp:packageMsi
 ```
 
-The desktop app needs VLC installed.
+The Windows installer bundles `libmpv-2.dll`. Running the desktop app elsewhere needs libmpv installed (`brew install mpv` on the Mac).
 
 ## Tests
 

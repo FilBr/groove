@@ -11,7 +11,7 @@ media3 = "1.11.1"
 activity = "1.13.0"
 coil = "3.6.3"
 haze = "2.1.0"
-vlcj = "4.12.1"
+jna = "5.16.0"
 slf4j = "2.0.17"
 
 [libraries]
@@ -51,7 +51,7 @@ media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = 
 mediarouter = { module = "androidx.mediarouter:mediarouter", version = "1.9.0" }
 media3-session = { module = "androidx.media3:media3-session", version.ref = "media3" }
 
-vlcj = { module = "uk.co.caprica:vlcj", version.ref = "vlcj" }
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 

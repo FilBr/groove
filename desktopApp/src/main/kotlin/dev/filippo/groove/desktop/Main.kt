@@ -27,7 +27,7 @@ fun main() {
         else -> "linux"
     }
     val hostName = runCatching { InetAddress.getLocalHost().hostName.substringBefore('.') }.getOrDefault(platform)
-    val engine = VlcEngine()
+    val engine = MpvEngine()
     val core = GrooveCore(
         store = PropertiesStore(),
         engine = engine,

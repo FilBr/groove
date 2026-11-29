@@ -249,6 +249,9 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
   - [x] Fonts and density: serif headings on/off, text size (Android/Windows), compact rows
   - [x] Playback behaviour: what tapping a song in a list does, autoplay on/off in Settings, "Play next" in song menus (Spotify-style, right after the current song)
   - [ ] Crossfade between songs (not started; gapless already works on Android through media3)
+- [x] Windows: replace vlcj with a bundled libmpv engine (`libmpv-2.dll` in the installer, small JNA binding) so VLC needn't be installed; gapless via mpv's playlist prefetch
+- [x] Windows: trim the installer with a ProGuard release build (app jars 105 → 54 MB)
+- [ ] Windows: ReplayGain toggle (mpv `replaygain=track|album`)
 - [x] Android Settings reorganised: account card on top (opens Account & server: sign-in, local address, home Wi-Fi), then groups Listening (Playback, Downloads & storage), Look & feel (Appearance, Now Playing, Layout), Connections (Speakers, Groove Connect, Integrations = SoulSync + Home Assistant with its local address). Rows have icons; cards have one title + description; on/off settings are switches, multiple choice are chips; version settings merged into one card
 - [x] Mac Settings reorganised the same way: a sidebar with the account on top, then Listening / Look & feel / Connections with the same pages, names and section titles as Android (Home Wi-Fi with the account, Home Assistant under Integrations). Platform-only options stay where they fit: text size, tabs, swipes, cover size and background are Android-only; "Open at launch" is the Mac's equivalent of the first tab
 - [ ] **Check:** walk through the reorganised Settings on Android and the Mac

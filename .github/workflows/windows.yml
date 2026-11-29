@@ -22,12 +22,21 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew.bat :desktopApp:packageMsi --console=plain
-      - name: Attach to release
+      - name: Bundle libmpv
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          msi=$(ls desktopApp/build/compose/binaries/main/msi/*.msi)
-          cp "$msi" "Groove-${{ inputs.tag }}.msi"
-          gh release upload "${{ inputs.tag }}" "Groove-${{ inputs.tag }}.msi" --clobber
+          gh release download 20261111 -R shinchiro/mpv-winbuild-cmake -p 'mpv-dev-x86_64-20261111-*.7z' -O mpv.7z
+          7z e mpv.7z libmpv-2.dll -odesktopApp/build/mpv/windows -y
+          ls -l desktopApp/build/mpv/windows
+      - run: ./gradlew.bat :desktopApp:packageReleaseMsi --console=plain
+      - name: Attach to release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          name="Groove-${TAG#v}.msi"
+          cp desktopApp/build/compose/binaries/main-release/msi/*.msi "$name"
+          gh release upload "$TAG" "$name" --clobber

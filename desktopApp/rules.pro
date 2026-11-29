@@ -1,0 +1,16 @@
+-dontwarn **
+-dontnote **
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,RuntimeVisible*Annotations
+-keep class com.sun.jna.** { *; }
+-keep interface dev.filippo.groove.desktop.Mpv { *; }
+-keep class kotlinx.coroutines.swing.** { *; }
+-keep class kotlinx.serialization.** { *; }
+-keepclassmembers class **$$serializer { *; }
+-keepclasseswithmembers class * { kotlinx.serialization.KSerializer serializer(...); }
+-keepclassmembers class * { *** Companion; }
+-keep class io.ktor.** { *; }
+-keep class okhttp3.** { *; }
+-keep class org.slf4j.** { *; }
+-keep class org.jetbrains.skiko.** { *; }
+-keep class org.jetbrains.skia.** { *; }
+-keep interface **
