@@ -24,7 +24,9 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Covers: memory-cached covers show on the first frame (no second render pass); disk-cache hits no longer fade in; decoding runs concurrently instead of on the loader actor; track lists prefetch their thumbnails
 - [x] SoulSync tiles (artist discography, search "Not in your library") moved to `TileRows` with one hover tracker and the shared `Router`
 - [x] Shimmer skeletons: every use is replaced by content once it loads, so their `repeatForever` animation goes with them
-- [ ] Ask whether scrolling now feels smooth on real pages
+- [x] Verified: scrolling now feels smooth on real pages (user: still smooth)
+- [x] Re-measured after recent features (Nov 26): playing 4.8% (mostly FLAC decoding), paused 0.5%, 190 MB after 2 h of use. Paused costs were Continuity polling every 3 s even with the window hidden (the Mac never set `foreground`) and URLSession writing every poll to its disk cache
+- [x] Mac sets `foreground` from window occlusion (hidden/minimized: slower polls, idle after 10 min paused); visible but not frontmost polls every 5 s instead of 3; `URLCache.shared` has no disk cache; the ambient drift freezes while paused. Paused now 0.15%
 
 - [x] Mac rail magnification was laggy and pushed icons off the top: now only the hovered item grows and takes real space, so rows below shift down and nothing leaves the view; no per-pointer-move redraws
 - [x] Rail hover checked: feels a lot better
@@ -42,7 +44,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Glass cards without elevation shadow (shadow bled through the translucent fill on Android)
 - [ ] Screenshot review past login (needs the user to sign in on the phone)
 - [x] Better landscape mode on phones (wider than tall, under 560dp high): frosted tab rail on the side instead of the bottom bar, mini player under the content (capped width), Now Playing with the cover/lyrics/queue on the left and the controls on the right; grids and album headers already follow the width
-- [ ] **Check:** rotate the phone: tabs on the left, Now Playing side by side, nothing hidden behind the camera cutout or navigation bar
+- [x] **Verified:** rotate the phone: tabs on the left, Now Playing side by side, nothing hidden behind the camera cutout or navigation bar
 - [x] Show the playback device on the lock screen / media notification: "Artist · On Living Room" for cast speakers as well as other Groove devices (before, only other Groove devices)
 - [ ] **Check:** cast to the Living Room and look at the lock screen
 - [x] Groove devices and speakers in Android's media output switcher (`GrooveRouteService`, an androidx MediaRouteProviderService exposed as MediaRoute2ProviderService, plus `MediaTransferReceiver` and output switcher params): picking one casts / hands off, "This phone" brings it back, the speaker's volume follows the system slider; switching inside the app selects the matching route so the chip stays right
@@ -198,9 +200,9 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [ ] Check "Appears on" against the real library (test server has no features); search3 caps at 500 songs, so very prolific artists may miss some
 - [x] Track-variant filters: skip live / instrumental / remix / acoustic / demo / karaoke versions (title patterns) when shuffling and in autoplay; Settings → Playback on both apps; never empties a queue
 - [x] Versions on album pages and artist popular songs: Settings → Playback → Show / Dim / Hide for the versions skipped when shuffling (Mac: segmented picker). Hide leaves a "N versions hidden · Show" line; albums made only of them (live albums) always show everything; Play and Shuffle use what's shown
-- [ ] **Check:** pick Live, set Dim then Hide, open a studio album with a live bonus track and an artist with live songs in Popular (Android and Mac)
+- [x] **Verified:** pick Live, set Dim then Hide, open a studio album with a live bonus track and an artist with live songs in Popular (Android and Mac)
 - [x] Medium-width screens (600–840 dp: small tablets, unfolded foldables, split screen) use the frosted side rail instead of the bottom tab bar; 840 dp and wider keep the sidebar layout
-- [ ] **Check:** split screen on the phone (or a tablet) shows the rail
+- [x] **Verified:** split screen on the phone (or a tablet) shows the rail (narrow split-screen panes keep the bottom tabs; the rail shows when the pane is wider than tall and under 560 dp high, or at least 600 dp wide)
 - [x] Spotify-style search history: artists, albums, songs and playlists opened or played from search results are kept (newest first, up to 20, shared core `SearchHistory`). Tapping one opens it again (songs play) and moves it to the top; ✕ removes one, "Clear" removes all
 - [x] Search history shared between devices through a hidden "Groove · Search history" playlist (comment holds the list; hidden like the Continuity mailboxes). Opens, removals and clears carry timestamps and merge, so a removal on one device doesn't come back from another. Pulled when search opens and at startup, pushed 2 s after a change
 - [x] Android Search tab: from another tab an empty search opens with the keyboard; from a page opened in search it goes back to the results without the keyboard; on the results, tapping Search again clears the search, opens the keyboard and shows the history
@@ -210,7 +212,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] **Verified:** Android Search tab taps (Home → Search → artist → Search → Search) and the Mac dropdown (type, arrows, Enter, Back, Esc, click outside)
 - [x] Shuffle / repeat (Spotify-style: current song stays, the rest is shuffled; turning it off restores the order; repeat off/all/one; saved across launches; follows the session across devices and works as a remote control; Mac menu ⌃⌘S / ⌃⌘R)
 - [x] Shuffle / repeat buttons in the Android notification (media button preferences + player shuffle/repeat state; icons follow the mode)
-- [ ] Check the notification shuffle/repeat buttons by hand (phone was dozing; custom actions confirmed in `dumpsys media_session`)
+- [x] Verified (user): the notification shuffle/repeat buttons by hand (phone was dozing; custom actions confirmed in `dumpsys media_session`)
 - [x] Home shelves (Recently Added, Recently Played, Most Played, Discover): tapping the section title opens a dedicated page with all items as a paged grid — [x] Android/desktop Compose, [x] Mac (title + chevron opens the grid; random = one page of 60)
 
 ### SoulSync
@@ -224,12 +226,49 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 - [x] Share a song or album: Share menu with song.link / Spotify / YouTube Music (Mac and desktop copy, Android opens the share sheet). The song.link API closed in July 2026, so Groove finds the song on Deezer (ISRC, else name) and links its song.link page (`song.link/d/<id>`, `album.link/d/<id>`), which lists every service; Spotify and YouTube Music links are searches. Falls back to a Spotify search when Deezer doesn't know the song; no lookups in Offline mode
 - [x] "Open in YouTube Music" for songs and albums not in the library (Discover, missing tracks, SoulSync search results and releases)
-- [ ] **Check:** Mac: right-click a song → Share → Copy Link, paste it (should be a song.link page for the right song); right-click a missing track / Discover song → Open in YouTube Music
-- [ ] **Check:** Android: long-press a song → Share → song.link opens the share sheet; long-press a song not in the library → Open in YouTube Music
+- [x] **Verified:** Mac: right-click a song → Share → Copy Link, paste it (should be a song.link page for the right song); right-click a missing track / Discover song → Open in YouTube Music
+- [x] **Verified:** Android: long-press a song → Share → song.link opens the share sheet; long-press a song not in the library → Open in YouTube Music
+- [ ] Share: Spotify and YouTube Music links are searches, not the song itself. song.link's public API is gone (401 PUBLIC_API_ACCESS_DEPRECATED), so direct links need another source. Plan: YouTube Music via the official YouTube Data API v3 (search, user-supplied API key in Settings, removable); Spotify via its Web API only if the user wants it
+- [x] Android launch screen: the glowing disc on Groove's dark background instead of the square icon on grey; it swells and fades into the app (`splash_disc.png` from `icons/make.sh`)
+- [ ] **Check:** open the Android app from fully closed and look at the launch screen
+- [x] Android Now Playing: lyrics under the title as plain text, no card: the line being sung in full and white, the next one in full, dimmed, in the same serif (or the first lines of plain lyrics); tap opens the full lyrics page
+- [x] Android Now Playing: leaving lyrics/queue. The top-left button turns into a back arrow to the cover, and the back gesture returns to the cover before closing the player
+- [x] Android: smoother switch to full-screen lyrics. Opens already on the current line (no scroll from the top), lyrics are cached so no spinner the second time, the small lyrics fade out instantly instead of shrinking
+- [x] Add to queue (Spotify-style): inserts before autoplay's (AudioMuse-AI) picks, after anything added earlier, otherwise at the end. Android: song menu, selection bar, swipe a track left; Mac: "Add to Queue" in track menus. Works on another device through Groove Connect (`enqueue` command)
+- [x] Reorder the queue: Android Up next has a drag handle per upcoming song and swipe left removes; Mac queue panel: drag a song onto another row, right-click for Move to Top / Bottom and Remove from Queue. Also over Groove Connect (`move` / `remove`)
+- [x] Fix: Android selection bar was cramped ("3 selected" wrapped letter by letter). Now the count on one line, then round buttons for add to queue, add to playlist, and play (white); near-solid dark background so the tracks behind don't show through
+- [ ] **Check:** add to queue during an album and during autoplay; swipe-left on a track; drag and remove in Up next (Android and Mac); the same while controlling another device
+- [x] More customisation in Settings (user picked all of these; each setting removable, Android Settings sub-menus):
+  - [x] Swipe actions (Android): left and right, each one of add to queue / play next / favourite / add to playlist / nothing. Settings → Playback
+  - [x] Now Playing layout: lyrics preview on/off, waveform or plain bar, cover size, background (moving / still / plain dark). Android: Settings → Appearance; Mac: lyrics preview in the player bar
+  - [x] Accent colour: from the album art (default) or one of nine fixed colours
+  - [x] Home sections: choose and reorder (Android: Settings → Layout)
+  - [x] Library defaults: which section opens first, album sort
+  - [ ] Library: list view as an alternative to the grid (not started)
+  - [x] Tab bar (Android/Windows): which tabs and their order; Settings can't be hidden; the first tab opens on start
+  - [x] Fonts and density: serif headings on/off, text size (Android/Windows), compact rows
+  - [x] Playback behaviour: what tapping a song in a list does, autoplay on/off in Settings, "Play next" in song menus (Spotify-style, right after the current song)
+  - [ ] Crossfade between songs (not started; gapless already works on Android through media3)
+- [x] Android Settings reorganised: account card on top (opens Account & server: sign-in, local address, home Wi-Fi), then groups Listening (Playback, Downloads & storage), Look & feel (Appearance, Now Playing, Layout), Connections (Speakers, Groove Connect, Integrations = SoulSync + Home Assistant with its local address). Rows have icons; cards have one title + description; on/off settings are switches, multiple choice are chips; version settings merged into one card
+- [x] Mac Settings reorganised the same way: a sidebar with the account on top, then Listening / Look & feel / Connections with the same pages, names and section titles as Android (Home Wi-Fi with the account, Home Assistant under Integrations). Platform-only options stay where they fit: text size, tabs, swipes, cover size and background are Android-only; "Open at launch" is the Mac's equivalent of the first tab
+- [ ] **Check:** walk through the reorganised Settings on Android and the Mac
+- [x] Bug (Mac): Settings fields showed placeholders instead of saved values (SoulSync, HA local address); placeholders now consistently grey, HA example no longer the real IP; placeholders drawn trailing like typed text (`SettingsField`)
+- [x] Bug (Android): "Sign out" button truncated to "Sign" in Account & server; buttons now wrap
+- [x] Settings: song cache size as a slider with discrete steps (Android, Mac)
+- [x] Settings: hold-and-drag reordering for Home sections and tabs instead of arrows (Android, Mac); the lifted row follows the finger/pointer and the others slide aside to make room
+- [x] Settings: each local address lives inside its service's section (Navidrome under the account, Home Assistant, SoulSync)
+- [x] SoulSync local address, used on the home Wi-Fi when it answers
+- [x] Bug: Android doesn't connect on mobile data (29 Nov). Not Groove: CrowdSec on the Pangolin VPS banned the phone's mobile IP. blocklist-import couldn't read existing decisions (stray `"` in the compose `CROWDSEC_LAPI_KEY` line), so it re-added ~137k IPs every run; the 2.4 GB DB made bouncer lookups time out → 403s → ban scenarios. Fixed: duplicates deleted, WAL on, 5h duration, importer key fixed (dedup works)
+  - [ ] **Check:** each new setting on the phone and the Mac, and that Reset (or picking the default) puts it back
+- [x] Lyrics centred: Android Now Playing preview and full lyrics page; Mac lyrics view (synced and plain) and the player bar preview
+- [x] Android Now Playing: waveform seek bar (Symfonium-style). Worked out on the phone from a 64 kbps MP3 copy from Navidrome (or the downloaded file), 200 slices cached in `cacheDir/waveforms`; plain bar until it's ready. Settings → Appearance → Seek bar: Waveform / Plain (on by default)
+- [x] Android Now Playing: album name opens the album
+- [x] Several credited artists: tapping the artist (Android Now Playing, "Go to artists" in the song menu) asks which one; the Mac player bar's artist opens a small chooser. Mac track lists already link each artist separately
+- [ ] **Check:** Android Now Playing lyrics card, waveform (also on mobile data and with a downloaded song), album tap, a song with several artists; Mac player bar with several artists
 
 - [ ] Windows build on the PC (`gradlew.bat :desktopApp:packageMsi`)
 - [x] Refresh library button on the home page (small icon next to Shuffle all; Mac also ⌘R)
 - [x] Renamed to **Groove** everywhere: app names, Windows installer, bundle/package IDs (`dev.filippo.groove`), Kotlin packages, `GrooveCore` framework, Mac target, debug variables (`GROOVE_*`). Fresh data on every device (new IDs); the Windows MSI keeps its upgrade UUID, so it replaces the old install. `NAVI-CONTINUITY:` marker kept so server-side Continuity data still matches
 - [x] App icon: frosted-glass record on a "Deep night" navy/indigo gradient (`icons/groove.png`, `icons/make.sh` generates all sizes). Mac `.icns` (system applies the rounded shape), Android adaptive icon with a monochrome layer so it follows themed icons, Windows `.ico` and desktop window icon with rounded corners
-- [ ] **Check:** Groove icon on the Mac Dock, Android launcher with themed icons on and off, and Windows (build MSI on the PC; it should replace Navi Player); then uninstall the old Navi Player on Android and sign in to Groove
+- [ ] **Check:** Groove icon on the Mac Dock and Windows (Android themed icon verified by the user) (build MSI on the PC; it should replace Navi Player) (old Navi Player on Android: uninstalled by the user) to Groove
 - [x] README

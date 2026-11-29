@@ -29,6 +29,9 @@ struct TrackList: View {
     @State private var anchor: Int?
     @State private var hovered: Int?
     @State private var pointer = PointerWatch()
+    @AppStorage(UIKey.compactRows) private var compact = false
+
+    private var rowHeight: CGFloat { style.rowHeight(compact: compact) }
 
     private var columns: TrackColumns {
         guard details else { return .none }
@@ -51,7 +54,7 @@ struct TrackList: View {
                 if i > 0 { Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.horizontal, 10) }
                 TrackRow(
                     song: song, index: i, style: style, columns: columns, sourceWidth: sources, showsArtist: showsArtist,
-                    hover: hovered == i, selected: selection.contains(i),
+                    hover: hovered == i, selected: selection.contains(i), compact: compact,
                     targets: selection.contains(i) && selection.count > 1 ? selection.sorted().map { songs[$0] } : [song],
                     select: { select(i) },
                     remove: remove.map { remove in
@@ -63,7 +66,7 @@ struct TrackList: View {
                     count: songs.count
                 ) {
                     searchHistory?.addSong(song: song)
-                    model.play(songs, at: i)
+                    model.playTrack(songs, at: i)
                 }
                 .opacity(dragFrom.map { moving($0).contains(i) } == true || (model.offline && !model.downloads.playable(id: song.id)) || dimmed.contains(song.id) ? 0.4 : 1)
             }
@@ -81,7 +84,7 @@ struct TrackList: View {
             var index: Int?
             if case .active(let point) = phase, pointer.moved() {
                 let y = point.y - (columns != .none ? TrackMetrics.header : 0)
-                let i = Int(floor(y / (style.rowHeight + 1)))
+                let i = Int(floor(y / (rowHeight + 1)))
                 if y >= 0, i < songs.count { index = i }
             }
             if index != hovered { hovered = index }
@@ -106,11 +109,11 @@ struct TrackList: View {
     }
 
     private func rowTop(_ i: Int) -> CGFloat {
-        (columns != .none ? TrackMetrics.header : 0) + CGFloat(i) * (style.rowHeight + 1)
+        (columns != .none ? TrackMetrics.header : 0) + CGFloat(i) * (rowHeight + 1)
     }
 
     private func row(at y: CGFloat, rounded: Bool) -> Int {
-        let r = (y - (columns != .none ? TrackMetrics.header : 0)) / (style.rowHeight + 1)
+        let r = (y - (columns != .none ? TrackMetrics.header : 0)) / (rowHeight + 1)
         return Int(rounded ? r.rounded() : floor(r))
     }
 
@@ -199,7 +202,7 @@ private enum TrackMetrics {
 }
 
 private extension TrackStyle {
-    var rowHeight: CGFloat { isArtwork ? 56 : 46 }
+    func rowHeight(compact: Bool) -> CGFloat { compact ? (isArtwork ? 44 : 36) : (isArtwork ? 56 : 46) }
 }
 
 private struct TrackHeader: View {
@@ -243,6 +246,7 @@ private struct TrackRow: View {
     /// Set by TrackList, which tracks the pointer once for all rows.
     var hover = false
     var selected = false
+    var compact = false
     /// Songs the context menu acts on: the selection when this row is part of it.
     var targets: [Song] = []
     var select: () -> Void = {}
@@ -294,7 +298,7 @@ private struct TrackRow: View {
                 .frame(width: TrackMetrics.time, alignment: .trailing)
         }
         .padding(.horizontal, 10)
-        .frame(height: style.isArtwork ? 56 : 46)
+        .frame(height: style.rowHeight(compact: compact))
         .background(RoundedRectangle(cornerRadius: 10).fill(selected ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(Color.white.opacity(hover ? 0.08 : 0))))
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture(count: 2).onEnded(play))
@@ -304,9 +308,13 @@ private struct TrackRow: View {
             let songs = targets.isEmpty ? [song] : targets
             if songs.count > 1 {
                 Button("Play \(songs.count) Songs") { model.play(songs) }
+                Button("Play \(songs.count) Songs Next") { model.playNext(songs) }
+                Button("Add \(songs.count) Songs to Queue") { model.addToQueue(songs) }
                 AddToPlaylistMenu(songs: songs)
             } else {
                 Button("Play", action: play)
+                Button("Play Next") { model.playNext(songs) }
+                Button("Add to Queue") { model.addToQueue(songs) }
                 AddToPlaylistMenu(songs: songs)
             }
             if let remove {
@@ -331,7 +339,8 @@ private struct TrackRow: View {
     @ViewBuilder private func leading(isCurrent: Bool) -> some View {
         ZStack {
             if case .withArtwork = style {
-                CoverView(coverArt: song.coverArt, size: 120, corner: 6)
+                CoverView(coverArt: song.coverArt, size: 120, corner: compact ? 5 : 6)
+                    .frame(width: compact ? 32 : 40)
                     .opacity(isCurrent || hover ? 0.3 : 1)
             } else if !isCurrent && !hover {
                 Text(song.track.map { String(format: "%02d", $0.int32Value) } ?? String(format: "%02d", index + 1))
@@ -352,7 +361,7 @@ private struct TrackRow: View {
             }
         }
         .font(.system(size: 13, weight: .semibold))
-        .frame(width: style.isArtwork ? 40 : 30, height: 40)
+        .frame(width: style.isArtwork ? 40 : 30, height: compact ? 32 : 40)
     }
 
     private var downloadMark: SongDownloadMark? {
@@ -718,6 +727,8 @@ private struct PlaylistTracks: View {
 
 struct QueueView: View {
     @Environment(AppModel.self) private var model
+    @State private var dropTarget: Int?
+    @AppStorage(UIKey.compactRows) private var compact = false
 
     var body: some View {
         let queue = model.now.queue
@@ -749,7 +760,7 @@ struct QueueView: View {
                 } else {
                     LazyVStack(spacing: 0) {
                         ForEach(upcoming, id: \.self) { i in
-                            QueueRow(song: queue[i], number: i - index) { model.skip(to: i) }
+                            QueueRow(song: queue[i], number: i - index, index: i, first: index + 1, last: queue.count - 1, target: $dropTarget, compact: compact) { model.skip(to: i) }
                         }
                     }
                 }
@@ -760,9 +771,16 @@ struct QueueView: View {
     }
 }
 
+/// An upcoming song: drag it onto another row to move it there; right-click to move or remove it.
 private struct QueueRow: View {
+    @Environment(AppModel.self) private var model
     let song: Song
     let number: Int
+    let index: Int
+    let first: Int
+    let last: Int
+    @Binding var target: Int?
+    var compact = false
     let play: () -> Void
     @State private var hover = false
 
@@ -772,7 +790,7 @@ private struct QueueRow: View {
                 .font(.display(13, weight: .regular).monospacedDigit())
                 .foregroundStyle(.tertiary)
                 .frame(width: 20, alignment: .leading)
-            CoverView(coverArt: song.coverArt, size: 120, corner: 6).frame(width: 34)
+            CoverView(coverArt: song.coverArt, size: 120, corner: compact ? 4 : 6).frame(width: compact ? 26 : 34)
             VStack(alignment: .leading, spacing: 1) {
                 Text(song.title).font(.system(size: 13))
                 Text(song.artist ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
@@ -780,12 +798,33 @@ private struct QueueRow: View {
             .lineLimit(1)
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, compact ? 3 : 6)
         .padding(.horizontal, 4)
         .background(RoundedRectangle(cornerRadius: 8).fill(hover ? Color.white.opacity(0.08) : .clear))
+        .overlay(alignment: .top) {
+            if target == index { Capsule().fill(.tint).frame(height: 2).offset(y: -1) }
+        }
         .contentShape(Rectangle())
         .onTapGesture(count: 2, perform: play)
         .onHover { hover = $0 }
+        .draggable("groove-queue:\(index)") {
+            Text(song.title).font(.system(size: 13)).padding(8).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .dropDestination(for: String.self) { items, _ in
+            target = nil
+            guard let from = items.first.flatMap({ $0.hasPrefix("groove-queue:") ? Int($0.dropFirst(13)) : nil }), from != index else { return false }
+            model.moveInQueue(from: from, to: from < index ? index - 1 : index)
+            return true
+        } isTargeted: { on in
+            if on { target = index } else if target == index { target = nil }
+        }
+        .contextMenu {
+            Button("Play Now", action: play)
+            if index > first { Button("Move to Top") { model.moveInQueue(from: index, to: first) } }
+            if index < last { Button("Move to Bottom") { model.moveInQueue(from: index, to: last) } }
+            Divider()
+            Button("Remove from Queue", role: .destructive) { model.removeFromQueue(index) }
+        }
     }
 }
 

@@ -93,7 +93,7 @@ private fun AlbumsGrid() {
             items(albums, key = { it.id }) { AlbumTile(it) }
         }
     }
-    val albums = rememberPagedAlbums("alphabeticalByName")
+    val albums = rememberPagedAlbums(app.prefs.albumSort.id)
     LibraryGrid { pagedAlbumItems(albums) }
 }
 

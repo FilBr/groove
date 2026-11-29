@@ -26,6 +26,8 @@ data class RemoteCommand(
     val action: String,
     val value: Long? = null,
     val queue: List<Song>? = null,
+    /** Destination index for "move". */
+    val to: Long? = null,
 )
 
 @Serializable

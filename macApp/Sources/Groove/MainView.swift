@@ -33,7 +33,8 @@ struct RootView: View {
 struct MainView: View {
     @Environment(AppModel.self) private var model
     let client: SubsonicClient
-    @State private var selection: SidebarItem = .home
+    @State private var selection: SidebarItem = (StartPage(rawValue: UserDefaults.standard.string(forKey: UIKey.startPage) ?? "") ?? .home).item
+    @AppStorage(UIKey.albumSort) private var albumSort = AlbumSort.alphabeticalByName.rawValue
     @State private var path = NavigationPath()
     @State private var router = Router()
     @State private var query = ""
@@ -51,6 +52,7 @@ struct MainView: View {
     @State private var suggestions = SearchSuggestions()
     @State private var appearedAt = Date()
     @State private var closedAt = Date.distantPast
+    private var albumType: String { (AlbumSort(rawValue: albumSort) ?? .alphabeticalByName).rawValue }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
     private var onResultsPage: Bool { searched != nil && path.isEmpty }
     /// On the results page, typing updates the page itself; the dropdown only offers recent searches there.
@@ -169,12 +171,13 @@ struct MainView: View {
                 showLyrics: Binding(get: { showLyrics }, set: { setLyrics($0) }),
                 lyricsSpace: lyricsSpace,
                 openAlbum: { song in song.albumId.map { open(.album($0)) } },
-                openArtist: openArtist
+                openArtist: openArtist,
+                openArtistId: { open(.artist($0)) }
             )
             .padding(8)
         }
         .overlay(alignment: .bottom) { ToastView().padding(.bottom, 120) }
-        .background(AmbientBackground(palette: model.ambientPalette).ignoresSafeArea())
+        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
         .onChange(of: selection) { path = NavigationPath() }
         .onChange(of: model.discoverEnabled) { if !model.discoverEnabled, selection == .discover { selection = .home } }
         .onReceive(NotificationCenter.default.publisher(for: .grooveBenchPage)) { note in
@@ -328,7 +331,7 @@ struct MainView: View {
             switch selection {
             case .home: HomeView(client: client)
             case .discover: DiscoverView()
-            case .albums: if model.showDownloaded { DownloadedLibrary(kind: .albums) } else { AlbumsView(client: client) }
+            case .albums: if model.showDownloaded { DownloadedLibrary(kind: .albums) } else { AlbumsView(client: client, type: albumType).id(albumType) }
             case .artists: if model.showDownloaded { DownloadedLibrary(kind: .artists) } else { ArtistsView(client: client) }
             case .playlists: if model.showDownloaded { DownloadedLibrary(kind: .playlists) } else { PlaylistsView(client: client) }
             case .playlist(let id): PlaylistView(client: client, id: id).id(id)

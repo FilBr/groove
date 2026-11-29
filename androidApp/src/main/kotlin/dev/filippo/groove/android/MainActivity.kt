@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,6 +37,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 31) {
+            // The disc swells and fades into the app instead of cutting away.
+            splashScreen.setOnExitAnimationListener { view ->
+                view.iconView?.animate()?.scaleX(1.25f)?.scaleY(1.25f)?.setDuration(300)?.start()
+                view.animate().alpha(0f).setDuration(300).withEndAction { view.remove() }.start()
+            }
+        }
         registerReceiver(screen, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)

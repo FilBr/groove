@@ -344,20 +344,35 @@ struct DownloadsSettings: View {
 /// Size of the rolling cache of played and upcoming songs, and a way to empty it.
 struct SongCacheSettings: View {
     @Environment(AppModel.self) private var model
-    @State private var limit: Int64 = 0
+    @State private var position = 0.0
     private static let gb: Int64 = 1024 * 1024 * 1024
     private static let sizes: [Int64] = [0, 1, 2, 5, 10, 20].map { $0 * gb }
 
     var body: some View {
         let state = model.downloads
-        Picker("Song cache", selection: Binding(get: { limit }, set: { limit = $0; model.core.setSongCacheLimit(bytes: $0) })) {
-            ForEach(Self.sizes, id: \.self) { size in Text(size == 0 ? "Off" : "\(size / Self.gb) GB").tag(size) }
+        LabeledContent("Cache size") { Text(Self.label(size)).monospacedDigit() }
+        Slider(value: $position, in: 0...Double(Self.sizes.count - 1), step: 1) {
+            Text("Cache size")
+        } minimumValueLabel: {
+            Text(Self.label(Self.sizes[0])).font(.caption).foregroundStyle(.secondary)
+        } maximumValueLabel: {
+            Text(Self.label(Self.sizes[Self.sizes.count - 1])).font(.caption).foregroundStyle(.secondary)
+        } onEditingChanged: { editing in
+            if !editing { model.core.setSongCacheLimit(bytes: size) }
         }
+        .labelsHidden()
         LabeledContent("Cached") {
             Text(state.cached.isEmpty ? "Nothing" :
                 "\(state.cached.count) songs · \(ByteCountFormatter.string(fromByteCount: state.cacheBytes, countStyle: .file))")
         }
         Button("Clear Cache") { model.core.downloads.clearCache() }.disabled(state.cached.isEmpty)
-            .onAppear { limit = (model.core.songCacheLimit.value as? KotlinLong)?.int64Value ?? 0 }
+            .onAppear {
+                let limit = (model.core.songCacheLimit.value as? KotlinLong)?.int64Value ?? 0
+                position = Double(Self.sizes.firstIndex(of: limit) ?? 0)
+            }
     }
+
+    private var size: Int64 { Self.sizes[min(max(Int(position.rounded()), 0), Self.sizes.count - 1)] }
+
+    private static func label(_ size: Int64) -> String { size == 0 ? "Off" : "\(size / gb) GB" }
 }

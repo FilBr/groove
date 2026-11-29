@@ -147,6 +147,9 @@ class ContinuityClient(
             "load" -> command.queue?.let { player.load(it, command.value?.toInt() ?: 0) }
             "shuffle" -> player.setShuffle(command.value == 1L)
             "repeat" -> command.value?.let { player.setRepeat(it.toInt()) }
+            "enqueue" -> command.queue?.let { if (command.value == 1L) player.playNext(it) else player.enqueue(it) }
+            "move" -> if (command.value != null && command.to != null) player.move(command.value.toInt(), command.to.toInt())
+            "remove" -> command.value?.let { player.remove(it.toInt()) }
         }
     }
 

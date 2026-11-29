@@ -1,6 +1,28 @@
 package dev.filippo.groove.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -21,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -64,6 +87,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -172,7 +196,7 @@ fun NowPlayingScreen(modifier: Modifier = Modifier) {
                     PlayerHeader(song, p)
                     Column {
                         PlayerTitle(song, compact = true)
-                        SeekBar(now, Modifier.padding(top = 12.dp))
+                        SeekBar(now, Modifier.padding(top = 12.dp), waveform = rememberWaveform(song))
                         PlayerTransport(now, p, Modifier.padding(top = 6.dp))
                     }
                     PlayerActions(p, Modifier.padding(bottom = 8.dp))
@@ -183,7 +207,8 @@ fun NowPlayingScreen(modifier: Modifier = Modifier) {
                 PlayerHeader(song, p)
                 PlayerPages(song, p, Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp))
                 PlayerTitle(song)
-                SeekBar(now, Modifier.padding(top = 20.dp))
+                if (app.prefs.lyricsPreview) LyricsPeek(song, now, Modifier.padding(top = 14.dp))
+                SeekBar(now, Modifier.padding(top = 16.dp), waveform = rememberWaveform(song))
                 PlayerTransport(now, p, Modifier.padding(top = 14.dp))
                 PlayerActions(p, Modifier.padding(top = 10.dp, bottom = 16.dp))
             }
@@ -195,11 +220,20 @@ fun NowPlayingScreen(modifier: Modifier = Modifier) {
 private fun PlayerHeader(song: Song, p: Palette) {
     val app = LocalApp.current
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        CircleIconButton(Icons.Default.KeyboardArrowDown, "Close") { app.playerOpen = false }
+        AnimatedContent(app.playerPage == PlayerPage.Cover, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "close") { cover ->
+            if (cover) CircleIconButton(Icons.Default.KeyboardArrowDown, "Close") { app.playerOpen = false }
+            else CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back to cover") { app.playerPage = PlayerPage.Cover }
+        }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             val elsewhere = playingOn()
             Kicker(elsewhere?.let { "Playing on $it" } ?: "Now playing", color = if (elsewhere != null) p.accent else Ink.secondary)
-            song.album?.let { Text(it, Modifier.padding(top = 2.dp), style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            song.album?.let {
+                Text(
+                    it,
+                    Modifier.padding(top = 2.dp).tap(enabled = song.albumId != null) { song.albumId?.let { id -> app.select(Tab.Library); app.navigate(Screen.Album(id)) } },
+                    style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         DeviceButton()
     }
@@ -210,10 +244,10 @@ private fun PlayerHeader(song: Song, p: Palette) {
 private fun PlayerPages(song: Song, p: Palette, modifier: Modifier) {
     val app = LocalApp.current
     Box(modifier, contentAlignment = Alignment.Center) {
-        AnimatedContent(app.playerPage, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "page") { page ->
+        AnimatedContent(app.playerPage, transitionSpec = { fadeIn(tween(220, 60)) togetherWith fadeOut(tween(120)) }, label = "page") { page ->
             when (page) {
                 PlayerPage.Cover -> BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    val side = minOf(maxWidth, maxHeight)
+                    val side = minOf(maxWidth, maxHeight) * app.prefs.coverSize.scale
                     Cover(
                         song.coverArt,
                         Modifier.size(side)
@@ -240,7 +274,7 @@ private fun PlayerTitle(song: Song, compact: Boolean = false) {
     Text(song.title, style = display(if (compact) 22.sp else 26.sp, FontWeight.Black), maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
     Text(
         song.artist.orEmpty(),
-        Modifier.padding(top = 4.dp).tap(enabled = song.artistId != null) { song.artistId?.let { app.select(Tab.Library); app.navigate(Screen.Artist(it)) } },
+        Modifier.padding(top = 4.dp).tap(enabled = song.artistId != null || song.artists.isNotEmpty()) { app.openArtist(song, inLibrary = true) },
         style = body(if (compact) 14.sp else 16.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
 }
@@ -290,7 +324,7 @@ private fun RepeatButton(now: NowPlaying, accent: Color) {
 }
 
 @Composable
-private fun SeekBar(now: NowPlaying, modifier: Modifier = Modifier) {
+private fun SeekBar(now: NowPlaying, modifier: Modifier = Modifier, waveform: FloatArray? = null) {
     val app = LocalApp.current
     val position = rememberPosition(now, 250)
     var drag by remember { mutableStateOf<Float?>(null) }
@@ -300,7 +334,7 @@ private fun SeekBar(now: NowPlaying, modifier: Modifier = Modifier) {
         BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
-                .height(24.dp)
+                .height(if (waveform != null) 44.dp else 24.dp)
                 .pointerInput(duration) {
                     detectTapGestures { o -> app.core.seekTo((o.x / size.width * duration).toLong()) }
                 }
@@ -313,15 +347,87 @@ private fun SeekBar(now: NowPlaying, modifier: Modifier = Modifier) {
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
-            val h = if (drag != null) 6.dp else 4.dp
-            Box(Modifier.fillMaxWidth().height(h).clip(CircleShape).background(Color.White.copy(alpha = 0.18f))) {
-                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.White))
+            if (waveform != null) {
+                WaveformBars(waveform, fraction, dragging = drag != null)
+            } else {
+                val h = if (drag != null) 6.dp else 4.dp
+                Box(Modifier.fillMaxWidth().height(h).clip(CircleShape).background(Color.White.copy(alpha = 0.18f))) {
+                    Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.White))
+                }
             }
         }
         Row(Modifier.fillMaxWidth()) {
             Text(formatTime((fraction * duration).toLong()), style = body(11.sp, FontWeight.Medium, Ink.secondary))
             Spacer(Modifier.weight(1f))
             Text("-" + formatTime(duration - (fraction * duration).toLong()), style = body(11.sp, FontWeight.Medium, Ink.secondary))
+        }
+    }
+}
+
+/** The song's loudness for the waveform seek bar, once analysed; null while loading, when off or unavailable. */
+@Composable
+private fun rememberWaveform(song: Song): FloatArray? {
+    val app = LocalApp.current
+    val source = app.waveform
+    val on = app.waveformSeekBar
+    val wave by produceState<FloatArray?>(null, song.id, on, source) {
+        value = null
+        if (on && source != null) value = runCatching { source(song) }.getOrNull()
+    }
+    return wave
+}
+
+/** Rounded bars for each slice of the song; played ones white. */
+@Composable
+private fun WaveformBars(wave: FloatArray, fraction: Float, dragging: Boolean) {
+    val appear = remember(wave) { Animatable(0f) }
+    LaunchedEffect(wave) { appear.animateTo(1f, tween(500)) }
+    Canvas(Modifier.fillMaxWidth().height(if (dragging) 40.dp else 34.dp)) {
+        val bar = 3.dp.toPx()
+        val gap = 2.dp.toPx()
+        val count = ((size.width + gap) / (bar + gap)).toInt().coerceAtLeast(1)
+        val step = (size.width + gap) / count
+        for (i in 0 until count) {
+            val from = i * wave.size / count
+            val to = maxOf(from + 1, (i + 1) * wave.size / count)
+            var level = 0f
+            for (k in from until minOf(to, wave.size)) level = maxOf(level, wave[k])
+            val h = maxOf(bar, size.height * (0.12f + 0.88f * level) * appear.value)
+            val played = (i + 0.5f) / count <= fraction
+            drawRoundRect(
+                if (played) Color.White else Color.White.copy(alpha = 0.26f),
+                topLeft = Offset(i * step, (size.height - h) / 2),
+                size = Size(bar, h),
+                cornerRadius = CornerRadius(bar / 2),
+            )
+        }
+    }
+}
+
+/** The line being sung, highlighted, and the next one under the title; tap to open the full lyrics. */
+@Composable
+private fun LyricsPeek(song: Song, now: NowPlaying, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val client = LocalClient.current
+    val lyrics by load(client, song.id, cached = { client.cachedLyrics(song) }) { client.lyrics(song) }
+    val lines = (lyrics as? Load.Ok)?.value?.let { l -> l.lines.filter { it.value.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { l.synced to it } }
+    AnimatedVisibility(lines != null && app.playerPage == PlayerPage.Cover, modifier, enter = fadeIn(tween(250, 100)), exit = ExitTransition.None) {
+        val (synced, list) = lines ?: return@AnimatedVisibility
+        val position = rememberPosition(now, 300)
+        val active = if (synced) list.indexOfLast { it.start <= position } else -1
+        AnimatedContent(
+            active,
+            Modifier.fillMaxWidth().tap { app.playerPage = PlayerPage.Lyrics },
+            transitionSpec = { (fadeIn() + slideInVertically { it / 4 }) togetherWith (fadeOut() + slideOutVertically { -it / 4 }) },
+            label = "line",
+        ) { i ->
+            val current = if (synced && i < 0) null else list[i.coerceAtLeast(0)]
+            val next = list.getOrNull(if (current == null) 0 else i.coerceAtLeast(0) + 1)
+            // Room for a two-line current line and the next one, so the cover doesn't jump between lines.
+            Column(Modifier.fillMaxWidth().heightIn(min = 84.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(current?.value ?: "♪", style = display(19.sp, FontWeight.Bold), color = Color.White, textAlign = TextAlign.Center)
+                next?.let { Text(it.value, Modifier.padding(top = 6.dp), style = display(19.sp, FontWeight.Bold), color = Ink.tertiary, textAlign = TextAlign.Center) }
+            }
         }
     }
 }
@@ -333,9 +439,8 @@ fun LyricsPane(modifier: Modifier = Modifier) {
     val client = LocalClient.current
     val now by app.core.nowPlaying.collectAsState()
     val song = now.current ?: return
-    val lyrics by load(client, song.id) { client.lyrics(song) }
+    val lyrics by load(client, song.id, cached = { client.cachedLyrics(song) }) { client.lyrics(song) }
     val position = rememberPosition(now, 300)
-    val list = rememberLazyListState()
     when (val l = lyrics) {
         Load.Loading -> Box(modifier, contentAlignment = Alignment.Center) { Spinner() }
         is Load.Failed -> EmptyState("No lyrics", modifier = modifier)
@@ -347,7 +452,13 @@ fun LyricsPane(modifier: Modifier = Modifier) {
             }
             val synced = l.value?.synced == true
             val active = if (synced) lines.indexOfLast { it.start <= position } else -1
-            LaunchedEffect(active) { if (active >= 0) list.animateScrollToItem(maxOf(0, active - 2)) }
+            // Opens already on the current line; only later lines scroll.
+            val list = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, active - 2))
+            var shown by remember { mutableStateOf(active) }
+            LaunchedEffect(active) {
+                if (active >= 0 && active != shown) list.animateScrollToItem(maxOf(0, active - 2))
+                shown = active
+            }
             LazyColumn(modifier, state = list, verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 itemsIndexed(lines) { i, line ->
                     val color = when {
@@ -359,7 +470,7 @@ fun LyricsPane(modifier: Modifier = Modifier) {
                     Text(
                         line.value,
                         Modifier.fillMaxWidth().tap(enabled = synced) { app.core.seekTo(line.start) },
-                        style = display(if (synced) 24.sp else 19.sp, FontWeight.Bold), color = color,
+                        style = display(if (synced) 24.sp else 19.sp, FontWeight.Bold), color = color, textAlign = TextAlign.Center,
                     )
                 }
                 item { Spacer(Modifier.height(120.dp)) }
@@ -376,10 +487,59 @@ fun QueuePane(modifier: Modifier = Modifier) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, now.index))
     Column(modifier) {
         SectionHeader("Up next", size = 22.sp, trailing = { Text(plural(now.queue.size - now.index - 1, "song"), style = body(12.sp, color = Ink.secondary)) })
+        // Queue positions in the order shown; dragging reorders this, letting go applies the move.
+        var order by remember(now.queue) { mutableStateOf(now.queue.indices.toList()) }
+        var dragged by remember { mutableStateOf<Int?>(null) }
+        var offset by remember { mutableFloatStateOf(0f) }
+        var rowHeight by remember { mutableIntStateOf(1) }
+        val haptics = LocalHapticFeedback.current
         LazyColumn(Modifier.padding(top = 10.dp).weight(1f), state = list) {
-            itemsIndexed(now.queue, key = { i, s -> "$i-${s.id}" }) { i, song ->
-                Box(Modifier.alpha(if (i < now.index) 0.45f else 1f)) {
-                    TrackRow(song, i, RowStyle.Artwork, p.accent, { app.core.skipTo(i) })
+            itemsIndexed(order, key = { _, qi -> "$qi-${now.queue[qi].id}" }) { _, qi ->
+                val song = now.queue[qi]
+                val upcoming = qi > now.index
+                val active = dragged == qi
+                Box(
+                    Modifier
+                        .onSizeChanged { rowHeight = it.height }
+                        .zIndex(if (active) 1f else 0f)
+                        .then(if (active) Modifier.graphicsLayer { translationY = offset } else Modifier.animateItem())
+                        .alpha(if (qi < now.index) 0.45f else 1f),
+                ) {
+                    TrackRow(
+                        song, qi, RowStyle.Artwork, p.accent, { app.core.skipTo(qi) },
+                        swipeRight = null,
+                        swipeLeft = if (qi == now.index) null else SwipeAction("Remove from queue", Icons.Default.RemoveCircleOutline, Color(0xFFB3261E)) { app.core.removeFromQueue(qi) },
+                        trailing = if (!upcoming) null else ({
+                            Icon(
+                                Icons.Default.DragHandle, "Drag to reorder",
+                                Modifier.size(40.dp).pointerInput(qi) {
+                                    detectDragGestures(
+                                        onDragStart = { dragged = qi; offset = 0f; haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                                        onDragEnd = {
+                                            val to = order.indexOf(qi)
+                                            dragged = null
+                                            offset = 0f
+                                            if (to != qi && to >= 0) app.core.moveInQueue(qi, to)
+                                        },
+                                        onDragCancel = { dragged = null; offset = 0f; order = now.queue.indices.toList() },
+                                    ) { change, amount ->
+                                        change.consume()
+                                        offset += amount.y
+                                        val at = order.indexOf(qi)
+                                        // Swaps with a neighbour once dragged past half of it; never above the playing song.
+                                        if (offset > rowHeight / 2f && at < order.lastIndex) {
+                                            order = order.toMutableList().apply { add(at + 1, removeAt(at)) }
+                                            offset -= rowHeight
+                                        } else if (offset < -rowHeight / 2f && at - 1 > now.index) {
+                                            order = order.toMutableList().apply { add(at - 1, removeAt(at)) }
+                                            offset += rowHeight
+                                        }
+                                    }
+                                }.padding(8.dp),
+                                tint = if (active) p.accent else Ink.secondary,
+                            )
+                        }),
+                    )
                 }
             }
         }

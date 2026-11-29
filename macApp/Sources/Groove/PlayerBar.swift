@@ -9,11 +9,13 @@ struct PlayerBar: View {
     let lyricsSpace: Namespace.ID
     let openAlbum: (Song) -> Void
     let openArtist: (Song) -> Void
+    let openArtistId: (String) -> Void
+    @AppStorage(UIKey.lyricsPreview) private var lyricsPreview = true
 
     var body: some View {
         let p = model.palette
         HStack(spacing: 24) {
-            NowPlayingInfo(openAlbum: openAlbum, openArtist: openArtist)
+            NowPlayingInfo(openAlbum: openAlbum, openArtist: openArtist, openArtistId: openArtistId)
                 .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 6) {
                 TransportControls()
@@ -22,13 +24,16 @@ struct PlayerBar: View {
             .frame(minWidth: 320, idealWidth: 460, maxWidth: 560)
             HStack(spacing: 14) {
                 ViewThatFits(in: .horizontal) {
-                    if model.current != nil {
+                    if model.current != nil && lyricsPreview {
                         LyricPreview(showLyrics: $showLyrics, lyricsSpace: lyricsSpace)
                             .frame(minWidth: 220, idealWidth: 220, maxWidth: 440, alignment: .leading)
                     }
                     Color.clear.frame(width: 0, height: 0)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
+                if !lyricsPreview && model.current != nil {
+                    BarToggle(icon: "quote.bubble", help: showLyrics ? "Close lyrics" : "Open lyrics", isOn: $showLyrics)
+                }
                 BarToggle(
                     icon: "infinity",
                     help: model.autoplay ? "Autoplay is on: similar songs play when the queue ends" : "Autoplay similar songs when the queue ends",
@@ -62,6 +67,7 @@ private struct NowPlayingInfo: View {
     @Environment(AppModel.self) private var model
     let openAlbum: (Song) -> Void
     let openArtist: (Song) -> Void
+    let openArtistId: (String) -> Void
     @State private var hoverAlbum = false
 
     var body: some View {
@@ -93,7 +99,7 @@ private struct NowPlayingInfo: View {
                 .disabled(song.albumId == nil)
 
                 if let artist = song.artist {
-                    ArtistLink(name: artist, device: model.playingOn) { openArtist(song) }
+                    ArtistLink(name: artist, device: model.playingOn, artists: song.artists.uniqued(), pick: openArtistId) { openArtist(song) }
                         .layoutPriority(1)
                 }
             }
@@ -107,14 +113,18 @@ private struct NowPlayingInfo: View {
 private struct ArtistLink: View {
     let name: String
     let device: String?
+    /// With several credited artists, clicking asks which one to open.
+    let artists: [ArtistRef]
+    let pick: (String) -> Void
     let action: () -> Void
     @State private var hover = false
+    @State private var choosing = false
 
     var body: some View {
         HStack(spacing: 10) {
             Capsule().fill(.white.opacity(0.15)).frame(width: 1, height: 26)
             VStack(alignment: .leading, spacing: 2) {
-                Button(action: action) {
+                Button { artists.count > 1 ? (choosing = true) : action() } label: {
                     Text(name)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(.white.opacity(hover ? 1 : 0.75))
@@ -124,7 +134,17 @@ private struct ArtistLink: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { hover = $0 }
-                .help("Go to \(name)")
+                .help(artists.count > 1 ? "Choose an artist" : "Go to \(name)")
+                .popover(isPresented: $choosing, arrowEdge: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Kicker(text: "Go to artist", size: 9).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.bottom, 4)
+                        ForEach(artists, id: \.id) { artist in
+                            ArtistChoice(artist: artist) { choosing = false; pick(artist.id) }
+                        }
+                    }
+                    .padding(10)
+                    .frame(minWidth: 200, alignment: .leading)
+                }
                 if let device {
                     Label(device.uppercased(), systemImage: "hifispeaker.2.fill")
                         .font(.kicker(8))
@@ -460,5 +480,35 @@ struct DevicePicker: View {
         case "macos": "laptopcomputer"
         default: "desktopcomputer"
         }
+    }
+}
+
+private struct ArtistChoice: View {
+    @Environment(AppModel.self) private var model
+    let artist: ArtistRef
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                CoverView(coverArt: "ar-\(artist.id)", size: 120, corner: 999).frame(width: 30, height: 30)
+                Text(artist.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 8).fill(.white.opacity(hover ? 0.1 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+    }
+}
+
+extension Array where Element == ArtistRef {
+    /// Each artist once, in credit order.
+    func uniqued() -> [ArtistRef] {
+        reduce(into: []) { list, ref in if !list.contains(where: { $0.id == ref.id }) { list.append(ref) } }
     }
 }

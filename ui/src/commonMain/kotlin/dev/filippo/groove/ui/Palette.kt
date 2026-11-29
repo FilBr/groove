@@ -32,11 +32,12 @@ data class Palette(val accent: Color, val background: Color) {
         }
 
     companion object {
-        val Fallback = Palette(accent = Color(0.95f, 0.52f, 0.32f), background = Color(0.22f, 0.09f, 0.28f))
+        private val Default = Palette(accent = Color(0.95f, 0.52f, 0.32f), background = Color(0.22f, 0.09f, 0.28f))
+        val Fallback: Palette get() = activePrefs?.accent?.color?.let { Default.copy(accent = it) } ?: Default
 
         /** Builds a palette from ARGB pixels of a small (e.g. 32x32) downscaled cover. */
         fun extract(pixels: IntArray): Palette {
-            if (pixels.isEmpty()) return Fallback
+            if (pixels.isEmpty()) return Default
             val buckets = 36
             val weight = DoubleArray(buckets)
             val sums = Array(buckets) { DoubleArray(3) }
@@ -110,15 +111,17 @@ private val paletteCache = mutableMapOf<String, Palette>()
 fun rememberPalette(url: String?, headers: Map<String, String>): Palette? {
     val context = LocalPlatformContext.current
     val loader = SingletonImageLoader.get(context)
-    var palette by remember(url) { mutableStateOf(url?.let { paletteCache[it] }) }
+    var extracted by remember(url) { mutableStateOf(url?.let { paletteCache[it] }) }
+    val fixed = activePrefs?.accent?.color
+    val palette = if (fixed == null) extracted else extracted?.copy(accent = fixed)
     LaunchedEffect(url) {
-        if (url == null || palette != null) return@LaunchedEffect
+        if (url == null || extracted != null) return@LaunchedEffect
         val request = ImageRequest.Builder(context).data(url).size(32, 32).withHeaders(headers).readablePixels().build()
         val result = loader.execute(request) as? SuccessResult ?: return@LaunchedEffect
         val bitmap = result.image.toImageBitmap()
         val pixels = IntArray(bitmap.width * bitmap.height)
         bitmap.readPixels(pixels)
-        Palette.extract(pixels).also { paletteCache[url] = it; palette = it }
+        Palette.extract(pixels).also { paletteCache[url] = it; extracted = it }
     }
     return palette
 }

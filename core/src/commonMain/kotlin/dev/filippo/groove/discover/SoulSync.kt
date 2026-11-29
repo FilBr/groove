@@ -26,7 +26,8 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
-data class SoulSyncSettings(val url: String, val apiKey: String) {
+/** [url] is the public address; [localUrl] is used instead on the home Wi-Fi when it answers. */
+data class SoulSyncSettings(val url: String, val apiKey: String, val localUrl: String = "") {
     val configured: Boolean get() = url.isNotBlank() && apiKey.isNotBlank()
 }
 

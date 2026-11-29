@@ -29,14 +29,17 @@ private val meshPoints = listOf(
     0f to 1f, 0.4f to 1f, 1f to 1f,
 )
 
+private val plainDark = Palette(accent = Color(0xFF34313C), background = Color(0xFF141318))
+
 /** Drifting colour wash built from a palette, approximating the Mac mesh with radial glows. */
 @Composable
 fun AmbientBackground(palette: Palette, modifier: Modifier = Modifier, drifting: Boolean = true) {
-    val target = palette.meshColors
+    val style = activePrefs?.background ?: BackgroundStyle.Moving
+    val target = if (style == BackgroundStyle.Dark) plainDark.meshColors else palette.meshColors
     val colors = target.map { animateColorAsState(it, tween(1200), label = "mesh").value }
     // Stepped a few times a second: the drift moves under a pixel per step, and each step re-blurs the frosted bars above it.
     var t by remember { mutableFloatStateOf(0f) }
-    if (drifting) {
+    if (drifting && style == BackgroundStyle.Moving) {
         LaunchedEffect(Unit) {
             val base = t
             val start = TimeSource.Monotonic.markNow()

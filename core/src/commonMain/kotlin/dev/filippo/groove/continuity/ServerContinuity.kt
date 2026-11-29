@@ -10,6 +10,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -82,6 +84,10 @@ internal data class ServerCommand(
     val target: String? = null,
     val shuffle: Boolean? = null,
     val repeat: Int? = null,
+    /** Songs for "enqueue". */
+    val songIds: List<String>? = null,
+    /** Destination for "move". */
+    val index: Int? = null,
 )
 
 /**
@@ -183,6 +189,11 @@ class ServerContinuity internal constructor(
                 val songId = command.value?.let { session?.state?.queue?.getOrNull(it.toInt())?.id }
                 send(ServerCommand(newId(), target, "skipTo", now(), command.value, songId))
             }
+            "enqueue" -> send(ServerCommand(newId(), target, "enqueue", now(), command.value, songIds = command.queue?.map { it.id }))
+            "move", "remove" -> {
+                val songId = command.value?.let { session?.state?.queue?.getOrNull(it.toInt())?.id }
+                send(ServerCommand(newId(), target, command.action, now(), command.value, songId, index = command.to?.toInt()))
+            }
             else -> send(ServerCommand(newId(), target, command.action, now(), command.value))
         }
         // Reflects the change right away instead of waiting for the next poll.
@@ -193,6 +204,18 @@ class ServerContinuity internal constructor(
                 "seek" -> st.copy(positionMs = command.value ?: st.positionMs)
                 "shuffle" -> st.copy(shuffle = command.value == 1L)
                 "repeat" -> st.copy(repeat = command.value?.toInt() ?: st.repeat)
+                "move" -> {
+                    val from = command.value?.toInt() ?: -1
+                    val to = command.to?.toInt() ?: -1
+                    if (from in st.queue.indices && to in st.queue.indices && from != st.index) {
+                        val q = st.queue.toMutableList().apply { add(to, removeAt(from)) }
+                        st.copy(queue = q, index = q.indexOf(st.queue[st.index]).takeIf { it >= 0 } ?: st.index)
+                    } else null
+                }
+                "remove" -> {
+                    val at = command.value?.toInt() ?: -1
+                    if (at in st.queue.indices && at != st.index) st.copy(queue = st.queue.filterIndexed { i, _ -> i != at }, index = if (at < st.index) st.index - 1 else st.index) else null
+                }
                 else -> null
             }
             if (optimistic != null) _remote.value = RemoteSession(optimistic, TimeSource.Monotonic.markNow())
@@ -287,7 +310,7 @@ class ServerContinuity internal constructor(
                 interacting -> FAST_POLL_MS
                 // Playing here with other devices around: a hand-off to elsewhere should silence this one soon.
                 _activeDeviceId.value == deviceId && player.state.value.playing && online.keys.any { it != deviceId } -> PLAYING_POLL_MS
-                foreground.value -> POLL_MS
+                foreground.value && focused.value -> POLL_MS
                 else -> BACKGROUND_POLL_MS
             }
             // Wakes early when this device gains focus so its controls feel live right away.
@@ -403,6 +426,16 @@ class ServerContinuity internal constructor(
             "transfer" -> command.target?.let(::transferTo)
             "shuffle" -> player.setShuffle(command.value == 1L)
             "repeat" -> command.value?.let { player.setRepeat(it.toInt()) }
+            "enqueue" -> scope.launch {
+                val c = client() ?: return@launch
+                val songs = command.songIds.orEmpty().map { id -> async { runCatching { c.song(id) }.getOrNull() } }.awaitAll().filterNotNull()
+                if (command.value == 1L) player.playNext(songs) else player.enqueue(songs)
+            }
+            "move", "remove" -> {
+                val queue = player.state.value.queue
+                val from = queue.indexOfFirst { it.id == command.songId }.takeIf { it >= 0 && command.songId != null } ?: command.value?.toInt() ?: return
+                if (command.action == "remove") player.remove(from) else command.index?.let { player.move(from, it) }
+            }
             "load", "takeover" -> scope.launch {
                 val queue = runCatching { client()?.playQueue()?.songs }.getOrNull() ?: return@launch
                 val index = queue.indexOfFirst { it.id == command.songId }

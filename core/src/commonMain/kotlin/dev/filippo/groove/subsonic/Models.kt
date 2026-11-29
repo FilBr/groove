@@ -25,6 +25,7 @@ internal class Response(
     val similarSongs2: Songs? = null,
     val artistInfo2: ArtistInfo? = null,
     val topSongs: Songs? = null,
+    val song: Song? = null,
 )
 
 @Serializable

@@ -35,7 +35,7 @@ struct LyricsView: View {
                     SongColumn(song: song)
                         .frame(width: 260)
                     lyrics
-                        .frame(maxWidth: 640, alignment: .leading)
+                        .frame(maxWidth: 640)
                 }
                 .padding(.horizontal, 56)
                 .padding(.top, 20)
@@ -63,25 +63,29 @@ struct LyricsView: View {
                 SyncedLyrics(lines: lyrics.lines, current: model.lyricLine)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(spacing: 14) {
                         ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { _, line in
                             Text(line.value.isEmpty ? " " : line.value)
                                 .font(.display(24, weight: .semibold))
                                 .foregroundStyle(.primary.opacity(0.85))
+                                .multilineTextAlignment(.center)
                         }
                     }
+                    .frame(maxWidth: .infinity)
                     .padding(.vertical, 56)
                     .textSelection(.enabled)
                 }
                 .scrollIndicators(.never)
             }
         } else {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(spacing: 8) {
                 Kicker(text: model.lyricsLoading ? "Loading" : "No lyrics").foregroundStyle(.tint)
                 Text(model.lyricsLoading ? "Finding the words…" : "There are no lyrics for this song on your server.")
                     .font(.display(26, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
+            .frame(maxWidth: .infinity)
             .padding(.top, 56)
         }
     }
@@ -126,7 +130,7 @@ private struct SyncedLyrics: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(spacing: 22) {
                     Color.clear.frame(height: 120)
                     ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
                         LyricRow(text: line.value, state: i == current ? .current : i < current ? .past : .upcoming) {
@@ -142,7 +146,7 @@ private struct SyncedLyrics: View {
                                          .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
                                  startPoint: .top, endPoint: .bottom))
             .onChange(of: current, initial: true) {
-                withAnimation(.smooth(duration: 0.6)) { proxy.scrollTo(max(current, 0), anchor: UnitPoint(x: 0, y: 0.35)) }
+                withAnimation(.smooth(duration: 0.6)) { proxy.scrollTo(max(current, 0), anchor: UnitPoint(x: 0.5, y: 0.35)) }
             }
         }
     }
@@ -159,7 +163,9 @@ private struct LyricRow: View {
         Text(text.isEmpty ? "♪" : text)
             .font(.display(32, weight: .bold))
             .foregroundStyle(.primary.opacity(state == .current ? 1 : hover ? 0.7 : state == .past ? 0.3 : 0.45))
+            .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
             .animation(.easeOut(duration: 0.3), value: state)
             .contentShape(Rectangle())
             .onTapGesture(perform: seek)

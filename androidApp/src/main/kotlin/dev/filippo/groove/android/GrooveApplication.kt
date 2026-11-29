@@ -47,6 +47,8 @@ class GrooveApplication : Application() {
         java.io.File(cacheDir, "streams").takeIf { it.exists() }?.let { Thread { it.deleteRecursively() }.start() }
         core.resumeLastSession()
         app = AppState(core)
+        val waveforms = Waveforms(this, core)
+        app.waveform = { waveforms.get(it) }
         watchNetwork(core)
         keepAwakeWhileCasting(core)
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()

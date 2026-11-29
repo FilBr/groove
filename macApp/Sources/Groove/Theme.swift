@@ -7,9 +7,9 @@ enum Metrics {
 }
 
 extension Font {
-    /// Serif display face for headlines.
+    /// Serif display face for headlines, or the system face when serif headings are off.
     static func display(_ size: CGFloat, weight: Font.Weight = .bold) -> Font {
-        .system(size: size, weight: weight, design: .serif)
+        .system(size: size, weight: weight, design: Appearance.shared.serif ? .serif : .default)
     }
 
     /// Small wide uppercase label face.
@@ -220,18 +220,45 @@ struct SkeletonBlock: View {
 /// so the motion costs no main-thread work; a new palette fades in over the old one.
 struct AmbientBackground: NSViewRepresentable {
     let palette: Palette
+    /// Holds the drift while nothing plays, so a paused window costs no compositing.
+    var still = false
 
     func makeNSView(context: Context) -> AmbientView {
         let view = AmbientView()
         view.show(palette, animated: false)
+        view.still = still
         return view
     }
 
-    func updateNSView(_ view: AmbientView, context: Context) { view.show(palette, animated: true) }
+    func updateNSView(_ view: AmbientView, context: Context) {
+        view.show(palette, animated: true)
+        view.still = still
+    }
 }
 
 final class AmbientView: NSView {
     private var current: Palette?
+
+    var still = false { didSet { if still != oldValue { movers.forEach(freeze) } } }
+
+    private var movers: [CALayer] { (layer?.sublayers ?? []).compactMap { $0.sublayers?.first } }
+
+    /// Pauses or resumes a layer's animations where they are.
+    private func freeze(_ mover: CALayer) {
+        if still {
+            guard mover.speed != 0 else { return }
+            let t = mover.convertTime(CACurrentMediaTime(), from: nil)
+            mover.speed = 0
+            mover.timeOffset = t
+        } else {
+            guard mover.speed == 0 else { return }
+            let paused = mover.timeOffset
+            mover.speed = 1
+            mover.timeOffset = 0
+            mover.beginTime = 0
+            mover.beginTime = mover.convertTime(CACurrentMediaTime(), from: nil) - paused
+        }
+    }
 
     /// Signs for the six moving mesh coordinates in each frame.
     private static let phases: [[Float]] = [[1, -1, 1, 1, -1, -1], [-1, 1, -1, -1, 1, 1], [1, 1, -1, 1, 1, -1]]
@@ -252,9 +279,12 @@ final class AmbientView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for group in layer?.sublayers ?? [] {
-            group.bounds = bounds
-            group.position = CGPoint(x: bounds.midX, y: bounds.midY)
-            for frame in group.sublayers ?? [] { frame.frame = bounds }
+            group.frame = bounds
+            for mover in group.sublayers ?? [] {
+                mover.bounds = bounds
+                mover.position = CGPoint(x: bounds.midX, y: bounds.midY)
+                for frame in mover.sublayers ?? [] { frame.frame = bounds }
+            }
         }
         CATransaction.commit()
     }
@@ -263,9 +293,13 @@ final class AmbientView: NSView {
         guard palette != current, let root = layer else { return }
         current = palette
         let colors = palette.meshColors
+        // The group fades in a new palette; the mover inside drifts and can be frozen on its own.
         let group = CALayer()
-        group.bounds = bounds
-        group.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        group.frame = bounds
+        let mover = CALayer()
+        mover.bounds = bounds
+        mover.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        group.addSublayer(mover)
         for (i, phase) in Self.phases.enumerated() {
             let frame = CALayer()
             frame.contents = Self.render(colors, phase)
@@ -275,9 +309,10 @@ final class AmbientView: NSView {
                 frame.opacity = 0
                 frame.add(Self.fade(duration: i == 1 ? 13 : 19), forKey: "fade")
             }
-            group.addSublayer(frame)
+            mover.addSublayer(frame)
         }
-        group.add(Self.drift(), forKey: "drift")
+        mover.add(Self.drift(), forKey: "drift")
+        if still { freeze(mover) }
 
         let old = root.sublayers ?? []
         root.addSublayer(group)

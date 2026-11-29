@@ -59,6 +59,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -86,8 +88,10 @@ fun App(app: AppState) {
         val client by app.core.client.collectAsState()
         val now by app.core.nowPlaying.collectAsState()
         val c = client
-        LaunchedEffect(app.discoverEnabled) { if (!app.discoverEnabled && app.tab == Tab.Discover) app.select(Tab.Home) }
-        CompositionLocalProvider(LocalApp provides app) {
+        LaunchedEffect(app.tabs) { if (app.tab !in app.tabs && app.tabs.isNotEmpty()) app.select(app.tabs.first()) }
+        val density = LocalDensity.current
+        val scale = app.prefs.textSize.scale
+        CompositionLocalProvider(LocalApp provides app, LocalDensity provides Density(density.density, density.fontScale * scale)) {
             Box(Modifier.fillMaxSize().background(AppColors.background)) {
                 if (c == null) {
                     AmbientBackground(Palette.Fallback)
@@ -114,6 +118,7 @@ fun App(app: AppState) {
                             MessageToast(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
                         }
                         PlaylistPicker()
+                        ArtistPicker()
                     }
                 }
             }

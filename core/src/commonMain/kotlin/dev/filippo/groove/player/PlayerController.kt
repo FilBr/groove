@@ -39,6 +39,8 @@ class PlayerController(
     private val modes = MutableStateFlow(false to RepeatMode.OFF)
     /** The queue's order before shuffling, restored when shuffle is turned off. */
     private var unshuffled: List<Song>? = null
+    /** Songs autoplay added; "Add to queue" goes in front of them. */
+    private var radioIds = emptySet<String>()
     private val _userActions = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
 
     /** Emits on explicit user/remote actions (load, seek, skip) so continuity can publish promptly. */
@@ -83,6 +85,7 @@ class PlayerController(
         if (songs.isEmpty()) return
         queue.value = songs
         unshuffled = original
+        radioIds = emptySet()
         if (original != null) modes.value = true to modes.value.second
         engine.setQueue(
             songs.map { item(c, it) },
@@ -93,12 +96,71 @@ class PlayerController(
         _userActions.tryEmit(Unit)
     }
 
-    fun append(songs: List<Song>) {
+    fun append(songs: List<Song>, fromRadio: Boolean = false) {
         val c = client() ?: return
         if (songs.isEmpty()) return
         queue.value = queue.value + songs
         unshuffled = unshuffled?.plus(songs)
+        radioIds = if (fromRadio) radioIds + songs.map { it.id } else radioIds - songs.map { it.id }.toSet()
         engine.addItems(songs.map { item(c, it) })
+    }
+
+    /** Like Spotify: after the songs already added this way, before autoplay's picks; the end of the queue otherwise. */
+    fun enqueue(songs: List<Song>) {
+        val c = client() ?: return
+        if (songs.isEmpty()) return
+        val s = state.value
+        if (s.index !in s.queue.indices) return load(songs, 0, play = false)
+        val at = (s.index + 1 until s.queue.size).firstOrNull { s.queue[it].id in radioIds }
+        if (at == null) return append(songs).also { _userActions.tryEmit(Unit) }
+        radioIds = radioIds - songs.map { it.id }.toSet()
+        val q = s.queue.toMutableList().apply { addAll(at, songs) }
+        queue.value = q
+        unshuffled = unshuffled?.plus(songs)
+        engine.replaceQueue(q.map { item(c, it) }, s.index)
+        _userActions.tryEmit(Unit)
+    }
+
+    /** Right after the playing song. */
+    fun playNext(songs: List<Song>) {
+        val c = client() ?: return
+        if (songs.isEmpty()) return
+        val s = state.value
+        if (s.index !in s.queue.indices) return load(songs, 0, play = false)
+        radioIds = radioIds - songs.map { it.id }.toSet()
+        val q = s.queue.toMutableList().apply { addAll(s.index + 1, songs) }
+        queue.value = q
+        unshuffled = unshuffled?.plus(songs)
+        engine.replaceQueue(q.map { item(c, it) }, s.index)
+        _userActions.tryEmit(Unit)
+    }
+
+    /** Moves an upcoming or earlier song; the playing one keeps playing. */
+    fun move(from: Int, to: Int) {
+        val c = client() ?: return
+        val s = state.value
+        if (from !in s.queue.indices || to !in s.queue.indices || from == to || from == s.index) return
+        val q = s.queue.toMutableList().apply { add(to, removeAt(from)) }
+        val index = when {
+            from < s.index && to >= s.index -> s.index - 1
+            from > s.index && to <= s.index -> s.index + 1
+            else -> s.index
+        }
+        queue.value = q
+        engine.replaceQueue(q.map { item(c, it) }, index)
+        _userActions.tryEmit(Unit)
+    }
+
+    fun remove(at: Int) {
+        val c = client() ?: return
+        val s = state.value
+        if (at !in s.queue.indices || at == s.index) return
+        val removed = s.queue[at]
+        val q = s.queue.toMutableList().apply { removeAt(at) }
+        queue.value = q
+        unshuffled = unshuffled?.let { o -> o.indexOf(removed).takeIf { it >= 0 }?.let { o.toMutableList().apply { removeAt(it) } } ?: o }
+        engine.replaceQueue(q.map { item(c, it) }, if (at < s.index) s.index - 1 else s.index)
+        _userActions.tryEmit(Unit)
     }
 
     private fun item(c: SubsonicClient, song: Song) = EngineItem(

@@ -18,6 +18,9 @@ res=androidApp/src/main/res
 mkdir -p $res/drawable-nodpi
 ffmpeg -v error -y -i $src -vf "scale=288:288:flags=lanczos,pad=432:432:72:72,fillborders=left=72:right=72:top=72:bottom=72:mode=smear" $res/drawable-nodpi/ic_launcher_background.png
 
+# Android launch screen: the glowing disc alone, fitted inside the splash icon's visible circle
+ffmpeg -v error -y -i $src -vf "format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='255*pow(clip((480-hypot(X-511.5,Y-511.5))/140,0,1),1.6)',scale=628:628:flags=lanczos,pad=864:864:118:118:color=black@0" $res/drawable-nodpi/splash_disc.png
+
 # Windows and the desktop window: rounded corners, since nothing masks them
 ffmpeg -v error -y -i $src -vf "format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='255*lte(pow(max(0,abs(X-511.5)-331.5),2)+pow(max(0,abs(Y-511.5)-331.5),2),180*180)',scale=256:256:flags=lanczos" "$tmp/rounded.png"
 ffmpeg -v error -y -i "$tmp/rounded.png" icons/groove.ico

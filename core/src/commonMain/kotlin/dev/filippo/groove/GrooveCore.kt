@@ -130,6 +130,7 @@ class GrooveCore(
         _homeWifi.value = clean
         probeLocal()
         cast.recheckHomeAssistant()
+        recheckSoulSync()
     }
 
     /** Platforms report the current Wi-Fi name here (null if it can't be read, "" when not on Wi-Fi). */
@@ -138,6 +139,7 @@ class GrooveCore(
         _wifiName.value = name
         probeLocal()
         cast.recheckHomeAssistant()
+        recheckSoulSync()
     }
 
     /** Whether the local address should be tried on this network. */
@@ -203,6 +205,7 @@ class GrooveCore(
     /** Call when the network changes: re-checks whether the local address is reachable. */
     fun networkChanged() {
         probeLocal()
+        recheckSoulSync()
         if (!serverStatus.reachable.value) checkServer()
         cast.refresh()
         downloads.retry()
@@ -341,22 +344,67 @@ class GrooveCore(
         get() = radio.enabled
         set(value) { radio.enabled = value }
 
+    /** Now Playing draws the seek bar as the song's waveform (on by default; only "off" is stored). */
+    var waveformSeekBar: Boolean
+        get() = store.read("waveformSeekBar") != "0"
+        set(value) { store.write("waveformSeekBar", if (value) null else "0") }
+
     /** Whether pages show SoulSync music that isn't in the library. */
     var showMissing: Boolean
         get() = store.read("showMissing") != "false"
         set(value) { store.write("showMissing", if (value) null else "false") }
+
+    private val _soulSyncUsingLocal = MutableStateFlow(false)
+    /** Whether SoulSync is reached through its local address right now. */
+    val soulSyncUsingLocal: StateFlow<Boolean> = _soulSyncUsingLocal.asStateFlow()
+    private var soulSyncCheck: Job? = null
 
     private val _soulSync = MutableStateFlow(loadSoulSync())
     /** Present when a SoulSync instance is configured: finds missing music and wishlists it. */
     val soulSync: StateFlow<SoulSyncClient?> = _soulSync.asStateFlow()
 
     val soulSyncSettings: SoulSyncSettings
-        get() = SoulSyncSettings(store.read("soulsyncUrl").orEmpty(), store.read("soulsyncKey").orEmpty())
+        get() = SoulSyncSettings(store.read("soulsyncUrl").orEmpty(), store.read("soulsyncKey").orEmpty(), store.read("soulsyncLocalUrl").orEmpty())
 
+    /** Saves the public address and key; removing them also removes the local address. */
     fun saveSoulSync(url: String, apiKey: String) {
         store.write("soulsyncUrl", url.trim().ifEmpty { null })
         store.write("soulsyncKey", apiKey.trim().ifEmpty { null })
+        if (url.isBlank() || apiKey.isBlank()) store.write("soulsyncLocalUrl", null)
         _soulSync.value = loadSoulSync()
+        recheckSoulSync()
+    }
+
+    /** Picks SoulSync's local address on a home Wi-Fi when it answers, otherwise the public one. */
+    private fun recheckSoulSync() {
+        soulSyncCheck?.cancel()
+        soulSyncCheck = scope.launch {
+            delay(800)
+            val settings = soulSyncSettings
+            val local = settings.localUrl.takeIf { settings.configured && it.isNotBlank() && atHome() }
+            val reachable = local != null && withTimeoutOrNull(2_500) {
+                runCatching { SoulSyncClient(http, settings.copy(url = local)).check() }.isSuccess
+            } == true
+            if (reachable == _soulSyncUsingLocal.value) return@launch
+            _soulSyncUsingLocal.value = reachable
+            _soulSync.value = loadSoulSync()
+        }
+    }
+
+    fun saveSoulSyncLocal(url: String) {
+        store.write("soulsyncLocalUrl", url.trim().trimEnd('/').ifEmpty { null }?.let { if ("://" in it) it else "http://$it" })
+        _soulSyncUsingLocal.value = false
+        _soulSync.value = loadSoulSync()
+        recheckSoulSync()
+    }
+
+    /** Checks a local address with the saved key. */
+    @Throws(Exception::class)
+    suspend fun testSoulSyncLocal(url: String): String {
+        val settings = soulSyncSettings.takeIf { it.configured } ?: return "Set up SoulSync first"
+        val base = url.trim().let { if ("://" in it) it else "http://$it" }
+        return runCatching { withTimeout(4_000) { SoulSyncClient(http, settings.copy(url = base)).check() }; "SoulSync answers here" }
+            .getOrElse { "Not reachable from here: ${it.message ?: it::class.simpleName}" }
     }
 
     /** Uses a SoulSync instance for this run only, without saving it (screenshot testing). */
@@ -426,7 +474,9 @@ class GrooveCore(
     }
 
     private fun loadSoulSync(): SoulSyncClient? =
-        soulSyncSettings.takeIf { it.configured }?.let { SoulSyncClient(http, it) }
+        soulSyncSettings.takeIf { it.configured }?.let { s ->
+            SoulSyncClient(http, if (_soulSyncUsingLocal.value && s.localUrl.isNotBlank()) s.copy(url = s.localUrl) else s)
+        }
 
     val deviceId: String = store.read("deviceId") ?: Uuid.random().toString().also { store.write("deviceId", it) }
 
@@ -500,6 +550,7 @@ class GrooveCore(
     }.stateIn(scope, SharingStarted.Eagerly, NowPlaying(emptyList(), -1, 0, 0, false, null, null))
 
     init {
+        recheckSoulSync()
         store.read("playerModes")?.split(",")?.let { (shuffle, repeat) -> player.adoptModes(shuffle == "1", repeat.toIntOrNull() ?: 0) }
         scope.launch {
             player.state.map { "${if (it.shuffle) 1 else 0},${it.repeat}" }.distinctUntilChanged().drop(1).collect { store.write("playerModes", it) }
@@ -642,6 +693,29 @@ class GrooveCore(
     fun previous() = control(RemoteCommand("previous")) { player.previous() }
     fun seekTo(ms: Long) = control(RemoteCommand("seek", ms)) { player.seekTo(ms) }
     fun skipTo(index: Int) = control(RemoteCommand("skipTo", index.toLong())) { player.skipTo(index) }
+
+    /** Adds to the queue without interrupting: next when autoplay is choosing songs, at the end otherwise. */
+    fun addToQueue(songs: List<Song>) {
+        val list = if (offline.value && remoteTarget() == null) songs.filter { downloads.state.value.playable(it.id) } else songs
+        if (list.isEmpty()) return
+        control(RemoteCommand("enqueue", queue = list)) { player.enqueue(list) }
+    }
+
+    /** Right after the playing song. */
+    fun playNext(songs: List<Song>) {
+        val list = if (offline.value && remoteTarget() == null) songs.filter { downloads.state.value.playable(it.id) } else songs
+        if (list.isEmpty()) return
+        control(RemoteCommand("enqueue", 1, queue = list)) { player.playNext(list) }
+    }
+
+    /** A display preference saved on this device; null means the default. */
+    fun setting(key: String): String? = store.read("ui.$key")
+
+    fun saveSetting(key: String, value: String?) = store.write("ui.$key", value)
+
+    fun moveInQueue(from: Int, to: Int) = control(RemoteCommand("move", from.toLong(), to = to.toLong())) { player.move(from, to) }
+
+    fun removeFromQueue(index: Int) = control(RemoteCommand("remove", index.toLong())) { player.remove(index) }
 
     fun playOn(targetDeviceId: String) {
         if (cast.active.value != null) {

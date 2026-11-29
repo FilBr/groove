@@ -80,17 +80,20 @@ fun HomeScreen() {
                 app.core.downloads.cachedSongs().filter { it.id !in app.downloads.songIds }.take(10),
             )
         } else {
-            item {
-                Box(Modifier.padding(horizontal = Metrics.page)) {
-                    when (val f = featured) {
-                        is Load.Ok -> f.value?.let { FeaturedAlbum(it) }
-                        else -> FeaturedSkeleton()
+            app.prefs.homeSections.forEach { section ->
+                when (section) {
+                    HomeSection.Featured -> item(key = "featured") {
+                        Box(Modifier.padding(horizontal = Metrics.page)) {
+                            when (val f = featured) {
+                                is Load.Ok -> f.value?.let { FeaturedAlbum(it) }
+                                else -> FeaturedSkeleton()
+                            }
+                        }
                     }
+                    HomeSection.Discover -> homeDiscoverShelves(app)
+                    else -> shelves.firstOrNull { it.first == section.id }?.let { (type, title) -> item(key = type) { AlbumShelf(type, title) } }
                 }
             }
-            shelves.take(2).forEach { (type, title) -> item(key = type) { AlbumShelf(type, title) } }
-            homeDiscoverShelves(app)
-            shelves.drop(2).forEach { (type, title) -> item(key = type) { AlbumShelf(type, title) } }
         }
     }
 }
@@ -102,7 +105,7 @@ private fun LazyListScope.offlineShelves(saved: List<DownloadedCollection>, rece
         Column(Modifier.padding(horizontal = Metrics.page - 6.dp)) {
             SectionHeader("Played recently", Modifier.padding(start = 6.dp), size = 22.sp)
             Column(Modifier.padding(top = 14.dp).glassCard(radius = 18.dp).padding(vertical = 6.dp)) {
-                recent.forEachIndexed { i, song -> TrackRow(song, i, RowStyle.Artwork, Palette.Fallback.accent, { app.core.playSongs(recent, i) }) }
+                recent.forEachIndexed { i, song -> TrackRow(song, i, RowStyle.Artwork, Palette.Fallback.accent, { app.core.playSongs(if (app.prefs.tapPlaysOnlySong) listOf(song) else recent, if (app.prefs.tapPlaysOnlySong) 0 else i) }) }
             }
         }
     }

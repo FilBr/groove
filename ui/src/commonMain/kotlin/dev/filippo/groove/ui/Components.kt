@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
@@ -231,7 +233,12 @@ enum class RowStyle { Numbered, Artwork }
 
 /** A track in a list: number or artwork, title and artist, duration; long-press for more later. */
 @Composable
-fun TrackRow(song: Song, index: Int, style: RowStyle, accent: Color, onClick: () -> Unit, showArtist: Boolean = true, onRemove: (() -> Unit)? = null) {
+fun TrackRow(
+    song: Song, index: Int, style: RowStyle, accent: Color, onClick: () -> Unit, showArtist: Boolean = true, onRemove: (() -> Unit)? = null,
+    swipeLeft: SwipeAction? = trackSwipe(LocalApp.current.prefs.swipeLeft, song, accent),
+    swipeRight: SwipeAction? = trackSwipe(LocalApp.current.prefs.swipeRight, song, accent),
+    trailing: (@Composable () -> Unit)? = null,
+) {
     val app = LocalApp.current
     val now by app.core.nowPlaying.collectAsState()
     val current = now.current?.id == song.id
@@ -239,6 +246,10 @@ fun TrackRow(song: Song, index: Int, style: RowStyle, accent: Color, onClick: ()
     val selecting = app.selection.isNotEmpty()
     val selected = selecting && app.selection.any { it.id == song.id }
     val unavailable by remember(song.id) { derivedStateOf { app.offline && !app.downloads.playable(song.id) } }
+    val compact = app.prefs.compact
+    val art = if (compact) 36.dp else 44.dp
+    val swipeOn = !selecting && !unavailable
+    SwipeToAct(swipeLeft.takeIf { swipeOn }, swipeRight.takeIf { swipeOn }) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -249,20 +260,20 @@ fun TrackRow(song: Song, index: Int, style: RowStyle, accent: Color, onClick: ()
                 onLongClick = { if (selecting) app.toggleSelected(song) else menu = true },
                 onClick = { if (selecting) app.toggleSelected(song) else onClick() },
             )
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(Modifier.width(if (style == RowStyle.Artwork) 44.dp else 26.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(if (style == RowStyle.Artwork) art else 26.dp), contentAlignment = Alignment.Center) {
             when {
                 selecting -> Icon(
                     if (selected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, if (selected) "Selected" else "Not selected",
                     Modifier.size(24.dp), tint = if (selected) accent else Ink.tertiary,
                 )
                 style == RowStyle.Artwork -> {
-                    Cover(song.coverArt, Modifier.size(44.dp), size = 120, corner = 6.dp)
+                    Cover(song.coverArt, Modifier.size(art), size = 120, corner = 6.dp)
                     if (current) {
-                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(art).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                             Equalizer(now.playing, Color.White)
                         }
                     }
@@ -287,7 +298,9 @@ fun TrackRow(song: Song, index: Int, style: RowStyle, accent: Color, onClick: ()
         }
         if (app.isStarred(song)) Icon(Icons.Default.Favorite, "Favourite", Modifier.size(14.dp), tint = accent)
         Text(formatTime(song.duration * 1000L), style = body(12.sp, color = Ink.secondary))
+        trailing?.invoke()
         Box { TrackMenu(song, accent, menu, onPlay = onClick, onRemove = onRemove) { menu = false } }
+    }
     }
 }
 
@@ -301,6 +314,12 @@ private fun TrackMenu(song: Song, accent: Color, open: Boolean, onPlay: () -> Un
             RatingStars(app.rating(song.id, song.userRating), accent, Modifier.padding(top = 4.dp)) { app.setRating(song.id, song.userRating, it) }
         }
         MenuItem("Play", Icons.Default.PlayArrow) { onPlay(); onDismiss() }
+        MenuItem("Play next", Icons.AutoMirrored.Filled.PlaylistPlay) {
+            app.core.playNext(listOf(song)); app.showMessage("Playing ${song.title} next"); onDismiss()
+        }
+        MenuItem("Add to queue", Icons.AutoMirrored.Filled.QueueMusic) {
+            app.core.addToQueue(listOf(song)); app.showMessage("Added ${song.title} to the queue"); onDismiss()
+        }
         MenuItem("Add to playlist", Icons.AutoMirrored.Filled.PlaylistAdd) { app.playlistTarget = listOf(song); onDismiss() }
         onRemove?.let { remove -> MenuItem("Remove from playlist", Icons.Default.RemoveCircleOutline) { remove(); onDismiss() } }
         MenuItem("Select", Icons.Default.Checklist) { app.toggleSelected(song); onDismiss() }
@@ -309,7 +328,9 @@ private fun TrackMenu(song: Song, accent: Color, open: Boolean, onPlay: () -> Un
             app.toggleStar(song); onDismiss()
         }
         song.albumId?.let { id -> MenuItem("Go to album", Icons.Default.Album) { app.navigate(Screen.Album(id)); onDismiss() } }
-        song.artistId?.let { id -> MenuItem("Go to artist", Icons.Default.Person) { app.navigate(Screen.Artist(id)); onDismiss() } }
+        if (song.artistId != null || song.artists.isNotEmpty()) {
+            MenuItem(if (song.artists.distinctBy { it.id }.size > 1) "Go to artists" else "Go to artist", Icons.Default.Person) { app.openArtist(song); onDismiss() }
+        }
         ShareMenuItems(ShareItem(song), onDismiss)
     }
 }
@@ -359,11 +380,12 @@ fun rememberVariantView(songs: List<Song>): VariantView {
 /** Glass card holding a list of tracks separated by hairlines. */
 @Composable
 fun TrackCard(songs: List<Song>, style: RowStyle, accent: Color, modifier: Modifier = Modifier, albumArtist: String? = null, onRemove: ((Int) -> Unit)? = null, variants: VariantView? = null, onPlay: (Int) -> Unit) {
+    val app = LocalApp.current
     Column(modifier.fillMaxWidth().glassCard(radius = 20.dp).padding(6.dp)) {
         songs.forEachIndexed { i, song ->
             if (i > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Ink.hairline))
             Box(Modifier.alpha(if (variants != null && song.id in variants.dimmed) 0.4f else 1f)) {
-                TrackRow(song, i, style, accent, { onPlay(i) }, showArtist = albumArtist == null || song.artist != albumArtist, onRemove = onRemove?.let { { it(i) } })
+                TrackRow(song, i, style, accent, { if (app.prefs.tapPlaysOnlySong) app.core.playSongs(listOf(song)) else onPlay(i) }, showArtist = albumArtist == null || song.artist != albumArtist, onRemove = onRemove?.let { { it(i) } })
             }
         }
         variants?.footer?.let { label ->

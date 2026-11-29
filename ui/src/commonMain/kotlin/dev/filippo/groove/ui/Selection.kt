@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
@@ -38,23 +41,33 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 
-/** Floating bar while tracks are selected: play them or add them to a playlist. */
+/** Floating bar while tracks are selected: queue them, add them to a playlist or play them. */
 @Composable
 fun SelectionBar(modifier: Modifier = Modifier) {
     val app = LocalApp.current
     AnimatedVisibility(app.selection.isNotEmpty(), modifier, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
         Row(
-            Modifier.fillMaxWidth().glassCard(radius = 22.dp, tint = Color.Black.copy(alpha = 0.45f), shadow = true).padding(start = 6.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+            Modifier.fillMaxWidth()
+                .shadow(18.dp, RoundedCornerShape(22.dp), ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.4f))
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xF51B1A21))
+                .border(1.dp, Ink.stroke, RoundedCornerShape(22.dp)).padding(start = 6.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             CircleIconButton(Icons.Default.Close, "Clear selection", size = 36.dp) { app.selection.clear() }
-            Text("${app.selection.size} selected", Modifier.weight(1f), style = body(14.sp, FontWeight.SemiBold))
-            PillButton("Play", Icons.Default.PlayArrow) {
+            Text("${app.selection.size} selected", Modifier.weight(1f), style = body(14.sp, FontWeight.SemiBold), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            CircleIconButton(Icons.AutoMirrored.Filled.QueueMusic, "Add to queue") {
+                val songs = app.selection.toList()
+                app.core.addToQueue(songs)
+                app.showMessage(if (songs.size == 1) "Added ${songs[0].title} to the queue" else "Added ${songs.size} tracks to the queue")
+                app.selection.clear()
+            }
+            CircleIconButton(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist") { app.playlistTarget = app.selection.toList() }
+            PlayCircle(Icons.Default.PlayArrow, "Play", size = 40.dp) {
                 app.core.playSongs(app.selection.toList())
                 app.selection.clear()
             }
-            PillButton("Add to playlist", Icons.AutoMirrored.Filled.PlaylistAdd, filled = true) { app.playlistTarget = app.selection.toList() }
         }
     }
 }
@@ -114,6 +127,30 @@ fun MessageToast(modifier: Modifier = Modifier) {
     AnimatedVisibility(app.message != null, modifier, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut()) {
         Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF26262C)).padding(horizontal = 18.dp, vertical = 10.dp)) {
             Text(app.message.orEmpty(), style = body(13.sp, FontWeight.Medium))
+        }
+    }
+}
+
+/** Asks which of a song's credited artists to open. */
+@Composable
+fun ArtistPicker() {
+    val app = LocalApp.current
+    val artists = app.artistChoice ?: return
+    Dialog(onDismissRequest = { app.artistChoice = null }) {
+        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().dialogCard().padding(20.dp)) {
+            Kicker("${artists.size} artists")
+            Text("Go to artist", Modifier.padding(top = 6.dp), style = display(26.sp, FontWeight.Black))
+            TitleRule(Modifier.padding(top = 10.dp, bottom = 8.dp))
+            artists.forEach { artist ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).tap { app.goToArtist(artist.id) }.padding(vertical = 8.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Cover("ar-${artist.id}", Modifier.size(44.dp), size = 120, corner = 22.dp)
+                    Text(artist.name, Modifier.weight(1f), style = body(16.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
     }
 }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="groove_background">#120A18</color>
+
+    <style name="Theme.Groove" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/groove_background</item>
+        <item name="android:colorBackground">@color/groove_background</item>
+    </style>
+</resources>

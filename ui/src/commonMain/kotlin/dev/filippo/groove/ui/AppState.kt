@@ -18,6 +18,7 @@ import dev.filippo.groove.discover.RemoteTrack
 import dev.filippo.groove.discover.SoulSyncState
 import dev.filippo.groove.discover.TrackAcquire
 import kotlin.time.Clock
+import dev.filippo.groove.subsonic.ArtistRef
 import dev.filippo.groove.subsonic.Song
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -44,11 +45,39 @@ sealed interface Screen {
 class AppState(val core: GrooveCore) {
     /** Asks for the permission needed to read the Wi-Fi name (Android); null where it isn't available. */
     var requestWifiName: (() -> Unit)? = null
+    /** Loudness of a song in evenly spaced slices, 0..1, for the waveform seek bar; null where it isn't available. */
+    var waveform: (suspend (Song) -> FloatArray?)? = null
+    val prefs = Prefs(core).also { activePrefs = it }
+    private var waveformState by mutableStateOf(core.waveformSeekBar)
+    var waveformSeekBar: Boolean
+        get() = waveformState
+        set(value) { core.waveformSeekBar = value; waveformState = value }
+
+    /** Credited artists to pick from, shown when a song with several is tapped. */
+    var artistChoice by mutableStateOf<List<ArtistRef>?>(null)
+    private var artistChoiceInLibrary = false
+
+    /** Opens the song's artist, or asks which one when several are credited. */
+    fun openArtist(song: Song, inLibrary: Boolean = false) {
+        val refs = song.artists.distinctBy { it.id }
+        if (refs.size > 1) {
+            artistChoiceInLibrary = inLibrary
+            artistChoice = refs
+            return
+        }
+        goToArtist(refs.firstOrNull()?.id ?: song.artistId ?: return, inLibrary)
+    }
+
+    fun goToArtist(id: String, inLibrary: Boolean = artistChoiceInLibrary) {
+        artistChoice = null
+        if (inLibrary) select(Tab.Library)
+        navigate(Screen.Artist(id))
+    }
     private val stacks: Map<Tab, SnapshotStateList<Screen>> = Tab.entries.associateWith { mutableStateListOf<Screen>(Screen.Root(it)) }
 
-    var tab by mutableStateOf(Tab.Home)
+    var tab by mutableStateOf(prefs.tabs.first())
         private set
-    var librarySection by mutableStateOf(LibrarySection.Albums)
+    var librarySection by mutableStateOf(prefs.librarySection)
     var searchQuery by mutableStateOf("")
 
     /** Set to open the keyboard on the search field; the field clears it once focused. */
@@ -79,7 +108,7 @@ class AppState(val core: GrooveCore) {
     val discoverEnabled: Boolean get() = soulSync != null && showMissing && !offline
 
     /** Tabs shown in the navigation; Discover needs SoulSync. */
-    val tabs: List<Tab> get() = Tab.entries.filter { it != Tab.Discover || discoverEnabled }
+    val tabs: List<Tab> get() = prefs.tabs.filter { it != Tab.Discover || discoverEnabled }
 
     /** SoulSync's wishlist and downloads, refreshed while a SoulSync page is on screen. */
     var acquire by mutableStateOf<SoulSyncState?>(null)
@@ -216,6 +245,7 @@ class AppState(val core: GrooveCore) {
         val s = stacks.getValue(tab)
         when {
             selection.isNotEmpty() -> selection.clear()
+            playerOpen && playerPage != PlayerPage.Cover -> playerPage = PlayerPage.Cover
             playerOpen -> playerOpen = false
             s.size > 1 -> s.removeAt(s.lastIndex)
             tab != Tab.Home -> tab = Tab.Home

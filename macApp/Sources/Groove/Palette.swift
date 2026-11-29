@@ -3,8 +3,16 @@ import SwiftUI
 
 /// Colours derived from a cover: a vivid accent and a dark tint for surfaces.
 struct Palette: Equatable, @unchecked Sendable {
-    let accent: NSColor
+    /// The cover's own accent; `accent` gives the one picked in Settings → Appearance instead, if any.
+    let artAccent: NSColor
     let background: NSColor
+
+    init(accent: NSColor, background: NSColor) {
+        artAccent = accent
+        self.background = background
+    }
+
+    var accent: NSColor { Appearance.shared.accent ?? artAccent }
 
     static let fallback = Palette(
         accent: NSColor(srgbRed: 0.95, green: 0.52, blue: 0.32, alpha: 1),
@@ -25,8 +33,8 @@ struct Palette: Equatable, @unchecked Sendable {
         let dark = Self.tone(background, hueShift: 0, saturation: 1.1, brightness: 0.5)
         let base = Self.tone(background, hueShift: 0, saturation: 1.3, brightness: 1.4)
         let shifted = Self.tone(background, hueShift: 0.07, saturation: 1.4, brightness: 1.8)
-        let dim = Self.tone(accent, hueShift: -0.05, saturation: 1.1, brightness: 0.55)
-        let glow = Self.tone(accent, hueShift: 0, saturation: 1.15, brightness: 0.95)
+        let dim = Self.tone(artAccent, hueShift: -0.05, saturation: 1.1, brightness: 0.55)
+        let glow = Self.tone(artAccent, hueShift: 0, saturation: 1.15, brightness: 0.95)
         return [dark, shifted, dark,
                 dim, glow, base,
                 dark, dim, dark]

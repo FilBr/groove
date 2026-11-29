@@ -1,6 +1,10 @@
 package dev.filippo.groove.ui
 
 import androidx.compose.foundation.horizontalScroll
+import kotlin.math.roundToInt
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Slider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +45,17 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.SwitchDefaults
@@ -164,11 +179,10 @@ fun LoginScreen(app: AppState) {
 }
 
 @Composable
-private fun SettingsCard(kicker: String, title: String, subtitle: String?, content: @Composable () -> Unit) {
+internal fun SettingsCard(title: String, subtitle: String?, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().glassCard(radius = 22.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column {
-            Kicker(kicker)
-            Text(title, Modifier.padding(top = 4.dp), style = display(22.sp, FontWeight.Black))
+            Text(title, style = display(20.sp, FontWeight.Black))
             if (subtitle != null) Text(subtitle, Modifier.padding(top = 4.dp), style = body(13.sp, color = Ink.secondary))
         }
         content()
@@ -176,62 +190,97 @@ private fun SettingsCard(kicker: String, title: String, subtitle: String?, conte
 }
 
 @Composable
-private fun StatusLine(ok: Boolean, text: String) {
+internal fun StatusLine(ok: Boolean, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(if (ok) Color(0xFF6EE7A0) else Color(0xFFFF8A80)))
         Text(text, style = body(13.sp, FontWeight.Medium, Ink.secondary))
     }
 }
 
-enum class SettingsSection(val title: String) {
-    Server("Server"), HomeNetwork("Home network"), Speakers("Speakers"), Playback("Playback"),
-    Storage("Storage"), Devices("Devices"), SoulSync("SoulSync"),
+enum class SettingsSection(val title: String, val group: String?, val icon: ImageVector) {
+    Account("Account & server", null, Icons.Default.Person),
+    Playback("Playback", "Listening", Icons.Default.PlayCircle),
+    Storage("Downloads & storage", "Listening", Icons.Default.Download),
+    Appearance("Appearance", "Look & feel", Icons.Default.Palette),
+    NowPlaying("Now Playing", "Look & feel", Icons.Default.GraphicEq),
+    Layout("Layout", "Look & feel", Icons.Default.Dashboard),
+    Speakers("Speakers", "Connections", Icons.Default.Speaker),
+    Devices("Groove Connect", "Connections", Icons.Default.Devices),
+    Integrations("Integrations", "Connections", Icons.Default.Extension),
 }
 
-/** Settings menu: one row per section, each opening its own page. */
+/** Settings menu: the account on top, then the other sections in groups, each opening its own page. */
 @Composable
 fun SettingsScreen() {
     val app = LocalApp.current
     val core = app.core
+    val prefs = app.prefs
     val creds by core.credentials.collectAsState()
     val hub by core.hub.collectAsState()
-    val localSaved by core.localServer.collectAsState()
     val usingLocal by core.usingLocal.collectAsState()
-    val homeWifi by core.homeWifi.collectAsState()
+    val localSaved by core.localServer.collectAsState()
     val speakers by core.cast.targets.collectAsState()
     val soulSync by core.soulSync.collectAsState()
     val downloads by core.downloads.state.collectAsState()
     val pad = LocalPagePadding.current
     fun summary(section: SettingsSection): String = when (section) {
-        SettingsSection.Server -> creds?.let { "${it.username} · ${it.serverUrl.substringAfter("://")}" } ?: "Not signed in"
-        SettingsSection.HomeNetwork -> when {
-            localSaved.isBlank() && core.cast.homeAssistant.localUrl.isBlank() -> "No local addresses"
-            usingLocal -> "Using the local address"
-            else -> "Using the public address"
-        } + if (homeWifi.isNotEmpty()) " · ${homeWifi.joinToString(", ")}" else ""
-        SettingsSection.Speakers -> if (speakers.isEmpty() && !core.cast.homeAssistant.configured) "None found" else plural(speakers.size, "speaker")
-        SettingsSection.Playback -> core.skippedVariants.size.let { if (it == 0) "Nothing skipped" else "Skipping ${plural(it, "kind")} of version" }
+        SettingsSection.Account -> ""
+        SettingsSection.Playback -> listOf(
+            if (core.autoplay) "Autoplay on" else "Autoplay off",
+            if (prefs.swipeLeft == SwipeChoice.None) "No swipe" else "Swipe left: ${prefs.swipeLeft.label.lowercase()}",
+        ).joinToString(" · ")
         SettingsSection.Storage -> listOfNotNull(
             downloads.collections.size.takeIf { it > 0 }?.let { "${plural(it, "download")} · ${formatBytes(downloads.bytes)}" },
             downloads.cacheBytes.takeIf { it > 0 }?.let { "${formatBytes(it)} cached" },
         ).joinToString(" · ").ifEmpty { "No downloads" }
-        SettingsSection.Devices -> hub.deviceName
-        SettingsSection.SoulSync -> if (soulSync != null) "Connected" else "Not set up"
+        SettingsSection.Appearance -> listOf(
+            prefs.accent.let { if (it == AccentChoice.Art) "Colours from album art" else "${it.label} accent" },
+            if (prefs.serif) "serif headings" else "system headings",
+        ).joinToString(" · ")
+        SettingsSection.NowPlaying -> listOfNotNull(
+            if (app.waveform == null) null else if (app.waveformSeekBar) "Waveform" else "Plain seek bar",
+            if (prefs.lyricsPreview) "lyrics preview" else "no lyrics preview",
+            prefs.background.label.lowercase(),
+        ).joinToString(" · ").replaceFirstChar { it.uppercase() }
+        SettingsSection.Layout -> "${plural(app.tabs.size, "tab")} · ${plural(prefs.homeSections.size, "Home section")}"
+        SettingsSection.Speakers -> if (speakers.isEmpty()) "None found" else plural(speakers.size, "speaker")
+        SettingsSection.Devices -> "This device: ${hub.deviceName}"
+        SettingsSection.Integrations -> listOfNotNull(
+            "SoulSync".takeIf { soulSync != null },
+            "Home Assistant".takeIf { core.cast.homeAssistant.configured },
+        ).let { if (it.isEmpty()) "SoulSync, Home Assistant" else it.joinToString(" · ") + " connected" }
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        item { PageHeader("Preferences", "Settings", Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { PageHeader("Preferences", "Settings", Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp, bottom = 8.dp)) }
         item {
-            Column(Modifier.padding(horizontal = Metrics.page).fillMaxWidth().glassCard(radius = 22.dp).padding(vertical = 6.dp)) {
-                SettingsSection.entries.forEach { section ->
-                    Row(
-                        Modifier.fillMaxWidth().tap { app.navigate(Screen.SettingsPage(section)) }.padding(horizontal = 18.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(section.title, style = display(19.sp, FontWeight.Black))
-                            Text(summary(section), Modifier.padding(top = 2.dp), style = body(13.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(
+                Modifier.padding(horizontal = Metrics.page).fillMaxWidth().glassCard(radius = 22.dp)
+                    .tap { app.navigate(Screen.SettingsPage(SettingsSection.Account)) }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(Modifier.size(48.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
+                    Text(creds?.username?.take(1)?.uppercase() ?: "?", style = display(22.sp, FontWeight.Black), color = Color.Black)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(creds?.username ?: "Not signed in", style = display(20.sp, FontWeight.Black), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(creds?.serverUrl?.substringAfter("://").orEmpty(), style = body(13.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (creds != null) Box(Modifier.padding(top = 6.dp)) {
+                        StatusLine(true, if (localSaved.isNotBlank() && usingLocal) "Connected at home" else "Connected through the public address")
+                    }
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(22.dp), tint = Ink.secondary)
+            }
+        }
+        SettingsSection.entries.filter { it.group != null }.groupBy { it.group!! }.forEach { (group, sections) ->
+            item(key = group) {
+                Column(Modifier.padding(horizontal = Metrics.page).padding(top = 14.dp)) {
+                    Kicker(group, Modifier.padding(start = 6.dp, bottom = 8.dp))
+                    Column(Modifier.fillMaxWidth().glassCard(radius = 22.dp).padding(vertical = 4.dp)) {
+                        sections.forEachIndexed { i, section ->
+                            if (i > 0) Box(Modifier.fillMaxWidth().padding(start = 64.dp).height(1.dp).background(Ink.hairline))
+                            SettingsRow(section, summary(section)) { app.navigate(Screen.SettingsPage(section)) }
                         }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(22.dp), tint = Ink.secondary)
                     }
                 }
             }
@@ -240,18 +289,38 @@ fun SettingsScreen() {
 }
 
 @Composable
+private fun SettingsRow(section: SettingsSection, summary: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().tap(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(Ink.fill), contentAlignment = Alignment.Center) {
+            Icon(section.icon, null, Modifier.size(20.dp), tint = Color.White)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(section.title, style = body(16.sp, FontWeight.SemiBold))
+            Text(summary, Modifier.padding(top = 1.dp), style = body(13.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(22.dp), tint = Ink.secondary)
+    }
+}
+
+@Composable
 fun SettingsPageScreen(section: SettingsSection) {
     val pad = LocalPagePadding.current
     LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        item { PageHeader("Settings", section.title, Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) }
+        item { PageHeader(section.group ?: "Settings", section.title, Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) }
         val cards: List<@Composable () -> Unit> = when (section) {
-            SettingsSection.Server -> listOf({ ServerCard() })
-            SettingsSection.HomeNetwork -> listOf({ HomeWifiCard() }, { NavidromeLocalCard() }, { HomeAssistantLocalCard() })
-            SettingsSection.Speakers -> listOf({ HomeAssistantCard() }, { SpeakersFoundCard() })
-            SettingsSection.Playback -> listOf({ PlaybackCard() }, { VariantDisplayCard() })
+            SettingsSection.Account -> listOf({ ServerCard() }, { HomeWifiCard() })
+            SettingsSection.Playback -> listOf({ PlaybackPrefsCard() }, { SwipeCard() }, { VersionsCard() })
             SettingsSection.Storage -> listOf({ DownloadsCard() }, { StorageCard() })
+            SettingsSection.Appearance -> listOf({ AccentCard() }, { TextCard() })
+            SettingsSection.NowPlaying -> listOf({ NowPlayingCard() })
+            SettingsSection.Layout -> listOf({ TabsCard() }, { HomeSectionsCard() }, { LibraryDefaultsCard() })
+            SettingsSection.Speakers -> listOf({ SpeakersFoundCard() })
             SettingsSection.Devices -> listOf({ DevicesCard() })
-            SettingsSection.SoulSync -> listOf({ SoulSyncCard() })
+            SettingsSection.Integrations -> listOf({ SoulSyncCard() }, { HomeAssistantCard() })
         }
         cards.forEach { card -> item { Box(Modifier.padding(horizontal = Metrics.page)) { card() } } }
     }
@@ -260,12 +329,18 @@ fun SettingsPageScreen(section: SettingsSection) {
 @Composable
 private fun ServerCard() {
     val app = LocalApp.current
-    val creds by app.core.credentials.collectAsState()
-    SettingsCard("Account", creds?.username ?: "Not signed in", creds?.serverUrl) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val core = app.core
+    val creds by core.credentials.collectAsState()
+    val usingLocal by core.usingLocal.collectAsState()
+    SettingsCard(creds?.let { "Signed in as ${it.username}" } ?: "Not signed in", creds?.serverUrl) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlineButton("Refresh library", Icons.Default.Refresh) { app.refresh() }
             OutlineButton("Sign out", Icons.AutoMirrored.Filled.Logout) { app.logout() }
         }
+        LocalAddress(
+            "Streams straight from Navidrome at home instead of through the public address.", "http://192.168.1.10:4533", usingLocal,
+            { core.localServer.value }, { core.saveLocalServer(it) }, { core.testLocalServer(it) },
+        )
     }
 }
 
@@ -275,7 +350,7 @@ private fun HomeWifiCard() {
     val core = app.core
     val homeWifi by core.homeWifi.collectAsState()
     val wifiName by core.wifiName.collectAsState()
-    SettingsCard("Home Wi-Fi", "Where you're home", "The local addresses below are used only on these networks, the public ones everywhere else. Leave empty to use them wherever they answer.") {
+    SettingsCard("Home Wi-Fi", "Local addresses (Navidrome above, Home Assistant and SoulSync under Integrations) are used only on these networks, public ones everywhere else. Leave empty to use them wherever they answer.") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             homeWifi.forEach { name -> FilterChip("$name  ✕", true) { core.saveHomeWifi(homeWifi - name) } }
             val current = wifiName
@@ -292,59 +367,25 @@ private fun HomeWifiCard() {
     }
 }
 
+/** A service's local address inside its card: field, Save / Test / Remove, and which address is in use now. */
 @Composable
-private fun NavidromeLocalCard() {
-    val core = LocalApp.current.core
-    val saved by core.localServer.collectAsState()
-    val usingLocal by core.usingLocal.collectAsState()
+private fun LocalAddress(note: String, placeholder: String, usingLocal: Boolean, read: () -> String, save: (String) -> Unit, test: suspend (String) -> String) {
+    var saved by remember { mutableStateOf(read()) }
     val field = remember(saved) { TextFieldState(saved) }
     var status by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    SettingsCard("Navidrome", "Local address", "Streams straight from the server at home instead of through the public address.") {
-        GlassField("Local address", field, placeholder = "http://192.168.1.10:4533", keyboard = KeyboardType.Uri)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            AccentButton("Save", Icons.Default.Check, enabled = field.text.toString().trim() != saved) { core.saveLocalServer(field.text.toString()); status = null }
-            OutlineButton("Test", null, enabled = field.text.isNotBlank()) {
-                status = "Testing…"
-                scope.launch { status = core.testLocalServer(field.text.toString()) }
-            }
-            if (saved.isNotBlank()) OutlineButton("Remove", null) { core.saveLocalServer(""); status = "Local address removed" }
+    GlassField("Local address", field, placeholder = placeholder, keyboard = KeyboardType.Uri)
+    Text(note, style = body(12.sp, color = Ink.secondary))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlineButton("Save", Icons.Default.Check, enabled = field.text.toString().trim() != saved) { save(field.text.toString()); saved = read(); status = null }
+        OutlineButton("Test", null, enabled = field.text.isNotBlank()) {
+            status = "Testing…"
+            scope.launch { status = runCatching { test(field.text.toString()) }.getOrElse { it.message ?: "Failed" } }
         }
-        if (saved.isNotBlank()) StatusLine(true, if (usingLocal) "Now: local address" else "Now: public address")
-        status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
+        if (saved.isNotBlank()) OutlineButton("Remove", null) { save(""); saved = ""; status = "Local address removed" }
     }
-}
-
-@Composable
-private fun HomeAssistantLocalCard() {
-    val app = LocalApp.current
-    val core = app.core
-    val usingLocal by core.cast.haUsingLocal.collectAsState()
-    var saved by remember { mutableStateOf(core.cast.homeAssistant.localUrl) }
-    val configured = remember { core.cast.homeAssistant.configured }
-    val field = remember(saved) { TextFieldState(saved) }
-    var status by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    SettingsCard("Home Assistant", "Local address", "Controls Music Assistant speakers through Home Assistant on your network instead of its public address.") {
-        if (!configured) {
-            Text("Set up Home Assistant under Speakers first.", style = body(13.sp, color = Ink.secondary))
-            OutlineButton("Open Speakers", null) { app.navigate(Screen.SettingsPage(SettingsSection.Speakers)) }
-            return@SettingsCard
-        }
-        GlassField("Local address", field, placeholder = "http://192.168.0.40:8123", keyboard = KeyboardType.Uri)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            AccentButton("Save", Icons.Default.Check, enabled = field.text.toString().trim() != saved) {
-                core.cast.saveHomeAssistantLocal(field.text.toString()); saved = core.cast.homeAssistant.localUrl; status = null
-            }
-            OutlineButton("Test", null, enabled = field.text.isNotBlank()) {
-                status = "Testing…"
-                scope.launch { status = core.cast.testHomeAssistantLocal(field.text.toString()) }
-            }
-            if (saved.isNotBlank()) OutlineButton("Remove", null) { core.cast.saveHomeAssistantLocal(""); saved = ""; status = "Local address removed" }
-        }
-        if (saved.isNotBlank()) StatusLine(true, if (usingLocal) "Now: local address" else "Now: public address")
-        status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
-    }
+    if (saved.isNotBlank()) StatusLine(true, if (usingLocal) "Now: local address" else "Now: public address")
+    status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
 }
 
 @Composable
@@ -355,8 +396,9 @@ private fun HomeAssistantCard() {
     val token = rememberTextFieldState(ha.token)
     var status by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf(ha.configured) }
+    val usingLocal by core.cast.haUsingLocal.collectAsState()
     val scope = rememberCoroutineScope()
-    SettingsCard("Music Assistant", "Home Assistant", "Optional. At home, speakers that support DLNA are played directly from Navidrome's local address. Music Assistant speakers can also be played through Home Assistant, which also works away from home. Create a long-lived token in Home Assistant under your profile → Security. Its local address is under Home network.") {
+    SettingsCard("Home Assistant", "Plays Music Assistant speakers, also away from home. DLNA speakers at home work without it. Create a long-lived token under your Home Assistant profile → Security.") {
         GlassField("Public address", url, placeholder = "https://home.example.com", keyboard = KeyboardType.Uri)
         GlassField("Token", token, secret = true)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -377,16 +419,21 @@ private fun HomeAssistantCard() {
             }
         }
         status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
+        if (saved) LocalAddress(
+            "Used instead of the public address on your home Wi-Fi when it answers.", "http://192.168.1.20:8123", usingLocal,
+            { core.cast.homeAssistant.localUrl }, { core.cast.saveHomeAssistantLocal(it) }, { core.cast.testHomeAssistantLocal(it) },
+        )
     }
 }
 
 @Composable
 private fun SpeakersFoundCard() {
-    val core = LocalApp.current.core
+    val app = LocalApp.current
+    val core = app.core
     val speakers by core.cast.allTargets.collectAsState()
     val hidden by core.cast.hidden.collectAsState()
     val searching by core.cast.searching.collectAsState()
-    SettingsCard("Found", "Speakers", if (speakers.isEmpty()) null else "Untick a speaker to leave it out of Play On.") {
+    SettingsCard("Speakers", if (speakers.isEmpty()) null else "Untick a speaker to leave it out of Play On.") {
         if (speakers.isEmpty()) StatusLine(false, if (searching) "Looking for speakers…" else "No speakers found")
         speakers.forEach { t ->
             StatusLine(t.id !in hidden, "${t.name} · ${t.detail}")
@@ -395,15 +442,21 @@ private fun SpeakersFoundCard() {
             speakers.forEach { t -> FilterChip(t.name, t.id !in hidden) { core.cast.setHidden(t, t.id !in hidden) } }
         }
         OutlineButton(if (searching) "Looking…" else "Look again", Icons.Default.Refresh, enabled = !searching) { core.cast.refresh() }
+        if (!core.cast.homeAssistant.configured) {
+            Text("Music Assistant speakers show up here once Home Assistant is set up.", style = body(12.sp, color = Ink.secondary))
+            OutlineButton("Open Integrations", null) { app.navigate(Screen.SettingsPage(SettingsSection.Integrations)) }
+        }
     }
 }
 
 @Composable
-private fun PlaybackCard() {
-    val core = LocalApp.current.core
+private fun VersionsCard() {
     val app = LocalApp.current
+    val core = app.core
     var skipped by remember { mutableStateOf(core.skippedVariants) }
-    SettingsCard("Shuffle & autoplay", "Skip versions", "Leave these versions out when shuffling and when autoplay picks similar songs. Recognised from the title, e.g. \"(Live)\".") {
+    var display by remember { mutableStateOf(core.variantDisplay) }
+    SettingsCard("Versions", "Live recordings, demos, remixes and the like, recognised from the title, e.g. \"(Live)\".") {
+        Kicker("Leave out of shuffle and autoplay", Modifier.padding(start = 4.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TrackVariant.entries.forEach { v ->
                 FilterChip(v.label, v in skipped) {
@@ -413,15 +466,7 @@ private fun PlaybackCard() {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun VariantDisplayCard() {
-    val app = LocalApp.current
-    val core = app.core
-    var display by remember { mutableStateOf(core.variantDisplay) }
-    SettingsCard("Albums & artists", "On album pages", "How album pages and an artist's popular songs show the versions above. Albums made only of them, like live albums, always show everything.") {
+        Kicker("On album pages and popular songs", Modifier.padding(start = 4.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             VariantDisplay.entries.forEach { d ->
                 FilterChip(d.label, d == display) {
@@ -431,20 +476,48 @@ private fun VariantDisplayCard() {
                 }
             }
         }
+        Text("Albums made only of them, like live albums, always show everything.", style = body(12.sp, color = Ink.secondary))
     }
 }
 
 @Composable
-private fun SettingSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SettingSwitch(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = body(15.sp, FontWeight.Medium))
-            Text(detail, style = body(12.sp, color = Ink.secondary))
+            detail?.let { Text(it, style = body(12.sp, color = Ink.secondary)) }
         }
         Switch(
             checked, onChange,
             colors = SwitchDefaults.colors(checkedTrackColor = Color.White, checkedThumbColor = Color.Black, uncheckedTrackColor = Ink.fill, uncheckedBorderColor = Ink.stroke, uncheckedThumbColor = Ink.secondary),
         )
+    }
+}
+
+/** A slider over a few fixed values; [onPick] runs when the thumb is let go. */
+@Composable
+internal fun <T> StepSlider(title: String, values: List<T>, selected: T, label: (T) -> String, onPick: (T) -> Unit) {
+    var position by remember(selected) { mutableFloatStateOf(values.indexOf(selected).coerceAtLeast(0).toFloat()) }
+    val current = values[position.roundToInt().coerceIn(values.indices)]
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), style = body(15.sp, FontWeight.Medium))
+            Text(label(current), style = body(15.sp, FontWeight.SemiBold))
+        }
+        Slider(
+            position, { position = it },
+            valueRange = 0f..values.lastIndex.toFloat(),
+            steps = (values.size - 2).coerceAtLeast(0),
+            onValueChangeFinished = { if (current != selected) onPick(current) },
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Ink.fill,
+                activeTickColor = Color.Black.copy(alpha = 0.4f), inactiveTickColor = Ink.secondary,
+            ),
+        )
+        Row {
+            Text(label(values.first()), Modifier.weight(1f), style = body(12.sp, color = Ink.secondary))
+            Text(label(values.last()), style = body(12.sp, color = Ink.secondary))
+        }
     }
 }
 
@@ -457,7 +530,7 @@ private fun DownloadsCard() {
     val metered by core.networkMetered.collectAsState()
     val offlineOnly by core.offlineOnly.collectAsState()
     var confirm by remember { mutableStateOf(false) }
-    SettingsCard("Storage", "Downloads", "Albums and playlists you download play from this device, with or without a connection.") {
+    SettingsCard("Downloads", "Albums and playlists you download play from this device, with or without a connection.") {
         StatusLine(state.collections.isNotEmpty(), if (state.collections.isEmpty()) "Nothing downloaded" else "${plural(state.collections.size, "album or playlist", "albums and playlists")} · ${formatBytes(state.bytes)}")
         if (state.waitingForWifi && state.progress.values.any { !it.paused }) StatusLine(false, "Waiting for Wi-Fi")
         if (metered != null) SettingSwitch("Download on Wi-Fi only", "Holds downloads on mobile data and metered hotspots.", wifiOnly) { core.setDownloadsWifiOnly(it) }
@@ -475,11 +548,9 @@ private fun StorageCard() {
     val core = LocalApp.current.core
     val state by core.downloads.state.collectAsState()
     val limit by core.songCacheLimit.collectAsState()
-    SettingsCard("Storage", "Song cache", "Songs you play, and the next ones up, are kept on the device so replays don't use data and still play offline. The least recently played go first when it's full.") {
+    SettingsCard("Song cache", "Songs you play, and the next ones up, are kept on the device so replays don't use data and still play offline. The least recently played go first when it's full.") {
         StatusLine(state.cached.isNotEmpty(), if (limit == 0L) "Off" else "${plural(state.cached.size, "song")} · ${formatBytes(state.cacheBytes)} of ${formatBytes(limit)}")
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CACHE_SIZES.forEach { size -> FilterChip(if (size == 0L) "Off" else "${size / GB} GB", limit == size) { core.setSongCacheLimit(size) } }
-        }
+        StepSlider("Cache size", CACHE_SIZES, limit, { if (it == 0L) "Off" else "${it / GB} GB" }) { core.setSongCacheLimit(it) }
         OutlineButton("Clear cache", Icons.Default.Delete, enabled = state.cached.isNotEmpty()) { core.downloads.clearCache() }
     }
 }
@@ -490,7 +561,7 @@ private fun DevicesCard() {
     val hub by core.hub.collectAsState()
     val continuity by core.continuity.collectAsState()
     val name = remember(hub) { TextFieldState(hub.deviceName) }
-    SettingsCard("Continuity", "Play on other devices", "Devices signed in to the same server can hand playback to each other and act as remotes.") {
+    SettingsCard("This device", "Devices signed in to the same server can hand playback to each other and act as remotes.") {
         GlassField("This device's name", name)
         AccentButton("Save", Icons.Default.Check, enabled = name.text.isNotBlank() && name.text.toString().trim() != hub.deviceName) {
             core.saveHub(hub.copy(deviceName = name.text.toString().trim()))
@@ -514,8 +585,9 @@ private fun SoulSyncCard() {
     val key = remember { TextFieldState(ss.apiKey) }
     var status by remember { mutableStateOf<String?>(null) }
     val soulSync by core.soulSync.collectAsState()
+    val usingLocal by core.soulSyncUsingLocal.collectAsState()
     val scope = rememberCoroutineScope()
-    SettingsCard("SoulSync", "Find missing music", "Shows releases you don't own yet and lets you request them.") {
+    SettingsCard("SoulSync", "Shows releases you don't own yet and lets you request them.") {
         GlassField("SoulSync URL", url, placeholder = "https://soulsync.example.com", keyboard = KeyboardType.Uri)
         GlassField("API key", key, secret = true)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -537,10 +609,11 @@ private fun SoulSyncCard() {
             }
         }
         status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
-        if (soulSync != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Show missing music on pages", Modifier.weight(1f), style = body(14.sp, FontWeight.Medium))
-            FilterChip(if (app.showMissing) "On" else "Off", app.showMissing) { app.updateShowMissing(!app.showMissing) }
-        }
+        if (soulSync != null) SettingSwitch("Show missing music", "On artist pages, in Discover and on Home.", app.showMissing) { app.updateShowMissing(it) }
+        if (soulSync != null) LocalAddress(
+            "Used instead of the public address on your home Wi-Fi when it answers.", "http://192.168.1.30:8008", usingLocal,
+            { core.soulSyncSettings.localUrl }, { core.saveSoulSyncLocal(it) }, { core.testSoulSyncLocal(it) },
+        )
     }
 }
 

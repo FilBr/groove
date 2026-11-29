@@ -9,6 +9,8 @@ struct GrooveApp: App {
 
     init() {
         setvbuf(stdout, nil, _IOLBF, 0)
+        // API replies are cached by the core; without this every Continuity poll is also written to disk.
+        URLCache.shared = URLCache(memoryCapacity: 4 << 20, diskCapacity: 0)
         ScrollBench.startIfRequested()
     }
 

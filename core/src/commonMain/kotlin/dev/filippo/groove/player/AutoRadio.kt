@@ -43,7 +43,7 @@ internal class AutoRadio(
             val similar = runCatching { c.similarSongs(song.id, 25) }.getOrDefault(emptyList())
                 .ifEmpty { song.artistId?.let { runCatching { c.similarArtistSongs(it, 25) }.getOrNull() }.orEmpty() }
             val picks = similar.filter { it.id !in queued }.distinctBy { it.id }.withoutVariants(excluded()).take(10)
-            if (picks.isNotEmpty() && player.state.value.queue == s.queue) player.append(picks)
+            if (picks.isNotEmpty() && player.state.value.queue == s.queue) player.append(picks, fromRadio = true)
         }
     }
 

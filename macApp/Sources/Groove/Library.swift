@@ -158,7 +158,7 @@ struct HomeView: View {
     @Environment(AppModel.self) private var model
     let client: SubsonicClient
     @State private var featured: Album?
-    private let shelves = [("newest", "Recently Added"), ("recent", "Recently Played"), ("frequent", "Most Played"), ("random", "Discover")]
+    @AppStorage(UIKey.homeSections) private var homeSections: String?
 
     var body: some View {
         ScrollView {
@@ -185,17 +185,18 @@ struct HomeView: View {
                 if model.offline {
                     OfflineShelves()
                 } else {
-                    Group {
-                        if let featured { FeaturedAlbum(album: featured) } else { FeaturedSkeleton() }
-                    }
-                    .padding(.horizontal, Metrics.pagePadding)
-
-                    ForEach(shelves.prefix(2), id: \.0) { shelf in
-                        AlbumShelf(client: client, type: shelf.0, title: shelf.1)
-                    }
-                    HomeDiscoverShelves()
-                    ForEach(shelves.dropFirst(2), id: \.0) { shelf in
-                        AlbumShelf(client: client, type: shelf.0, title: shelf.1)
+                    ForEach(HomeSection.visible(homeSections)) { section in
+                        switch section {
+                        case .featured:
+                            Group {
+                                if let featured { FeaturedAlbum(album: featured) } else { FeaturedSkeleton() }
+                            }
+                            .padding(.horizontal, Metrics.pagePadding)
+                        case .discover:
+                            HomeDiscoverShelves()
+                        case .newest, .recent, .frequent, .random:
+                            AlbumShelf(client: client, type: section.rawValue, title: section.title)
+                        }
                     }
                 }
             }

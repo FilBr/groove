@@ -290,7 +290,7 @@ struct DiscoverTrackList: View {
     private func play(from track: DiscoverTrack) {
         let songs = tracks.compactMap { matches[$0.id] }
         guard let song = matches[track.id], let index = songs.firstIndex(of: song) else { return }
-        model.play(songs, at: index)
+        model.playTrack(songs, at: index)
     }
 }
 
@@ -342,6 +342,8 @@ private struct DiscoverTrackRow: View {
         .contextMenu {
             if let song {
                 Button("Play", action: play)
+                Button("Play Next") { model.playNext([song]) }
+                Button("Add to Queue") { model.addToQueue([song]) }
                 AddToPlaylistMenu(songs: [song])
                 ShareMenu(item: ShareItem(song))
             } else {
@@ -449,7 +451,7 @@ private struct DiscoverSongsPage: View {
                         ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
                             if i > 0 { Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.horizontal, 10) }
                             DiscoverTrackRow(track: track, song: matches[track.id]) {
-                                if let song = matches[track.id], let index = songs.firstIndex(of: song) { model.play(songs, at: index) }
+                                if let song = matches[track.id], let index = songs.firstIndex(of: song) { model.playTrack(songs, at: index) }
                             }
                         }
                     }

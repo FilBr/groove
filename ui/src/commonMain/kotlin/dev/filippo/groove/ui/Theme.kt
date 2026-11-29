@@ -89,10 +89,10 @@ object Ink {
     val fill = Color.White.copy(alpha = 0.1f)
 }
 
-/** Serif display face for headlines. */
+/** Serif display face for headlines, or the system face when serif headings are off. */
 @Composable
 fun display(size: TextUnit, weight: FontWeight = FontWeight.Bold) =
-    TextStyle(fontFamily = serifFamily(), fontWeight = weight, fontSize = size, lineHeight = size * 1.1f, letterSpacing = (-0.01).em, color = Ink.primary)
+    TextStyle(fontFamily = if (activePrefs?.serif == false) FontFamily.Default else serifFamily(), fontWeight = weight, fontSize = size, lineHeight = size * 1.1f, letterSpacing = (-0.01).em, color = Ink.primary)
 
 @Composable
 private fun serifFamily(): FontFamily = FontFamily(

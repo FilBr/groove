@@ -224,20 +224,33 @@ class SubsonicClient(
     @Throws(Exception::class)
     suspend fun lyrics(song: Song): Lyrics? {
         val structured = try {
-            call("getLyricsBySongId", mapOf("id" to song.id)).lyricsList?.structuredLyrics.orEmpty()
+            call("getLyricsBySongId", mapOf("id" to song.id), cached = true).lyricsList?.structuredLyrics.orEmpty()
         } catch (e: SubsonicException) {
             emptyList()
         }
-        val best = structured.firstOrNull { it.synced && it.line.isNotEmpty() } ?: structured.firstOrNull { it.line.isNotEmpty() }
-        if (best != null) {
-            return Lyrics(best.synced, best.line.map { it.copy(start = maxOf(0, it.start - best.offset)) })
-        }
+        bestLyrics(structured)?.let { return it }
         val artist = song.artist ?: return null
         val text = try {
-            call("getLyrics", mapOf("artist" to artist, "title" to song.title)).lyrics?.value
+            call("getLyrics", mapOf("artist" to artist, "title" to song.title), cached = true).lyrics?.value
         } catch (e: SubsonicException) {
             null
         }
+        return plainLyrics(text)
+    }
+
+    /** Lyrics from an earlier [lyrics] call, without asking the server; null if not saved or there are none. */
+    fun cachedLyrics(song: Song): Lyrics? {
+        peek("getLyricsBySongId", mapOf("id" to song.id))?.lyricsList?.structuredLyrics?.let { bestLyrics(it) }?.let { return it }
+        val artist = song.artist ?: return null
+        return plainLyrics(peek("getLyrics", mapOf("artist" to artist, "title" to song.title))?.lyrics?.value)
+    }
+
+    private fun bestLyrics(structured: List<StructuredLyrics>): Lyrics? {
+        val best = structured.firstOrNull { it.synced && it.line.isNotEmpty() } ?: structured.firstOrNull { it.line.isNotEmpty() } ?: return null
+        return Lyrics(best.synced, best.line.map { it.copy(start = maxOf(0, it.start - best.offset)) })
+    }
+
+    private fun plainLyrics(text: String?): Lyrics? {
         val lines = text?.lines()?.map { it.trim() }?.dropWhile { it.isEmpty() }?.dropLastWhile { it.isEmpty() }
         return if (lines.isNullOrEmpty()) null else Lyrics(false, lines.map { LyricLine(0, it) })
     }
@@ -266,6 +279,8 @@ class SubsonicClient(
     suspend fun artistRadio(artistId: String, count: Int = 50): List<Song> = similarArtistSongs(artistId, count)
 
     /** Songs similar to [id]; with AudioMuse-AI installed, Navidrome answers from its sonic analysis. */
+    internal suspend fun song(id: String): Song? = call("getSong", mapOf("id" to id)).song
+
     internal suspend fun similarSongs(id: String, count: Int): List<Song> =
         call("getSimilarSongs", mapOf("id" to id, "count" to count)).similarSongs?.song.orEmpty()
 

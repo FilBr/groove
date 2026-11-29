@@ -43,6 +43,7 @@ final class AppModel {
     /** The speaker's volume (0–100) while casting, once it's known. */
     private(set) var castVolume: Int?
     private(set) var haUsingLocal = false
+    private(set) var soulSyncUsingLocal = false
     /** The volume the controls show and change: the speaker's while casting, this Mac's otherwise. */
     var outputVolume: Double {
         get { castTarget != nil ? Double(castVolume ?? 0) / 100 : volume }
@@ -188,6 +189,10 @@ final class AppModel {
                 core?.focused = active
             }
         }
+        // Hidden, minimized or covered: Continuity slows down, and stops polling once paused for a while.
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak core] _ in
+            MainActor.assumeIsolated { core?.foreground = NSApp.occlusionState.contains(.visible) }
+        }
 
         watches = [
             watch(core.client) { [unowned self] (c: SubsonicClient?) in
@@ -227,6 +232,7 @@ final class AppModel {
             watch(core.cast.hidden) { [unowned self] (h: Set<String>?) in hiddenSpeakers = h ?? [] },
             watch(core.cast.active) { [unowned self] (t: CastTarget?) in castTarget = t },
             watch(core.cast.haUsingLocal) { [unowned self] (v: KotlinBoolean?) in haUsingLocal = v?.boolValue ?? false },
+            watch(core.soulSyncUsingLocal) { [unowned self] (v: KotlinBoolean?) in soulSyncUsingLocal = v?.boolValue ?? false },
             watch(core.cast.volume) { [unowned self] (v: KotlinInt?) in castVolume = v?.intValue },
             watch(core.cast.searching) { [unowned self] (b: KotlinBoolean?) in castSearching = b?.boolValue ?? false },
             watch(core.cast.error) { [unowned self] (e: String?) in
@@ -355,6 +361,11 @@ final class AppModel {
     func play(_ songs: [Song], at index: Int = 0, shuffle: Bool = false) {
         core.playSongs(songs: songs, startIndex: Int32(index), shuffle: shuffle)
     }
+    /// Playing a song from a track list: the list from there, or only that song (Settings → Playback).
+    func playTrack(_ songs: [Song], at index: Int) {
+        guard songs.indices.contains(index) else { return }
+        if UserDefaults.standard.string(forKey: UIKey.doubleClick) == "song" { play([songs[index]]) } else { play(songs, at: index) }
+    }
     func playAlbum(_ id: String, shuffle: Bool = false) {
         guard let client else { return }
         Task { if let album = try? await client.album(id: id) { play(album.song, shuffle: shuffle) } }
@@ -371,6 +382,16 @@ final class AppModel {
         updateLyricLine()
     }
     func skip(to index: Int) { core.skipTo(index: Int32(index)) }
+    func addToQueue(_ songs: [Song]) {
+        core.addToQueue(songs: songs)
+        showToast(songs.count == 1 ? "Added \(songs[0].title) to the queue" : "Added \(Self.tracks(songs.count)) to the queue")
+    }
+    func playNext(_ songs: [Song]) {
+        core.playNext(songs: songs)
+        showToast(songs.count == 1 ? "Playing \(songs[0].title) next" : "Playing \(Self.tracks(songs.count)) next")
+    }
+    func moveInQueue(from: Int, to: Int) { core.moveInQueue(from: Int32(from), to: Int32(to)) }
+    func removeFromQueue(_ index: Int) { core.removeFromQueue(index: Int32(index)) }
     func readWifi() {
         wifiDenied = wifi.denied
         wifiName = wifi.current()
