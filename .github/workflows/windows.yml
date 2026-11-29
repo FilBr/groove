@@ -22,13 +22,12 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-      - name: Bundle libmpv
+      - name: Bundle the audio-only libmpv (built by libmpv.yml)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download 20261111 -R shinchiro/mpv-winbuild-cmake -p 'mpv-dev-x86_64-20261111-*.7z' -O mpv.7z
-          7z e mpv.7z libmpv-2.dll -odesktopApp/build/mpv/windows -y
+          gh release download libmpv-audio-0.42.0 -p libmpv-2.dll -D desktopApp/build/mpv/windows
           ls -l desktopApp/build/mpv/windows
       - run: ./gradlew.bat :desktopApp:packageReleaseMsi --console=plain
       - name: Attach to release
