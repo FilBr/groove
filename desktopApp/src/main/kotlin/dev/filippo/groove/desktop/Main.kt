@@ -15,6 +15,7 @@ import dev.filippo.groove.ui.AppState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.net.InetAddress
 import org.jetbrains.skia.Image
@@ -40,6 +41,10 @@ fun main() {
     core.resumeLastSession()
     watchWifi(core, platform)
     val app = AppState(core)
+    // Sign in with a setup code from the command line (for running the desktop build on the Mac).
+    System.getenv("GROOVE_JOIN")?.let { code ->
+        CoroutineScope(Dispatchers.Default).launch { runCatching { core.setUpFromDevice(code) }.onFailure { println("GROOVE_JOIN failed: $it") } }
+    }
 
     application {
         Window(

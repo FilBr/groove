@@ -15,3 +15,4 @@
 -keep class org.jetbrains.skia.** { *; }
 -keep interface **
 -keep class dev.whyoleg.cryptography.** { *; }
+-keep class coil3.** { *; }

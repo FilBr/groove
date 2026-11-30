@@ -57,6 +57,18 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 - Note: the `ui` module doesn't compile until App.kt/AppState.kt are rewritten
 
+### Windows screens look like the Mac
+
+Compose wide layout (≥840dp: Windows, also Android tablets) rebuilt to mirror the Mac app.
+
+- [ ] Shell: Mac-style sidebar (Home, Discover, Library → Albums/Artists/Playlists, your playlists with covers; collapses to a rail), top bar with back/forward and the centred "What do you want to play?" search, Mac player bar, queue slide-over, lyrics overlay, Settings entry point
+- [ ] Home: Made for you, New releases, Shuffle all pill
+- [ ] Library grids with fixed-size tiles
+- [ ] Album / Playlist pages
+- [ ] Artist page: bio, genre tags, Fans also like
+- [ ] Search with its dropdown
+- [ ] Check Android phone/tablet layouts still work
+
 ## Roadmap
 
 ### In-app updater
@@ -153,7 +165,11 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [ ] Check: Windows title bar and setup-code sign-in on the PC (needs a new Windows build)
 - [x] Windows installer: Inno Setup (`desktopApp/windows/groove.iss`) instead of the stock jpackage MSI: dark modern wizard with Groove artwork (`icons/make.sh`), per-user install in `%LOCALAPPDATA%\Programs\Groove` (no admin prompt), no folder picker, optional desktop shortcut, "Open Groove" at the end; closes a running Groove; offers to remove the old all-users MSI. Workflow builds `Groove-x.y.z-setup.exe`; a branch name instead of a tag gives a test build as an artifact
 - [ ] Check: new Windows installer on the PC (fresh install, upgrade over the 0.1.4 MSI, uninstall)
-- [ ] Bug (Windows 0.1.4): joining with a code fails with "Provider …JdkCryptographyProviderContainer not found": the release shrinker (ProGuard) dropped the crypto library's provider, found at runtime through ServiceLoader. Fixed locally (`-keep class dev.whyoleg.cryptography.**` + `jdk.crypto.ec` in the bundled runtime; checked the shrunk jars load the provider); needs a Windows build and a re-test
+- [x] Bug (Windows 0.1.4): joining with a code fails with "Provider …JdkCryptographyProviderContainer not found": the release shrinker (ProGuard) dropped the crypto library's provider, found at runtime through ServiceLoader. Fixed locally (`-keep class dev.whyoleg.cryptography.**` + `jdk.crypto.ec` in the bundled runtime; checked the shrunk jars load the provider); needs a Windows build and a re-test (confirmed: the PC paired as "Mainframe")
+- [x] Bug (Windows 0.1.4): no album covers anywhere. ProGuard emptied Coil's network module (its fetcher is found through ServiceLoader), so no image ever downloaded. `-keep class coil3.**`; checked covers load in the shrunk release build on the Mac (`runReleaseDistributable`); all other ServiceLoader entries were already kept
+- [ ] Check: covers on the PC with a new Windows build
+- [ ] Bug: the desktop build briefly shows the sign-in screen at launch before the saved sign-in loads
+- [ ] Desktop build run on the Mac (`./gradlew :desktopApp:run`): window takes no clicks; `GROOVE_JOIN=<code>` env var signs it in with a setup code instead. The code search now also asks 127.0.0.1, because macOS broadcasts don't loop back to apps on the same machine
 - [ ] SmartScreen "Windows protected your PC" on downloaded installers: needs code signing with reputation. Microsoft's Artifact Signing is US/Canada-only for individuals; an OV certificate is ~€130+/yr and still needs reputation. For personal use: "More info → Run anyway", or the in-app updater (downloads aren't marked, so no warning)
 - [ ] **Check:** pair the Mac and the phone (and the Windows PC; Windows may ask to allow Groove through the firewall); change a key on one and see it on the other within ~2 min of both being open on the home Wi-Fi
 - [ ] *(Optional, deferred — revisit in a few days)* Hub as a sidecar next to Navidrome for instant control (only if polling feels too slow)

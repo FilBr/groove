@@ -353,7 +353,17 @@ class SettingsSync internal constructor(
         try {
             val found = mutableListOf<Pair<String, Int>>()
             withTimeoutOrNull(3_000) {
-                launch { repeat(3) { broadcast(Wire("pair?"), socket); delay(700) } }
+                launch {
+                    repeat(3) {
+                        broadcast(Wire("pair?"), socket)
+                        // Broadcasts don't loop back on macOS; also ask this machine directly.
+                        runCatching {
+                            val text = json.encodeToString(Wire.serializer(), Wire("pair?"))
+                            socket.send(Datagram(buildPacket { writeText(text) }, InetSocketAddress("127.0.0.1", port)))
+                        }
+                        delay(700)
+                    }
+                }
                 while (true) {
                     val datagram = socket.receive()
                     val wire = runCatching { json.decodeFromString(Wire.serializer(), datagram.packet.readString()) }.getOrNull()
