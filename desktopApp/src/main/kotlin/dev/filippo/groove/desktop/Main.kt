@@ -1,6 +1,7 @@
 package dev.filippo.groove.desktop
 
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.key.Key
@@ -28,9 +29,12 @@ import java.net.InetAddress
 import org.jetbrains.skia.Image
 
 @Volatile private var mainWindow: java.awt.Frame? = null
+private val windowShown = mutableStateOf(true)
 
 private fun showWindow() = javax.swing.SwingUtilities.invokeLater {
+    windowShown.value = true
     val w = mainWindow ?: return@invokeLater
+    w.isVisible = true
     if (w.extendedState and java.awt.Frame.ICONIFIED != 0) w.extendedState = w.extendedState and java.awt.Frame.ICONIFIED.inv()
     // Windows only flashes the taskbar on toFront(); a moment on top brings it forward.
     w.isAlwaysOnTop = true
@@ -39,8 +43,11 @@ private fun showWindow() = javax.swing.SwingUtilities.invokeLater {
     w.requestFocus()
 }
 
-fun main() {
-    if (!SingleInstance.claim(::showWindow)) return
+@Volatile private var quitApp: (() -> Unit)? = null
+
+fun main(args: Array<String>) {
+    // `Groove.exe --quit` (used by the installer) closes the running copy, saving the session.
+    if (!SingleInstance.claim("--quit" in args, ::showWindow) { javax.swing.SwingUtilities.invokeLater { quitApp?.invoke() } }) return
     val os = System.getProperty("os.name").lowercase()
     val platform = when {
         "mac" in os -> "macos"
@@ -71,12 +78,26 @@ fun main() {
     }
 
     application {
+        fun quit() {
+            GrooveTray.remove()
+            runBlocking { runCatching { core.saveSession() } }
+            engine.release()
+            exitApplication()
+        }
+        // On Windows the close button keeps Groove playing in the tray; Quit is in the tray menu.
+        quitApp = ::quit
+        val toTray = platform == "windows" && GrooveTray.supported
+        if (toTray) LaunchedEffect(Unit) { GrooveTray.install(core, ::showWindow, ::quit) }
         Window(
             onCloseRequest = {
-                runBlocking { runCatching { core.saveSession() } }
-                engine.release()
-                exitApplication()
+                if (toTray) {
+                    windowShown.value = false
+                    runBlocking { runCatching { core.saveSession() } }
+                } else {
+                    quit()
+                }
             },
+            visible = windowShown.value,
             title = "Groove",
             icon = remember { BitmapPainter(Image.makeFromEncoded(object {}.javaClass.getResourceAsStream("/groove.png")!!.readBytes()).toComposeImageBitmap()) },
             state = rememberWindowState(width = 1200.dp, height = 800.dp),

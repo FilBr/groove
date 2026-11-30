@@ -78,6 +78,9 @@ var
   I: Integer;
 begin
   if not GrooveRunning() then Exit;
+  // Closing the window only hides Groove to the tray, so ask it to quit; older versions get a window close.
+  if FileExists(ExpandConstant('{app}\Groove.exe')) then
+    Exec(ExpandConstant('{app}\Groove.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec('taskkill.exe', '/IM Groove.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
   for I := 1 to 20 do
   begin
