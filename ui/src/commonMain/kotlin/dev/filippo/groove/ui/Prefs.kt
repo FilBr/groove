@@ -77,6 +77,8 @@ class Prefs(private val core: GrooveCore) {
     val textSizePref = choice("textSize", TextSize.Default, TextSize.entries) { it.id }
     val compactPref = flag("compact", false)
     val tapPlaysOnlySongPref = flag("tapPlaysOnlySong", false)
+    val sidebarCompactPref = flag("sidebarCompact", false)
+    val playlistsExpandedPref = flag("playlistsExpanded", true)
 
     var swipeLeft by swipeLeftPref
     var swipeRight by swipeRightPref
@@ -91,6 +93,8 @@ class Prefs(private val core: GrooveCore) {
     var textSize by textSizePref
     var compact by compactPref
     var tapPlaysOnlySong by tapPlaysOnlySongPref
+    var sidebarCompact by sidebarCompactPref
+    var playlistsExpanded by playlistsExpandedPref
 
     /** Tabs in their saved order; Settings is always kept so it can't be hidden away. */
     var tabs: List<Tab>

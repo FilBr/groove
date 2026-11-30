@@ -439,25 +439,37 @@ private fun LyricsPeek(song: Song, now: NowPlaying, modifier: Modifier = Modifie
 
 /** The bar's lyrics preview: the current line and the next, centred, never cut off; tap to open the lyrics. */
 @Composable
-private fun BarLyrics(song: Song, now: NowPlaying, modifier: Modifier = Modifier) {
-    val app = LocalApp.current
+internal fun BarLyrics(song: Song, now: NowPlaying, modifier: Modifier = Modifier, onOpen: () -> Unit) {
     val client = LocalClient.current
     val lyrics by load(client, song.id, cached = { client.cachedLyrics(song) }) { client.lyrics(song) }
-    val lines = (lyrics as? Load.Ok)?.value?.let { l -> l.lines.filter { it.value.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { l.synced to it } }
-    val (synced, list) = lines ?: return Spacer(modifier)
+    val l = lyrics
+    val list = (l as? Load.Ok)?.value?.lines?.filter { it.value.isNotBlank() }.orEmpty()
+    val status = when {
+        l is Load.Loading -> "Finding lyrics…"
+        l !is Load.Ok || l.value == null -> "No lyrics"
+        list.isEmpty() -> "Instrumental"
+        else -> null
+    }
+    if (status != null) {
+        Box(modifier.clip(RoundedCornerShape(10.dp)).tap(onClick = onOpen), contentAlignment = Alignment.Center) {
+            Text(status, style = body(12.sp, FontWeight.Medium, Color.White.copy(alpha = 0.4f)))
+        }
+        return
+    }
+    val synced = (l as Load.Ok).value?.synced == true
     val position = rememberPosition(now, 300)
     val active = if (synced) list.indexOfLast { it.start <= position } else 0
     AnimatedContent(
         active,
-        modifier.clip(RoundedCornerShape(10.dp)).tap { app.playerPage = PlayerPage.Lyrics; app.playerOpen = true },
-        transitionSpec = { (fadeIn() + slideInVertically { it / 4 }) togetherWith (fadeOut() + slideOutVertically { -it / 4 }) },
+        modifier.clip(RoundedCornerShape(10.dp)).tap(onClick = onOpen),
+        transitionSpec = { (fadeIn(tween(450)) + slideInVertically(tween(450)) { it / 4 }) togetherWith (fadeOut(tween(300)) + slideOutVertically(tween(450)) { -it / 4 }) },
         contentAlignment = Alignment.Center,
         label = "barLine",
     ) { i ->
         val current = if (i < 0) "♪" else list[i].value
         val next = if (synced) list.getOrNull(i + 1)?.value else "Open to read the lyrics"
-        val style = display(14.sp, FontWeight.SemiBold).copy(color = Color.White, textAlign = TextAlign.Center)
-        val nextStyle = style.copy(color = Ink.tertiary)
+        val style = display(15.sp, FontWeight.SemiBold).copy(color = Color.White.copy(alpha = 0.94f), textAlign = TextAlign.Center)
+        val nextStyle = style.copy(color = Color.White.copy(alpha = 0.38f))
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             val measurer = rememberTextMeasurer()
             val fit = Constraints(maxWidth = constraints.maxWidth)
@@ -471,7 +483,7 @@ private fun BarLyrics(song: Song, now: NowPlaying, modifier: Modifier = Modifier
                     Text(next!!, Modifier.padding(top = 3.dp), style = nextStyle)
                 }
                 currentHeight <= constraints.maxHeight -> Text(current, style = style)
-                else -> BasicText(current, style = style, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 14.sp))
+                else -> BasicText(current, style = style, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 15.sp))
             }
         }
     }
@@ -617,6 +629,22 @@ fun DeviceButton(size: androidx.compose.ui.unit.Dp = 40.dp) {
 
 @Composable
 private fun DeviceSheet(onDismiss: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.widthIn(max = 420.dp).fillMaxWidth().dialogCard()
+                .verticalScroll(rememberScrollState()).padding(20.dp),
+        ) {
+            Kicker("Continuity")
+            Text("Play on", Modifier.padding(top = 6.dp), style = display(26.sp, FontWeight.Black))
+            TitleRule(Modifier.padding(top = 10.dp, bottom = 14.dp))
+            DeviceList(onDismiss)
+        }
+    }
+}
+
+/** Other Groove devices and speakers to play on; picking one hands playback over. */
+@Composable
+fun DeviceList(onDismiss: () -> Unit) {
     val app = LocalApp.current
     val c = app.core.continuity.collectAsState().value
     val devices = c?.devices?.collectAsState()?.value.orEmpty()
@@ -626,50 +654,42 @@ private fun DeviceSheet(onDismiss: () -> Unit) {
     val speakers by app.core.cast.targets.collectAsState()
     val casting by app.core.cast.active.collectAsState()
     val searching by app.core.cast.searching.collectAsState()
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        Column(
-            Modifier.widthIn(max = 420.dp).fillMaxWidth().dialogCard()
-                .verticalScroll(rememberScrollState()).padding(20.dp),
-        ) {
-            Kicker("Continuity")
-            Text("Play on", Modifier.padding(top = 6.dp), style = display(26.sp, FontWeight.Black))
-            TitleRule(Modifier.padding(top = 10.dp, bottom = 14.dp))
-            if (c != null && !connected) {
-                Text("Can't reach your server right now.", Modifier.padding(bottom = 8.dp), style = body(14.sp, color = Ink.secondary))
-            } else if (c != null && devices.size <= 1) {
-                Text("Open Groove on another device signed in to this server and it shows up here.", Modifier.padding(bottom = 8.dp), style = body(14.sp, color = Ink.secondary))
+    Column {
+        if (c != null && !connected) {
+            Text("Can't reach your server right now.", Modifier.padding(bottom = 8.dp), style = body(14.sp, color = Ink.secondary))
+        } else if (c != null && devices.size <= 1) {
+            Text("Open Groove on another device signed in to this server and it shows up here.", Modifier.padding(bottom = 8.dp), style = body(14.sp, color = Ink.secondary))
+        }
+        val selfListed = devices.any { it.id == app.core.deviceId }
+        if (!selfListed && casting != null) {
+            DeviceRow(Icons.Default.PhoneAndroid, "This device", "Bring playback back", active = false, playing = false) { onDismiss(); app.core.cast.stopCasting() }
+        }
+        devices.sortedByDescending { it.id == app.core.deviceId }.forEach { d ->
+            val self = d.id == app.core.deviceId
+            val isActive = casting == null && (d.id == active || (active == null && self))
+            val kind = when (d.platform) { "android" -> "Android"; "macos" -> "Mac"; "windows" -> "Windows"; else -> "Computer" }
+            val status = when {
+                self && isActive && localPlaying -> "Playing"
+                self -> d.name
+                isActive -> "Playing · " + (app.core.nowPlaying.value.remote?.state?.speaker?.let { "on $it" } ?: kind)
+                else -> kind
             }
-            val selfListed = devices.any { it.id == app.core.deviceId }
-            if (!selfListed && casting != null) {
-                DeviceRow(Icons.Default.PhoneAndroid, "This device", "Bring playback back", active = false, playing = false) { onDismiss(); app.core.cast.stopCasting() }
+            DeviceRow(
+                if (d.platform == "android") Icons.Default.PhoneAndroid else Icons.Default.Computer,
+                if (self) "This device" else d.name, status, isActive, playing = isActive && (!self || localPlaying),
+            ) { onDismiss(); app.core.playOn(d.id) }
+        }
+        Kicker("Speakers", Modifier.padding(top = 18.dp, bottom = 6.dp))
+        if (speakers.isEmpty()) {
+            Text(if (searching) "Looking for speakers…" else if (app.core.cast.homeAssistant.configured) "No speakers found." else "No speakers found on this network. Set up Home Assistant in Settings → Speakers for Music Assistant speakers.", Modifier.padding(vertical = 8.dp), style = body(14.sp, color = Ink.secondary))
+        }
+        speakers.forEach { t ->
+            val on = t.id == casting?.id
+            DeviceRow(Icons.Default.Speaker, t.name, if (on) "Playing" else "Speaker", on, playing = on && localPlaying) {
+                onDismiss()
+                if (on) app.core.cast.stopCasting() else app.core.cast.castTo(t)
             }
-            devices.sortedByDescending { it.id == app.core.deviceId }.forEach { d ->
-                val self = d.id == app.core.deviceId
-                val isActive = casting == null && (d.id == active || (active == null && self))
-                val kind = when (d.platform) { "android" -> "Android"; "macos" -> "Mac"; "windows" -> "Windows"; else -> "Computer" }
-                val status = when {
-                    self && isActive && localPlaying -> "Playing"
-                    self -> d.name
-                    isActive -> "Playing · " + (app.core.nowPlaying.value.remote?.state?.speaker?.let { "on $it" } ?: kind)
-                    else -> kind
-                }
-                DeviceRow(
-                    if (d.platform == "android") Icons.Default.PhoneAndroid else Icons.Default.Computer,
-                    if (self) "This device" else d.name, status, isActive, playing = isActive && (!self || localPlaying),
-                ) { onDismiss(); app.core.playOn(d.id) }
-            }
-            Kicker("Speakers", Modifier.padding(top = 18.dp, bottom = 6.dp))
-            if (speakers.isEmpty()) {
-                Text(if (searching) "Looking for speakers…" else if (app.core.cast.homeAssistant.configured) "No speakers found." else "No speakers found on this network. Set up Home Assistant in Settings → Speakers for Music Assistant speakers.", Modifier.padding(vertical = 8.dp), style = body(14.sp, color = Ink.secondary))
-            }
-            speakers.forEach { t ->
-                val on = t.id == casting?.id
-                DeviceRow(Icons.Default.Speaker, t.name, if (on) "Playing" else "Speaker", on, playing = on && localPlaying) {
-                    onDismiss()
-                    if (on) app.core.cast.stopCasting() else app.core.cast.castTo(t)
-                }
-                if (on) SpeakerVolume()
-            }
+            if (on) SpeakerVolume()
         }
     }
 }
@@ -722,58 +742,5 @@ private fun DeviceRow(icon: androidx.compose.ui.graphics.vector.ImageVector, nam
             Text(status, style = body(12.sp, color = Ink.secondary))
         }
         if (playing) Equalizer(true, Color.White)
-    }
-}
-
-/** Desktop side panel version of the now-playing extras. */
-@Composable
-fun PlayerSidePanel(modifier: Modifier = Modifier) {
-    val app = LocalApp.current
-    Column(modifier.glassCard(radius = 22.dp).padding(16.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip("Lyrics", app.playerPage != PlayerPage.Queue) { app.playerPage = PlayerPage.Lyrics }
-            FilterChip("Queue", app.playerPage == PlayerPage.Queue) { app.playerPage = PlayerPage.Queue }
-        }
-        Spacer(Modifier.height(14.dp))
-        if (app.playerPage == PlayerPage.Queue) QueuePane(Modifier.weight(1f)) else LyricsPane(Modifier.weight(1f))
-    }
-}
-
-/** Wide-layout bottom bar: track, transport with seek bar, and extras. */
-@Composable
-fun DesktopPlayerBar(modifier: Modifier = Modifier) {
-    val app = LocalApp.current
-    val now by app.core.nowPlaying.collectAsState()
-    val song = now.current ?: return
-    val p = rememberNowPalette() ?: Palette.Fallback
-    Row(
-        modifier.fillMaxWidth().glassCard(radius = 22.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Cover(song.coverArt, Modifier.size(52.dp), size = 160, corner = 8.dp)
-            Column {
-                Text(song.title, style = body(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(playingOn()?.let { "Playing on $it" } ?: song.artist.orEmpty(), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Column(Modifier.weight(1.4f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ShuffleButton(now, p.accent)
-                CircleIconButton(Icons.Default.SkipPrevious, "Previous") { app.core.previous() }
-                PlayCircle(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", glow = p.accent) { app.core.toggle() }
-                CircleIconButton(Icons.Default.SkipNext, "Next") { app.core.next() }
-                RepeatButton(now, p.accent)
-            }
-            SeekBar(now)
-        }
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
-            if (app.prefs.lyricsPreview) BarLyrics(song, now, Modifier.weight(1f).widthIn(max = 320.dp).height(52.dp))
-            var autoplay by remember { mutableStateOf(app.core.autoplay) }
-            BarIcon(Icons.Default.AllInclusive, "Autoplay similar", on = autoplay, accent = p.accent) { autoplay = !autoplay; app.core.autoplay = autoplay }
-            BarIcon(Icons.Default.Lyrics, "Lyrics and queue", on = app.playerOpen, accent = p.accent) { app.playerOpen = !app.playerOpen }
-            DeviceButton()
-        }
     }
 }

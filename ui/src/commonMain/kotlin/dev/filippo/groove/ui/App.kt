@@ -127,7 +127,7 @@ fun App(app: AppState) {
 }
 
 @Composable
-private fun ScreenContent(app: AppState) {
+internal fun ScreenContent(app: AppState) {
     val holder = rememberSaveableStateHolder()
     val key = "${app.tab}-${app.stack.size}-${app.screen}"
     AnimatedContent(key, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "screen") { k ->
@@ -286,45 +286,5 @@ private fun BottomTabs(app: AppState) {
                 Text(t.label, Modifier.padding(top = 3.dp), style = body(11.sp, if (on) FontWeight.SemiBold else FontWeight.Medium, if (on) Color.White else Ink.tertiary))
             }
         }
-    }
-}
-
-@Composable
-private fun WideLayout(app: AppState) {
-    val now by app.core.nowPlaying.collectAsState()
-    Column(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp)) {
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.width(210.dp).fillMaxHeight().glassCard(radius = 22.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Kicker("Groove", Modifier.padding(start = 10.dp, top = 8.dp, bottom = 14.dp))
-                app.tabs.forEach { t ->
-                    val on = app.tab == t
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .background(if (on) Color.White.copy(alpha = 0.12f) else Color.Transparent)
-                            .tap { app.select(t) }.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(t.icon, null, Modifier.size(20.dp), tint = if (on) Color.White else Ink.secondary)
-                        Text(t.label, style = body(14.sp, if (on) FontWeight.SemiBold else FontWeight.Medium, if (on) Color.White else Ink.secondary))
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                OfflineBanner()
-            }
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = if (app.stack.size > 1) 40.dp else 0.dp, bottom = 24.dp)) {
-                    ScreenContent(app)
-                }
-                SelectionBar(Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).padding(16.dp))
-                if (app.stack.size > 1) {
-                    Box(Modifier.padding(start = 8.dp, top = 4.dp).clip(RoundedCornerShape(50)).border(1.dp, Ink.stroke, RoundedCornerShape(50))) {
-                        CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { app.back() }
-                    }
-                }
-            }
-            if (app.playerOpen && now.current != null) PlayerSidePanel(Modifier.width(340.dp).fillMaxHeight())
-        }
-        if (now.current != null) DesktopPlayerBar(Modifier.padding(top = 12.dp))
     }
 }

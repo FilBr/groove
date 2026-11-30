@@ -61,7 +61,10 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 Compose wide layout (≥840dp: Windows, also Android tablets) rebuilt to mirror the Mac app.
 
-- [ ] Shell: Mac-style sidebar (Home, Discover, Library → Albums/Artists/Playlists, your playlists with covers; collapses to a rail), top bar with back/forward and the centred "What do you want to play?" search, Mac player bar, queue slide-over, lyrics overlay, Settings entry point
+- [x] Shell: Mac-style sidebar (Home, Discover, Library → Albums/Artists/Playlists, your playlists with covers; collapses to a rail; Settings at the bottom), top bar with back and the centred "What do you want to play?" search (Ctrl+F), browser-style history (Ctrl+[ / Ctrl+], Alt+←/→), Mac player bar with lyrics preview, autoplay, queue, devices and a volume popup, queue slide-over, lyrics card
+- [x] Mouse back/forward buttons (e.g. Logitech side buttons) move through the same history
+- [ ] Check on the PC: Logitech side buttons, volume popup, device menu, sidebar collapse
+- [ ] Rail tooltips with names when the sidebar is collapsed; hand-reorder of sidebar playlists (Mac has both)
 - [ ] Home: Made for you, New releases, Shuffle all pill
 - [ ] Library grids with fixed-size tiles
 - [ ] Album / Playlist pages

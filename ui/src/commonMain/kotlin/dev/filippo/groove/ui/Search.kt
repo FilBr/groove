@@ -77,18 +77,23 @@ fun SearchScreen() {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(28.dp)) {
             item {
                 Column(Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) {
-                    PageHeader("Find anything", "Search")
-                    val focus = remember { FocusRequester() }
-                val keyboard = LocalSoftwareKeyboardController.current
-                SearchField(app.searchQuery, { app.searchQuery = it }, Modifier.padding(top = 20.dp), focus = focus)
-                LaunchedEffect(app.focusSearch) {
-                    if (app.focusSearch) {
-                        delay(100)
-                        runCatching { focus.requestFocus() }
-                        keyboard?.show()
-                        app.focusSearch = false
+                    if (LocalWide.current) {
+                        // The wide layout searches from its top bar.
+                        PageHeader("Search", if (debounced.isEmpty()) "Recent searches" else "“$debounced”")
+                    } else {
+                        PageHeader("Find anything", "Search")
+                        val focus = remember { FocusRequester() }
+                        val keyboard = LocalSoftwareKeyboardController.current
+                        SearchField(app.searchQuery, { app.searchQuery = it }, Modifier.padding(top = 20.dp), focus = focus)
+                        LaunchedEffect(app.focusSearch) {
+                            if (app.focusSearch) {
+                                delay(100)
+                                runCatching { focus.requestFocus() }
+                                keyboard?.show()
+                                app.focusSearch = false
+                            }
+                        }
                     }
-                }
                     Row(
                         Modifier.horizontalScroll(rememberScrollState()).padding(top = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

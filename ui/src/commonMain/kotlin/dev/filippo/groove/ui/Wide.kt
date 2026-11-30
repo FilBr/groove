@@ -1,0 +1,737 @@
+package dev.filippo.groove.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
+import androidx.compose.material.icons.automirrored.filled.VolumeMute
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.filled.AllInclusive
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ViewSidebar
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isBackPressed
+import androidx.compose.ui.input.pointer.isForwardPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import dev.filippo.groove.NowPlaying
+import dev.filippo.groove.player.RepeatMode
+import dev.filippo.groove.subsonic.Song
+import kotlinx.coroutines.delay
+
+/** True inside the wide (Mac-style) layout, where search lives in the top bar. */
+val LocalWide = staticCompositionLocalOf { false }
+
+private val SidebarFull = 232.dp
+private val SidebarRail = 72.dp
+private val QueueWidth = 320.dp
+
+/** Windows and large tablets: the Mac app's layout, with a glass sidebar, a top search bar and the player bar. */
+@Composable
+internal fun WideLayout(app: AppState) {
+    val now by app.core.nowPlaying.collectAsState()
+    val song = now.current
+    val compact = app.prefs.sidebarCompact
+    val sidebarWidth by animateDpAsState(if (compact) SidebarRail else SidebarFull, tween(300))
+    // The page makes room for the queue only once it has slid in, so it re-lays out once instead of every frame.
+    var queueSpace by remember { mutableStateOf(app.queueOpen) }
+    LaunchedEffect(app.queueOpen) {
+        if (app.queueOpen) delay(320)
+        queueSpace = app.queueOpen
+    }
+
+    CompositionLocalProvider(LocalWide provides true) {
+        Box(Modifier.fillMaxSize().systemBarsPadding().mouseNavigation(app)) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                    Column(Modifier.width(sidebarWidth).fillMaxHeight()) {
+                        Box(Modifier.fillMaxWidth().height(50.dp).padding(start = 6.dp), contentAlignment = Alignment.CenterStart) {
+                            GlassCircleButton(Icons.Outlined.ViewSidebar, if (compact) "Expand sidebar" else "Collapse sidebar", 26.dp) {
+                                app.prefs.sidebarCompact = !compact
+                            }
+                        }
+                        Sidebar(app, compact, Modifier.weight(1f).fillMaxWidth().glassCard(radius = 18.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        Box(Modifier.fillMaxSize().fadeUnderTopBar()) {
+                            CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = 50.dp, bottom = 24.dp)) {
+                                ScreenContent(app)
+                            }
+                        }
+                        TopBar(app, Modifier.alpha(if (app.lyricsOpen) 0f else 1f))
+                        androidx.compose.animation.AnimatedVisibility(app.lyricsOpen && song != null, enter = fadeIn(tween(300)), exit = fadeOut(tween(150))) {
+                            WideLyrics(app, Modifier.fillMaxSize().padding(top = 8.dp))
+                        }
+                        SelectionBar(Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).padding(16.dp))
+                    }
+                    if (queueSpace) Spacer(Modifier.width(QueueWidth + 8.dp))
+                }
+                if (song != null) WidePlayerBar(app, now, song, Modifier.padding(8.dp))
+            }
+            AnimatedVisibility(
+                app.queueOpen && song != null,
+                Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp, bottom = if (song != null) 90.dp else 8.dp),
+                enter = slideInHorizontally(tween(300)) { it } + fadeIn(tween(300)),
+                exit = slideOutHorizontally(tween(250)) { it } + fadeOut(tween(250)),
+            ) {
+                WideQueue(Modifier.width(QueueWidth).fillMaxHeight().glassCard())
+            }
+        }
+    }
+}
+
+/** Mouse back/forward side buttons move through the same history as the back button. */
+private fun Modifier.mouseNavigation(app: AppState): Modifier = pointerInput(app) {
+    awaitPointerEventScope {
+        while (true) {
+            val e = awaitPointerEvent(PointerEventPass.Initial)
+            if (e.type != PointerEventType.Press) continue
+            when {
+                e.buttons.isBackPressed -> app.goBack()
+                e.buttons.isForwardPressed -> app.goForward()
+            }
+        }
+    }
+}
+
+/** Pages scroll under the top bar and fade out just below it. */
+private fun Modifier.fadeUnderTopBar(): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val clear = 42.dp.toPx()
+        val solid = clear + 24.dp.toPx()
+        drawRect(
+            Brush.verticalGradient(0f to Color.Transparent, clear / size.height to Color.Transparent, solid / size.height to Color.Black),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
+// Sidebar
+
+@Composable
+private fun Sidebar(app: AppState, compact: Boolean, modifier: Modifier) {
+    val client = LocalClient.current
+    val loaded by load(client, app.libraryVersion, cached = { client.cachedPlaylists() }) { client.playlists() }
+    val playlists = (loaded as? Load.Ok)?.value.orEmpty()
+    val openPlaylist = (app.stack.getOrNull(1) as? Screen.Playlist)?.id.takeIf { app.tab == Tab.Library }
+    fun at(tab: Tab, section: LibrarySection? = null) =
+        app.tab == tab && (section == null || (app.librarySection == section && openPlaylist == null))
+
+    Column(modifier) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp).padding(top = 10.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            SidebarRow("Home", Icons.Outlined.GridView, null, at(Tab.Home), compact) { app.openRoot(Tab.Home) }
+            if (app.discoverShown) SidebarRow("Discover", Icons.Default.AutoAwesome, null, at(Tab.Discover), compact) { app.openRoot(Tab.Discover) }
+            SidebarHeading("Library", compact)
+            SidebarRow("Albums", Icons.Outlined.Album, null, at(Tab.Library, LibrarySection.Albums), compact) { app.openRoot(Tab.Library, LibrarySection.Albums) }
+            SidebarRow("Artists", Icons.Outlined.Mic, null, at(Tab.Library, LibrarySection.Artists), compact) { app.openRoot(Tab.Library, LibrarySection.Artists) }
+            SidebarRow("Playlists", Icons.AutoMirrored.Filled.QueueMusic, null, at(Tab.Library, LibrarySection.Playlists), compact) {
+                app.openRoot(Tab.Library, LibrarySection.Playlists)
+            }
+            if (playlists.isNotEmpty()) {
+                val expanded = app.prefs.playlistsExpanded
+                val turn by animateFloatAsState(if (expanded) 90f else 0f, tween(200))
+                Row(Modifier.fillMaxWidth().tap(enabled = !compact) { app.prefs.playlistsExpanded = !expanded }, verticalAlignment = Alignment.Bottom) {
+                    SidebarHeading("Your playlists", compact, Modifier.weight(1f))
+                    if (!compact) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight, if (expanded) "Hide playlists" else "Show playlists",
+                            Modifier.padding(end = 6.dp, bottom = 4.dp).size(14.dp).rotate(turn), tint = Color.White.copy(alpha = 0.45f),
+                        )
+                    }
+                }
+                AnimatedVisibility(expanded || compact, enter = fadeIn(tween(200)), exit = fadeOut(tween(150))) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        playlists.forEach { p ->
+                            SidebarRow(p.name, null, p.coverArt, openPlaylist == p.id, compact) { app.openPlaylistRoot(p.id) }
+                        }
+                    }
+                }
+            }
+        }
+        if (app.offline && !compact) OfflineBanner(Modifier.padding(horizontal = 10.dp).padding(bottom = 6.dp))
+        Box(Modifier.padding(horizontal = 10.dp).padding(bottom = 10.dp)) {
+            SidebarRow("Settings", Icons.Outlined.Settings, null, app.tab == Tab.Settings, compact) { app.openRoot(Tab.Settings) }
+        }
+    }
+}
+
+@Composable
+private fun SidebarHeading(title: String, compact: Boolean, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp).height(12.dp), contentAlignment = Alignment.CenterStart) {
+        val label by animateFloatAsState(if (compact) 0f else 1f, tween(200))
+        Kicker(title, Modifier.padding(start = 10.dp).alpha(label).wrapContentWidth(Alignment.Start, unbounded = true), size = 9.sp, color = Color.White.copy(alpha = 0.45f))
+        Box(Modifier.padding(start = 15.dp).size(22.dp, 1.5.dp).alpha(1f - label).clip(CircleShape).background(Color.White.copy(alpha = 0.15f)))
+    }
+}
+
+@Composable
+private fun SidebarRow(title: String, icon: ImageVector?, coverArt: String?, selected: Boolean, compact: Boolean, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val fill by animateColorAsState(
+        when {
+            selected -> Color.White
+            hovered && !compact -> Color.White.copy(alpha = 0.07f)
+            else -> Color.White.copy(alpha = 0f)
+        },
+        tween(150),
+    )
+    val ink = if (selected) Color.Black else Color.White.copy(alpha = if (hovered) 1f else 0.78f)
+    val glyph = if (icon == null) 24.dp else 20.dp
+    val label by animateFloatAsState(if (compact) 0f else 1f, tween(200))
+    val grow by animateFloatAsState(if (compact && hovered) 1.35f else 1f, tween(180))
+    Row(
+        Modifier.fillMaxWidth().height(if (icon == null) 34.dp else 32.dp)
+            .clip(RoundedCornerShape(10.dp)).background(fill)
+            .hoverable(hover).tap(onClick = onClick)
+            .padding(start = if (compact) (SidebarRail - 20.dp - glyph) / 2 else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.width(glyph).scale(grow), contentAlignment = Alignment.Center) {
+            if (icon != null) Icon(icon, if (compact) title else null, Modifier.size(16.dp), tint = ink)
+            else Cover(coverArt, Modifier.size(24.dp), size = 120, corner = 5.dp)
+        }
+        // Keeps its full-width size so it never re-truncates while the sidebar resizes.
+        Text(
+            title, Modifier.requiredWidth(SidebarFull - 50.dp - glyph).alpha(label),
+            style = body(13.sp, if (selected) FontWeight.SemiBold else FontWeight.Medium, ink), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+// Top bar
+
+@Composable
+private fun TopBar(app: AppState, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().padding(top = 8.dp).height(38.dp).padding(horizontal = 10.dp)) {
+        AnimatedVisibility(
+            app.canGoBackWide,
+            Modifier.align(Alignment.CenterStart),
+            enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.8f),
+            exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.8f),
+        ) {
+            GlassCircleButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Back", 30.dp) { app.goBack() }
+        }
+        TopSearchField(app, Modifier.align(Alignment.Center).padding(horizontal = 44.dp).widthIn(max = 440.dp).fillMaxWidth())
+    }
+}
+
+@Composable
+private fun TopSearchField(app: AppState, modifier: Modifier) {
+    val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
+    val fill by animateColorAsState(Color.White.copy(alpha = if (focused) 0.14f else 0.08f), tween(150))
+    val stroke by animateColorAsState(Color.White.copy(alpha = if (focused) 0.45f else 0.12f), tween(150))
+    LaunchedEffect(app.focusSearch) {
+        if (app.focusSearch) {
+            runCatching { focus.requestFocus() }
+            app.focusSearch = false
+        }
+    }
+    val query = app.searchQuery
+    Row(
+        modifier.height(34.dp).clip(CircleShape).background(fill).border(1.dp, stroke, CircleShape)
+            .tap { runCatching { focus.requestFocus() } }.padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(Icons.Default.Search, null, Modifier.size(16.dp), tint = Color.White.copy(alpha = if (focused) 0.9f else 0.5f))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) Text("What do you want to play?", style = body(13.sp, color = Color.White.copy(alpha = 0.4f)), maxLines = 1)
+            BasicTextField(
+                query, { app.search(it) },
+                Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
+                    .onPreviewKeyEvent { e ->
+                        if (e.type == KeyEventType.KeyDown && e.key == Key.Escape) { focusManager.clearFocus(); true } else false
+                    },
+                singleLine = true,
+                textStyle = body(13.sp),
+                cursorBrush = SolidColor(Color.White),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { app.search(query) }),
+            )
+        }
+        when {
+            query.isNotEmpty() -> Icon(
+                Icons.Default.Close, "Clear", Modifier.size(14.dp).tap { app.search(""); runCatching { focus.requestFocus() } },
+                tint = Color.White.copy(alpha = 0.5f),
+            )
+            !focused -> app.searchShortcut?.let { Text(it, style = body(10.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.3f))) }
+        }
+    }
+}
+
+/** The Mac's round glass button: faint fill and hairline, brighter on hover. */
+@Composable
+private fun GlassCircleButton(icon: ImageVector, description: String, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Box(
+        Modifier.size(size).clip(CircleShape)
+            .background(Color.White.copy(alpha = if (hovered) 0.14f else 0.08f))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+            .hoverable(hover).tap(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, Modifier.size(size * 0.55f), tint = Color.White.copy(alpha = if (hovered) 1f else 0.75f))
+    }
+}
+
+// Player bar
+
+@Composable
+private fun WidePlayerBar(app: AppState, now: NowPlaying, song: Song, modifier: Modifier) {
+    val p = rememberNowPalette() ?: Palette.Fallback
+    val accent by animateColorAsState(p.accent, tween(600))
+    val shape = RoundedCornerShape(22.dp)
+    BoxWithConstraints(
+        modifier.fillMaxWidth().height(74.dp)
+            .shadow(24.dp, shape, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.35f))
+            .clip(shape)
+            .background(Color(0xE0191320))
+            .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.12f), Color.Transparent)))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+            .padding(horizontal = 18.dp),
+    ) {
+        val inner = maxWidth - 48.dp
+        val centre = (inner / 3).coerceIn(320.dp, 560.dp)
+        val side = (inner - centre) / 2
+        val toggles = if (app.prefs.lyricsPreview) 4 else 5
+        val preview = app.prefs.lyricsPreview && side - (28.dp + 14.dp) * toggles >= 160.dp
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            BarNowPlaying(app, song, accent, Modifier.weight(1f))
+            Column(Modifier.width(centre), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                BarTransport(app, now, accent)
+                BarProgress(app, now, accent)
+            }
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.End)) {
+                if (preview) LyricPreview(app, song, now, accent, Modifier.weight(1f, fill = false).widthIn(min = 160.dp, max = 440.dp))
+                if (!app.prefs.lyricsPreview) BarToggle(Icons.Outlined.FormatQuote, if (app.lyricsOpen) "Close lyrics" else "Open lyrics", app.lyricsOpen, accent) {
+                    app.lyricsOpen = !app.lyricsOpen
+                }
+                var autoplay by remember { mutableStateOf(app.core.autoplay) }
+                BarToggle(Icons.Default.AllInclusive, "Autoplay similar songs when the queue ends", autoplay, accent) {
+                    autoplay = !autoplay
+                    app.core.autoplay = autoplay
+                }
+                BarToggle(Icons.AutoMirrored.Outlined.FormatListBulleted, "Up next", app.queueOpen, accent) { app.queueOpen = !app.queueOpen }
+                BarDevices(app, accent)
+                BarVolume(app, accent)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BarNowPlaying(app: AppState, song: Song, accent: Color, modifier: Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val albumHover = remember { MutableInteractionSource() }
+        val onAlbum by albumHover.collectIsHoveredAsState()
+        Row(
+            Modifier.weight(1f, fill = false).hoverable(albumHover)
+                .tap(enabled = song.albumId != null) { song.albumId?.let { app.navigate(Screen.Album(it)) } },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Cover(song.coverArt, Modifier.size(44.dp).shadow(4.dp, RoundedCornerShape(6.dp)), size = 120, corner = 6.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val line = if (onAlbum) TextDecoration.Underline else TextDecoration.None
+                Text(song.title, style = body(13.5.sp, FontWeight.SemiBold).copy(textDecoration = line), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                song.album?.let {
+                    Text(it, style = body(12.sp, color = Color.White.copy(alpha = 0.5f)).copy(textDecoration = line), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        song.artist?.let { artist ->
+            Box(Modifier.size(1.dp, 26.dp).background(Color.White.copy(alpha = 0.15f)))
+            val hover = remember { MutableInteractionSource() }
+            val on by hover.collectIsHoveredAsState()
+            Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    artist,
+                    Modifier.hoverable(hover).tap { app.openArtist(song) },
+                    style = body(12.5.sp, FontWeight.Medium, Color.White.copy(alpha = if (on) 1f else 0.75f))
+                        .copy(textDecoration = if (on) TextDecoration.Underline else TextDecoration.None),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                playingOn()?.let { Kicker(it, size = 8.sp, color = accent) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BarTransport(app: AppState, now: NowPlaying, accent: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(26.dp)) {
+        SmallBarButton(Icons.Default.Shuffle, if (now.shuffle) "Shuffle on" else "Shuffle off", if (now.shuffle) accent else Ink.secondary, 16.dp) { app.core.toggleShuffle() }
+        SmallBarButton(Icons.Default.SkipPrevious, "Previous", Color.White, 22.dp) { app.core.previous() }
+        Box(
+            Modifier.size(38.dp).shadow(10.dp, CircleShape, ambientColor = accent.copy(alpha = 0.5f), spotColor = accent.copy(alpha = 0.5f))
+                .clip(CircleShape).background(Color.White).tap { app.core.toggle() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (now.playing) "Pause" else "Play", Modifier.size(20.dp), tint = Color.Black)
+        }
+        SmallBarButton(Icons.Default.SkipNext, "Next", Color.White, 22.dp) { app.core.next() }
+        val repeat = now.repeat
+        SmallBarButton(
+            if (repeat == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+            when (repeat) { RepeatMode.ALL -> "Repeat all"; RepeatMode.ONE -> "Repeat one"; else -> "Repeat off" },
+            if (repeat != RepeatMode.OFF) accent else Ink.secondary, 16.dp,
+        ) { app.core.cycleRepeat() }
+    }
+}
+
+@Composable
+private fun SmallBarButton(icon: ImageVector, description: String, tint: Color, iconSize: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+    Box(Modifier.size(26.dp).clip(CircleShape).tap(onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, description, Modifier.size(iconSize), tint = tint)
+    }
+}
+
+@Composable
+private fun BarProgress(app: AppState, now: NowPlaying, accent: Color) {
+    val position = rememberPosition(now, 250)
+    var scrub by remember { mutableStateOf<Float?>(null) }
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val duration = now.durationMs.coerceAtLeast(1)
+    val fraction = scrub ?: (position.toFloat() / duration).coerceIn(0f, 1f)
+    val time = body(10.sp, FontWeight.Medium, Ink.secondary).copy(fontFeatureSettings = "tnum", textAlign = androidx.compose.ui.text.style.TextAlign.End)
+    val active = hovered || scrub != null
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(formatTime((fraction * duration).toLong()), Modifier.width(38.dp), style = time, maxLines = 1)
+        BoxWithConstraints(
+            Modifier.weight(1f).height(14.dp).hoverable(hover)
+                .pointerInput(duration) { detectTapGestures { o -> app.core.seekTo((o.x / size.width * duration).toLong()) } }
+                .pointerInput(duration) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { o -> scrub = (o.x / size.width).coerceIn(0f, 1f) },
+                        onDragEnd = { scrub?.let { app.core.seekTo((it * duration).toLong()) }; scrub = null },
+                        onDragCancel = { scrub = null },
+                    ) { change, _ -> scrub = (change.position.x / size.width).coerceIn(0f, 1f) }
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f))) {
+                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape).background(if (active) accent else Color.White.copy(alpha = 0.85f)))
+            }
+            if (active) {
+                val x = maxWidth * fraction - 5.5.dp
+                Box(Modifier.padding(start = x.coerceAtLeast(0.dp)).size(11.dp).clip(CircleShape).background(Color.White))
+            }
+        }
+        Text(formatTime(now.durationMs), Modifier.width(38.dp), style = time.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Start), maxLines = 1)
+    }
+}
+
+/** The current lyric line and the next beside an accent bar; opens the lyrics card. */
+@Composable
+private fun LyricPreview(app: AppState, song: Song, now: NowPlaying, accent: Color, modifier: Modifier) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val open = app.lyricsOpen
+    Row(
+        modifier.height(56.dp).alpha(if (open) 0.55f else 1f).clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = if (hovered && !open) 0.06f else 0f))
+            .hoverable(hover).tap { app.lyricsOpen = !open }
+            .padding(start = 10.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(2.5.dp, 38.dp).alpha(if (hovered || open) 1f else 0.7f).clip(CircleShape).background(accent))
+        BarLyrics(song, now, Modifier.weight(1f).fillMaxHeight()) { app.lyricsOpen = !app.lyricsOpen }
+    }
+}
+
+@Composable
+private fun BarToggle(icon: ImageVector, description: String, on: Boolean, accent: Color, enabled: Boolean = true, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Box(
+        Modifier.size(28.dp).clip(CircleShape).background(if (on) accent.copy(alpha = 0.18f) else Color.Transparent)
+            .hoverable(hover).tap(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        val tint = when {
+            on -> accent
+            !enabled -> Ink.tertiary
+            hovered -> Color.White
+            else -> Ink.secondary
+        }
+        Icon(icon, description, Modifier.size(17.dp), tint = tint)
+    }
+}
+
+@Composable
+private fun BarDevices(app: AppState, accent: Color) {
+    var open by remember { mutableStateOf(false) }
+    val elsewhere = playingOn() != null
+    val casting = app.core.cast.active.collectAsState().value != null
+    Box {
+        BarToggle(if (casting) Icons.Default.Speaker else Icons.Outlined.Cast, "Play on another device or speaker", elsewhere, accent) {
+            open = true
+            app.core.cast.refresh()
+        }
+        DropdownMenu(
+            open, { open = false },
+            shape = RoundedCornerShape(16.dp), containerColor = Color(0xFF1C1C21),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Ink.stroke),
+        ) {
+            Column(Modifier.width(320.dp).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                Kicker("Play on", Modifier.padding(start = 6.dp, bottom = 6.dp), size = 9.sp)
+                DeviceList { open = false }
+            }
+        }
+    }
+}
+
+/** Speaker icon; hovering or clicking shows a vertical slider above the bar. */
+@Composable
+private fun BarVolume(app: AppState, accent: Color) {
+    val remote = app.core.nowPlaying.collectAsState().value.remoteDeviceName != null
+    val casting = app.core.cast.active.collectAsState().value != null
+    val castVolume by app.core.cast.volume.collectAsState()
+    val level = if (casting) (castVolume ?: 0) / 100f else app.volume
+    val enabled = !remote && if (casting) castVolume != null else app.setVolume != null
+    fun set(v: Float) = if (casting) app.core.cast.setVolume((v * 100).toInt()) else app.changeVolume(v)
+
+    var hoverIcon by remember { mutableStateOf(false) }
+    var hoverPanel by remember { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf(false) }
+    var pinned by remember { mutableStateOf(false) }
+    val shown = remember { MutableTransitionState(false) }
+    LaunchedEffect(hoverIcon, hoverPanel, dragging, pinned, enabled) {
+        val want = enabled && (hoverIcon || hoverPanel || dragging || pinned)
+        // Grace period so the pointer can travel from the icon to the panel.
+        if (!want) delay(350)
+        shown.targetState = want
+    }
+    val icon = when {
+        level <= 0f -> Icons.AutoMirrored.Filled.VolumeOff
+        level < 0.34f -> Icons.AutoMirrored.Filled.VolumeMute
+        level < 0.67f -> Icons.AutoMirrored.Filled.VolumeDown
+        else -> Icons.AutoMirrored.Filled.VolumeUp
+    }
+    val iconHover = remember { MutableInteractionSource() }
+    val iconHovered by iconHover.collectIsHoveredAsState()
+    LaunchedEffect(iconHovered) { hoverIcon = iconHovered; if (!iconHovered) pinned = false }
+    Box(Modifier.hoverable(iconHover)) {
+        BarToggle(icon, if (remote) "Volume is controlled on the playing device" else "Volume", false, accent, enabled) { pinned = !pinned }
+        if (shown.currentState || shown.targetState) {
+            val lift = with(LocalDensity.current) { -40.dp.roundToPx() }
+            Popup(alignment = Alignment.BottomCenter, offset = IntOffset(0, lift), properties = PopupProperties(focusable = false)) {
+                AnimatedVisibility(
+                    shown,
+                    enter = fadeIn(tween(200)) + scaleIn(tween(200), 0.9f, TransformOrigin(0.5f, 1f)),
+                    exit = fadeOut(tween(150)) + scaleOut(tween(150), 0.9f, TransformOrigin(0.5f, 1f)),
+                ) {
+                    val panelHover = remember { MutableInteractionSource() }
+                    val panelHovered by panelHover.collectIsHoveredAsState()
+                    LaunchedEffect(panelHovered) { hoverPanel = panelHovered }
+                    VolumePanel(level, { dragging = it }, ::set, Modifier.hoverable(panelHover))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VolumePanel(level: Float, onDragging: (Boolean) -> Unit, onChange: (Float) -> Unit, modifier: Modifier) {
+    val track = 110.dp
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier.shadow(16.dp, shape).clip(shape).background(Color(0xF01C1A22)).border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("${(level * 100).toInt()}", style = body(10.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.6f)).copy(fontFeatureSettings = "tnum"))
+        Box(
+            Modifier.padding(horizontal = 12.dp).size(18.dp, track).pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    onDragging(true)
+                    onChange(1f - down.position.y / size.height)
+                    down.consume()
+                    while (true) {
+                        val e = awaitPointerEvent()
+                        val c = e.changes.firstOrNull() ?: break
+                        if (!c.pressed) break
+                        onChange((1f - c.position.y / size.height).coerceIn(0f, 1f))
+                        c.consume()
+                    }
+                    onDragging(false)
+                }
+            },
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Box(Modifier.width(6.dp).fillMaxHeight().clip(CircleShape).background(Color.White.copy(alpha = 0.14f)))
+            Box(Modifier.width(6.dp).height((track * level.coerceIn(0f, 1f)).coerceAtLeast(6.dp)).clip(CircleShape).background(Color.White))
+        }
+    }
+}
+
+// Queue and lyrics
+
+@Composable
+private fun WideQueue(modifier: Modifier) {
+    val app = LocalApp.current
+    val now by app.core.nowPlaying.collectAsState()
+    val song = now.current ?: return
+    val p = rememberNowPalette() ?: Palette.Fallback
+    Column(modifier.padding(start = 16.dp, end = 8.dp, top = 18.dp)) {
+        Kicker(playingOn()?.let { "Playing on $it" } ?: "Now playing", color = p.accent, size = 9.sp)
+        Row(Modifier.padding(top = 10.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Cover(song.coverArt, Modifier.size(64.dp).shadow(6.dp, RoundedCornerShape(4.dp)), corner = 4.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(song.title, style = display(17.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                song.artist?.let { Text(it, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+        }
+        QueuePane(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun WideLyrics(app: AppState, modifier: Modifier) {
+    val now by app.core.nowPlaying.collectAsState()
+    val song = now.current ?: return
+    val shape = RoundedCornerShape(22.dp)
+    Box(modifier.clip(shape).background(Color(0xF7140E1A)).border(1.dp, Color.White.copy(alpha = 0.12f), shape)) {
+        Cover(song.coverArt, Modifier.fillMaxSize().scale(1.6f).blur(90.dp).alpha(0.25f), corner = 0.dp)
+        Row(Modifier.fillMaxSize().padding(horizontal = 56.dp).padding(top = 28.dp), horizontalArrangement = Arrangement.spacedBy(56.dp, Alignment.CenterHorizontally)) {
+            Column(Modifier.width(260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Cover(song.coverArt, Modifier.size(260.dp).shadow(18.dp, RoundedCornerShape(10.dp)), corner = 10.dp)
+                Text(song.title, Modifier.padding(top = 14.dp), style = display(26.sp), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                song.artist?.let {
+                    Text(it, Modifier.tap { app.lyricsOpen = false; app.openArtist(song) }, style = body(14.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                song.album?.let { Text(it, style = body(12.sp, color = Ink.tertiary), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            LyricsPane(Modifier.widthIn(max = 640.dp).weight(1f, fill = false).fillMaxHeight())
+        }
+        Box(Modifier.align(Alignment.TopEnd).padding(14.dp)) {
+            GlassCircleButton(Icons.Default.Close, "Close lyrics", 30.dp) { app.lyricsOpen = false }
+        }
+    }
+}

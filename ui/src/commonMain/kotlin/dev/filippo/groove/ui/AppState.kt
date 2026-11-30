@@ -227,6 +227,7 @@ class AppState(val core: GrooveCore) {
     private fun tracks(n: Int) = if (n == 1) "1 track" else "$n tracks"
 
     fun select(tab: Tab) {
+        val before = here
         selection.clear()
         val stack = stacks.getValue(tab)
         if (tab == Tab.Search) {
@@ -239,12 +240,117 @@ class AppState(val core: GrooveCore) {
         if (this.tab == tab) stack.let { while (it.size > 1) it.removeAt(it.lastIndex) }
         this.tab = tab
         playerOpen = false
+        record(before)
     }
 
     fun navigate(screen: Screen) {
+        val before = here
         selection.clear()
         stacks.getValue(tab).add(screen)
         playerOpen = false
+        lyricsOpen = false
+        record(before)
+    }
+
+    /** Search shortcut shown in the wide search field, e.g. "Ctrl+F"; null where there's no keyboard shortcut. */
+    var searchShortcut: String? = null
+
+    /** Wide layout: the queue slide-over and the lyrics card. */
+    var queueOpen by mutableStateOf(false)
+    var lyricsOpen by mutableStateOf(false)
+
+    /** Wide layout: this device's playback volume, 0..1; null where the app can't set it. */
+    var setVolume: ((Float) -> Unit)? = null
+    var volume by mutableStateOf(1f)
+        private set
+
+    fun changeVolume(value: Float) {
+        volume = value.coerceIn(0f, 1f)
+        setVolume?.invoke(volume)
+        core.saveSetting("volume", if (volume == 1f) null else volume.toString())
+    }
+
+    /** Applies the saved volume once the platform has set [setVolume]. */
+    fun restoreVolume() {
+        volume = core.setting("volume")?.toFloatOrNull() ?: 1f
+        setVolume?.invoke(volume)
+    }
+
+    /** Wide layout's place: tab, library section, page stack and search, for browser-style back and forward. */
+    data class Place(val tab: Tab, val section: LibrarySection, val stack: List<Screen>, val query: String)
+
+    private val history = mutableStateListOf<Place>()
+    private val ahead = mutableStateListOf<Place>()
+    val canGoBackWide: Boolean get() = history.isNotEmpty()
+    val canGoForward: Boolean get() = ahead.isNotEmpty()
+    private val here: Place get() = Place(tab, librarySection, stack.toList(), searchQuery)
+
+    private fun record(before: Place) {
+        if (here == before) return
+        history.add(before)
+        if (history.size > 200) history.removeAt(0)
+        ahead.clear()
+    }
+
+    /** Wide sidebar: a section's root page, leaving whatever was open. */
+    fun openRoot(tab: Tab, section: LibrarySection? = null, query: String = "") {
+        val before = here
+        selection.clear()
+        stacks.getValue(tab).let { while (it.size > 1) it.removeAt(it.lastIndex) }
+        this.tab = tab
+        section?.let { librarySection = it }
+        searchQuery = query
+        lyricsOpen = false
+        record(before)
+    }
+
+    /** Wide sidebar: a playlist as its own place, like the Mac's. */
+    fun openPlaylistRoot(id: String) {
+        val before = here
+        selection.clear()
+        val s = stacks.getValue(Tab.Library)
+        while (s.size > 1) s.removeAt(s.lastIndex)
+        s.add(Screen.Playlist(id))
+        tab = Tab.Library
+        searchQuery = ""
+        lyricsOpen = false
+        record(before)
+    }
+
+    /** Wide search field: the first keystroke opens the results page; later ones update it in place. */
+    fun search(query: String) {
+        if (tab != Tab.Search || stack.size > 1) {
+            val before = here
+            stacks.getValue(Tab.Search).let { while (it.size > 1) it.removeAt(it.lastIndex) }
+            tab = Tab.Search
+            lyricsOpen = false
+            record(before)
+        }
+        searchQuery = query
+    }
+
+    fun goBack() {
+        if (lyricsOpen) { lyricsOpen = false; return }
+        val previous = history.removeLastOrNull() ?: return
+        ahead.add(here)
+        restore(previous)
+    }
+
+    fun goForward() {
+        val next = ahead.removeLastOrNull() ?: return
+        history.add(here)
+        restore(next)
+    }
+
+    private fun restore(place: Place) {
+        selection.clear()
+        lyricsOpen = false
+        val s = stacks.getValue(place.tab)
+        s.clear()
+        s.addAll(place.stack)
+        tab = place.tab
+        librarySection = place.section
+        searchQuery = place.query
     }
 
     fun back() {

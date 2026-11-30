@@ -107,6 +107,11 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
         _state.update { it.copy(playing = !paused && !ended && it.index >= 0, buffering = !ended && (!loaded || waiting)) }
     }
 
+    /** Output volume, 0..1. */
+    fun setVolume(level: Float) {
+        mpv.mpv_set_property_string(handle, "volume", (level.coerceIn(0f, 1f) * 100).toString())
+    }
+
     private fun command(vararg args: String) = mpv.mpv_command(handle, arrayOf(*args, null))
 
     private fun property(name: String): String? {
