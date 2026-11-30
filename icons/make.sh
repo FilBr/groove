@@ -27,5 +27,15 @@ ffmpeg -v error -y -i "$tmp/rounded.png" icons/groove.ico
 mkdir -p desktopApp/src/main/resources
 cp "$tmp/rounded.png" desktopApp/src/main/resources/groove.png
 
+# Windows installer wizard art (Inno Setup picks the size for the display scale)
+mkdir -p desktopApp/windows
+for wh in 202x386 269x515 336x643 430x824; do
+  w=${wh%x*}; h=${wh#*x}; d=$((w * 13 / 10))
+  ffmpeg -v error -y -f lavfi -i "color=c=0x011131:s=${w}x${h}" -i $src -filter_complex "[1]format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='255*pow(clip((512-hypot(X-511.5,Y-511.5))/170,0,1),1.4)',scale=${d}:${d}:flags=lanczos[fg];[0][fg]overlay=$(((w - d) / 2)):$(((h - d) * 42 / 100)):format=auto,format=bgr24" -frames:v 1 desktopApp/windows/wizard-${w}.bmp
+done
+for s in 58 73 87 116; do
+  ffmpeg -v error -y -i $src -vf "crop=700:700,scale=${s}:${s}:flags=lanczos" -pix_fmt bgr24 desktopApp/windows/small-${s}.bmp
+done
+
 rm -rf "$tmp"
 echo "Icons generated"

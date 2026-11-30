@@ -1,0 +1,99 @@
+; Windows installer, built by .github/workflows/windows.yml
+
+#ifndef AppVersion
+  #define AppVersion "0.0.0"
+#endif
+#ifndef AppDir
+  #define AppDir "..\build\compose\binaries\main-release\app\Groove"
+#endif
+#ifndef OutDir
+  #define OutDir "..\build\installer"
+#endif
+
+[Setup]
+AppId={{F79BAD21-0C7A-4D78-92C1-2839C36CC127}
+AppName=Groove
+AppVersion={#AppVersion}
+AppVerName=Groove {#AppVersion}
+AppPublisher=Filippo
+VersionInfoVersion={#AppVersion}
+DefaultDirName={autopf}\Groove
+DefaultGroupName=Groove
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+DisableReadyPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir={#OutDir}
+OutputBaseFilename=Groove-{#AppVersion}-setup
+SetupIconFile=..\..\icons\groove.ico
+UninstallDisplayIcon={app}\Groove.exe
+UninstallDisplayName=Groove
+WizardStyle=modern dark windows11 includetitlebar
+WizardImageFile=wizard-202.bmp,wizard-269.bmp,wizard-336.bmp,wizard-430.bmp
+WizardSmallImageFile=small-58.bmp,small-73.bmp,small-87.bmp,small-116.bmp
+WizardImageBackColor=#011131
+Compression=lzma2/max
+SolidCompression=yes
+CloseApplications=yes
+RestartApplications=no
+
+[Messages]
+WelcomeLabel2=This will install Groove {#AppVersion}, your Navidrome library on Windows.
+FinishedHeadingLabel=Groove is ready
+FinishedLabelNoIcons=Groove is installed.
+FinishedLabel=Groove is installed. Find it in the Start menu.
+
+[Tasks]
+Name: desktopicon; Description: "Add a desktop shortcut"; Flags: unchecked
+
+[InstallDelete]
+; The previous version's runtime and jars, so nothing stale is left behind
+Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\runtime"
+
+[Files]
+Source: "{#AppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{autoprograms}\Groove"; Filename: "{app}\Groove.exe"
+Name: "{autodesktop}\Groove"; Filename: "{app}\Groove.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\Groove.exe"; Description: "Open Groove"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// Versions up to 0.1.4 came as an MSI in Program Files; offer to remove it so there aren't two copies.
+function OldMsiProduct(): String;
+var
+  Keys: TArrayOfString;
+  I: Integer;
+  Name: String;
+  Msi: Cardinal;
+  Root: String;
+begin
+  Result := '';
+  Root := 'Software\Microsoft\Windows\CurrentVersion\Uninstall';
+  if RegGetSubkeyNames(HKLM64, Root, Keys) then
+    for I := 0 to GetArrayLength(Keys) - 1 do
+      if RegQueryStringValue(HKLM64, Root + '\' + Keys[I], 'DisplayName', Name) and (Name = 'Groove')
+        and RegQueryDWordValue(HKLM64, Root + '\' + Keys[I], 'WindowsInstaller', Msi) and (Msi = 1) then
+      begin
+        Result := Keys[I];
+        Exit;
+      end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Product: String;
+  Code: Integer;
+begin
+  if CurStep <> ssInstall then Exit;
+  Product := OldMsiProduct();
+  if Product = '' then Exit;
+  if SuppressibleMsgBox('An older Groove installed for all users was found. Remove it? Windows will ask for permission. Your settings are kept.',
+    mbConfirmation, MB_YESNO, IDYES) = IDYES then
+    ShellExec('', 'msiexec.exe', '/x ' + Product + ' /passive', '', SW_SHOW, ewWaitUntilTerminated, Code);
+end;

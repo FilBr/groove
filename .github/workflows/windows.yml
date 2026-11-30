@@ -4,14 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to attach the installer to
+        description: Release tag to attach the installer to (or a branch, for a test build kept as an artifact)
         required: true
+      release:
+        description: Release to attach to, if not the tag (e.g. installer-only fixes to an existing release)
+        required: false
 
 permissions:
   contents: write
 
 jobs:
-  msi:
+  installer:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,13 +32,28 @@ jobs:
         run: |
           gh release download libmpv-audio-0.42.0 -p libmpv-2.dll -D desktopApp/build/mpv/windows
           ls -l desktopApp/build/mpv/windows
-      - run: ./gradlew.bat :desktopApp:packageReleaseMsi --console=plain
+      - run: ./gradlew.bat :desktopApp:createReleaseDistributable --console=plain
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build the installer
+        shell: bash
+        env:
+          TAG: ${{ inputs.release || inputs.tag }}
+        run: |
+          root=$(cygpath -w "$PWD")
+          version=${TAG#v}; [[ $version =~ ^[0-9.]+$ ]] || version=0.0.0
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Q "-DAppVersion=$version" \
+            "-DAppDir=$root\\desktopApp\\build\\compose\\binaries\\main-release\\app\\Groove" \
+            "-DOutDir=$root\\out" desktopApp/windows/groove.iss
+          ls -l out
       - name: Attach to release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-        run: |
-          name="Groove-${TAG#v}.msi"
-          cp desktopApp/build/compose/binaries/main-release/msi/*.msi "$name"
-          gh release upload "$TAG" "$name" --clobber
+          TAG: ${{ inputs.release || inputs.tag }}
+        if: startsWith(inputs.release || inputs.tag, 'v')
+        run: gh release upload "$TAG" "out/Groove-${TAG#v}-setup.exe" --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: out/*.exe

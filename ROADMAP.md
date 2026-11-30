@@ -59,6 +59,11 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 ## Roadmap
 
+### In-app updater
+
+- [ ] In-app updates on every platform (like NuvioTV on Android): check the latest GitHub release, download, install. Blocked on the source: the repo is private, so it needs either a user-supplied read-only GitHub token (encrypted, synced, removable), a public repo, or a public releases-only repo. Undecided
+- [ ] Install flow undecided: "ask, then install" (check at launch and daily, banner + Settings entry, one click) vs "download quietly, then Restart to update". Android: APK + PackageInstaller (`REQUEST_INSTALL_PACKAGES`, user confirms). Windows: msi + `msiexec`, quit. Mac: dmg, replace the app bundle, relaunch
+
 ### Casting & home network (high priority)
 
 - [x] Per-network server address: optional local URL (Settings → Home network / Mac Settings → Network), used whenever it answers a ping; re-checked on network change and every 2 min; queue stream URLs swap over (playing song restarts in place when leaving home). Reachability instead of SSID, so no location permission
@@ -146,6 +151,9 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Setup code shows an "Expires in m:ss" countdown (Mac, Android, Windows); a code re-issued after a wrong guess now expires too
 - [x] Windows: dark title bar in the app's background colour (DWM immersive dark mode + caption colour) instead of the default white
 - [ ] Check: Windows title bar and setup-code sign-in on the PC (needs a new Windows build)
+- [x] Windows installer: Inno Setup (`desktopApp/windows/groove.iss`) instead of the stock jpackage MSI: dark modern wizard with Groove artwork (`icons/make.sh`), per-user install in `%LOCALAPPDATA%\Programs\Groove` (no admin prompt), no folder picker, optional desktop shortcut, "Open Groove" at the end; closes a running Groove; offers to remove the old all-users MSI. Workflow builds `Groove-x.y.z-setup.exe`; a branch name instead of a tag gives a test build as an artifact
+- [ ] Check: new Windows installer on the PC (fresh install, upgrade over the 0.1.4 MSI, uninstall)
+- [ ] SmartScreen "Windows protected your PC" on downloaded installers: needs code signing with reputation. Microsoft's Artifact Signing is US/Canada-only for individuals; an OV certificate is ~€130+/yr and still needs reputation. For personal use: "More info → Run anyway", or the in-app updater (downloads aren't marked, so no warning)
 - [ ] **Check:** pair the Mac and the phone (and the Windows PC; Windows may ask to allow Groove through the firewall); change a key on one and see it on the other within ~2 min of both being open on the home Wi-Fi
 - [ ] *(Optional, deferred — revisit in a few days)* Hub as a sidecar next to Navidrome for instant control (only if polling feels too slow)
 - [ ] *(Optional, deferred)* Hub: deploy Dockerfile + compose behind Pangolin (needs approval before deploy)
