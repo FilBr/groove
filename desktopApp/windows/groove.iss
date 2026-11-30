@@ -19,10 +19,11 @@ AppPublisher=Filippo
 VersionInfoVersion={#AppVersion}
 DefaultDirName={autopf}\Groove
 DefaultGroupName=Groove
-DisableDirPage=yes
+DisableDirPage=no
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
 PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutDir}
@@ -91,9 +92,23 @@ begin
   Sleep(1000);
 end;
 
+// Installing to a different folder than last time: remove the old copy (settings live in the user folder, so they stay).
+procedure RemoveOldCopy();
+var
+  Key, OldDir, Uninstaller: String;
+  Code: Integer;
+begin
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{F79BAD21-0C7A-4D78-92C1-2839C36CC127}_is1';
+  if not RegQueryStringValue(HKA, Key, 'InstallLocation', OldDir) then Exit;
+  if CompareText(RemoveBackslashUnlessRoot(OldDir), RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) = 0 then Exit;
+  if RegQueryStringValue(HKA, Key, 'UninstallString', Uninstaller) then
+    Exec(RemoveQuotes(Uninstaller), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   CloseGroove();
+  RemoveOldCopy();
   Result := '';
 end;
 

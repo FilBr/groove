@@ -1,7 +1,10 @@
 package dev.filippo.groove.desktop
 
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.key.Key
@@ -87,7 +90,13 @@ fun main(args: Array<String>) {
         // On Windows the close button keeps Groove playing in the tray; Quit is in the tray menu.
         quitApp = ::quit
         val toTray = platform == "windows" && GrooveTray.supported
-        if (toTray) LaunchedEffect(Unit) { GrooveTray.install(core, ::showWindow, ::quit) }
+        var trayMenuAt by remember { mutableStateOf<java.awt.Point?>(null) }
+        if (toTray) LaunchedEffect(Unit) { GrooveTray.install(::showWindow) { trayMenuAt = it } }
+        trayMenuAt?.let { at ->
+            key(at) {
+                TrayMenuWindow(app, at, onShow = { trayMenuAt = null; showWindow() }, onQuit = { trayMenuAt = null; quit() }) { trayMenuAt = null }
+            }
+        }
         Window(
             onCloseRequest = {
                 if (toTray) {

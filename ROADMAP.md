@@ -175,7 +175,9 @@ Compose wide layout (≥840dp: Windows, also Android tablets) rebuilt to mirror 
 - [ ] Check: covers on the PC with a new Windows build
 - [x] Bug: Windows installer couldn't close a running Groove ("Setup was unable to automatically close all applications") and listed it twice: the installer and uninstaller now close Groove themselves; Groove runs as a single copy and a second launch brings its window forward
 - [ ] Check: upgrading over a running Groove on the PC
-- [x] Windows: the close button hides Groove to the tray and music keeps playing; clicking the tray icon brings it back; its menu has Show, Play/Pause, Next, Previous and Quit. The installer quits it with `Groove.exe --quit` (saves the session) instead of a window close
+- [x] Windows: the close button hides Groove to the tray and music keeps playing; clicking the tray icon brings it back; right-clicking opens Groove's own menu (current song, previous / play / next, Open Groove, Quit Groove) instead of the cramped native one. The installer quits it with `Groove.exe --quit` (saves the session) instead of a window close
+- [x] Windows installer: choose the install folder (pre-filled with the current one on upgrades; moving it removes the old copy, settings stay); "for me only" or "all users" so Program Files works
+- [ ] Check on the PC: custom install folder, moving it on upgrade
 - [ ] Check on the PC: close to tray, tray click and menu, installer upgrade while Groove sits in the tray
 - [ ] Bug: the desktop build briefly shows the sign-in screen at launch before the saved sign-in loads
 - [ ] Desktop build run on the Mac (`./gradlew :desktopApp:run`): window takes no clicks; `GROOVE_JOIN=<code>` env var signs it in with a setup code instead. The code search now also asks 127.0.0.1, because macOS broadcasts don't loop back to apps on the same machine
