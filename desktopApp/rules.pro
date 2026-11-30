@@ -14,3 +14,4 @@
 -keep class org.jetbrains.skiko.** { *; }
 -keep class org.jetbrains.skia.** { *; }
 -keep interface **
+-keep class dev.whyoleg.cryptography.** { *; }

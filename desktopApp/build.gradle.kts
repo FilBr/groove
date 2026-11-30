@@ -33,7 +33,7 @@ compose.desktop {
             packageVersion = "0.1.4"
             // The Windows workflow drops libmpv-2.dll into build/mpv/windows before packaging
             appResourcesRootDir.set(layout.buildDirectory.dir("mpv"))
-            modules("java.naming", "java.net.http", "jdk.unsupported")
+            modules("java.naming", "java.net.http", "jdk.unsupported", "jdk.crypto.ec")
             macOS {
                 // jpackage on macOS rejects a 0.x version; the desktop build is only used on the Mac for testing
                 packageVersion = "1.0.0"
