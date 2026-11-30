@@ -68,6 +68,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import dev.filippo.groove.player.TrackVariant
 import dev.filippo.groove.player.VariantDisplay
 import androidx.compose.runtime.collectAsState
@@ -87,6 +88,7 @@ import dev.filippo.groove.cast.CastTarget
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Labelled glass text field; [contentType] lets password managers autofill it. */
@@ -141,10 +143,24 @@ fun LoginScreen(app: AppState) {
 
     Box(Modifier.fillMaxSize().statusBarsPadding().imePadding().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 440.dp).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            var fromDevice by remember { mutableStateOf(false) }
             Kicker("Groove")
-            Text("Connect to\nNavidrome", style = display(40.sp, FontWeight.Black))
+            Text(if (fromDevice) "Set up with\na code" else "Connect to\nNavidrome", style = display(40.sp, FontWeight.Black))
             TitleRule()
-            Column(Modifier.glassCard(radius = 22.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.fillMaxWidth().glassCard(radius = 50.dp).padding(4.dp)) {
+                listOf("Sign in" to false, "Use a setup code" to true).forEach { (label, value) ->
+                    val on = fromDevice == value
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (on) Color.White else Color.Transparent)
+                            .tap { fromDevice = value }.padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(label, style = body(14.sp, FontWeight.SemiBold, if (on) Color.Black else Ink.secondary)) }
+                }
+            }
+            if (fromDevice) Column(Modifier.glassCard(radius = 22.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("On a device that's already set up, open Settings → Sync between devices → Add a device, then enter the code it shows. Both need to be on the same network.", style = body(13.sp, color = Ink.secondary))
+                JoinWithCode(cancel = false) { fromDevice = false }
+            } else Column(Modifier.glassCard(radius = 22.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 GlassField("Server", server, placeholder = "https://music.example.com", keyboard = KeyboardType.Uri)
                 GlassField("Username", user, contentType = ContentType.Username)
                 GlassField("Password", password, secret = true, contentType = ContentType.Password)
@@ -158,8 +174,8 @@ fun LoginScreen(app: AppState) {
                 }
                 if (advanced) GlassField("Extra headers", headers, placeholder = "Header-Name: value", singleLine = false)
             }
-            error?.let { Text(it, style = body(13.sp, color = Color(0xFFFF8A80))) }
-            AccentButton(
+            if (!fromDevice) error?.let { Text(it, style = body(13.sp, color = Color(0xFFFF8A80))) }
+            if (!fromDevice) AccentButton(
                 if (busy) "Connecting…" else "Connect", null, Modifier.fillMaxWidth(),
                 enabled = !busy && server.text.isNotBlank() && user.text.isNotBlank(),
             ) {
@@ -180,11 +196,6 @@ fun LoginScreen(app: AppState) {
                     }
                 }
             }
-            var fromDevice by remember { mutableStateOf(false) }
-            if (fromDevice) Column(Modifier.glassCard(radius = 22.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("On a device that's already set up, open Settings → Sync between devices → Add a device, then enter the code it shows. Both need to be on the same network.", style = body(13.sp, color = Ink.secondary))
-                JoinWithCode { fromDevice = false }
-            } else OutlineButton("Set up from another device", Icons.Default.Devices, Modifier.fillMaxWidth()) { fromDevice = true }
         }
     }
 }
@@ -689,7 +700,7 @@ private fun SyncCard() {
     var joining by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
     SettingsCard(
-        "Sync between devices",
+        "Shared settings",
         "Keeps the server sign-in, home addresses, integration keys, hidden speakers and version settings the same on all your devices. They swap changes whenever they're on the same network; nothing is stored anywhere else. Appearance and layout stay per device.",
     ) {
         if (state.paired) {
@@ -699,18 +710,19 @@ private fun SyncCard() {
         val code = state.code
         if (code != null) {
             Text(code.chunked(3).joinToString(" "), style = display(40.sp, FontWeight.Black))
-            Text("Enter this code on the other device, under Settings → Sync between devices → Join, or with Set up from another device when signing in. It works for 5 minutes, on the same network.", style = body(13.sp, color = Ink.secondary))
+            CodeCountdown(state.codeExpiresMs)
+            Text("Enter this code on the other device, under Settings → Sync between devices → Join, or with Use a setup code when signing in. It works once, on the same network.", style = body(13.sp, color = Ink.secondary))
         }
         state.message?.let { Text(it, style = body(13.sp, FontWeight.Medium, Ink.secondary)) }
         if (joining) JoinWithCode { joining = false }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (code != null) OutlineButton("Cancel", null) { core.sync.stopPairing() }
             else if (!joining) {
                 AccentButton("Add a device", Icons.Default.Add) { core.sync.startPairing() }
                 OutlineButton("Join with a code", null) { joining = true }
             }
         }
-        if (state.paired && code == null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (state.paired && code == null) FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlineButton("Sync now", Icons.Default.Refresh) { core.sync.syncNow() }
             OutlineButton("Stop syncing", null) { confirmLeave = true }
         }
@@ -722,9 +734,22 @@ private fun SyncCard() {
     )
 }
 
+@Composable
+private fun CodeCountdown(expiresMs: Long) {
+    fun left() = ((expiresMs - kotlin.time.Clock.System.now().toEpochMilliseconds()) / 1000).coerceAtLeast(0)
+    var seconds by remember(expiresMs) { mutableStateOf(left()) }
+    LaunchedEffect(expiresMs) {
+        while (seconds > 0) {
+            delay(1000 - kotlin.time.Clock.System.now().toEpochMilliseconds() % 1000)
+            seconds = left()
+        }
+    }
+    Text("Expires in ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", style = body(13.sp, FontWeight.Medium, if (seconds < 30) Color(0xFFFF8A80) else Ink.secondary))
+}
+
 /** Code field for joining another device's sync; signs in too when used from the login screen. */
 @Composable
-internal fun JoinWithCode(onDone: () -> Unit) {
+internal fun JoinWithCode(cancel: Boolean = true, onDone: () -> Unit) {
     val core = LocalApp.current.core
     val code = rememberTextFieldState()
     var busy by remember { mutableStateOf(false) }
@@ -732,7 +757,7 @@ internal fun JoinWithCode(onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     GlassField("Code shown on the other device", code, placeholder = "123 456", keyboard = KeyboardType.Number)
     status?.let { Text(it, style = body(13.sp, color = Color(0xFFFF8A80))) }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         AccentButton(if (busy) "Joining…" else "Join", Icons.Default.Check, enabled = !busy && code.text.count { it.isDigit() } == 6) {
             busy = true
             status = null
@@ -741,13 +766,15 @@ internal fun JoinWithCode(onDone: () -> Unit) {
                     core.setUpFromDevice(code.text.toString())
                     onDone()
                 } catch (e: Exception) {
-                    status = e.message ?: "Couldn't join"
+                    println("GrooveSync join failed: $e")
+                    e.printStackTrace()
+                    status = e.message ?: "Couldn't join (${e::class.simpleName})"
                 } finally {
                     busy = false
                 }
             }
         }
-        OutlineButton("Cancel", null, enabled = !busy) { onDone() }
+        if (cancel) OutlineButton("Cancel", null, enabled = !busy) { onDone() }
     }
 }
 

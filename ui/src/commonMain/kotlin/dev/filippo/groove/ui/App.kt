@@ -165,7 +165,7 @@ private fun PhoneLayout(app: AppState, haze: HazeState) {
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().hazeSource(haze, zIndex = 1f)) {
-            CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = top, bottom = chrome)) {
+            CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = top, bottom = chrome), LocalBackInset provides if (app.stack.size > 1) 36.dp else 0.dp) {
                 ScreenContent(app)
             }
         }
@@ -239,7 +239,7 @@ private fun RailLayout(app: AppState, haze: HazeState) {
             }
             Box(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))) {
                 Box(Modifier.fillMaxSize().hazeSource(haze, zIndex = 1f)) {
-                    CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = top, bottom = chrome)) {
+                    CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = top, bottom = chrome), LocalBackInset provides if (app.stack.size > 1) 36.dp else 0.dp) {
                         ScreenContent(app)
                     }
                 }

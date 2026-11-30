@@ -52,6 +52,7 @@ fun main() {
             icon = remember { BitmapPainter(Image.makeFromEncoded(object {}.javaClass.getResourceAsStream("/groove.png")!!.readBytes()).toComposeImageBitmap()) },
             state = rememberWindowState(width = 1200.dp, height = 800.dp),
         ) {
+            LaunchedEffect(Unit) { darkTitleBar(window) }
             val focused = LocalWindowInfo.current.isWindowFocused
             LaunchedEffect(focused) { core.focused = focused }
             App(app)

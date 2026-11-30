@@ -52,6 +52,8 @@ struct MainView: View {
     @State private var query = ""
     private var playlists: [Playlist] { model.playlists }
     @State private var showQueue = false
+    /// The page makes room for the queue only once it has slid in, so the page re-lays out once instead of every frame.
+    @State private var queueSpace = false
     @State private var showLyrics = false
     @AppStorage("sidebarCompact") private var storedCompact = false
     @State private var compactSidebar = UserDefaults.standard.bool(forKey: "sidebarCompact")
@@ -149,7 +151,8 @@ struct MainView: View {
                     .frame(maxWidth: 480)
                     .padding(.top, 50)
                     .padding(.leading, compactSidebar ? Self.toggleX + 26 + 8 - (16 + Sidebar.compactWidth) : 0)
-                    .transition(.opacity.combined(with: .offset(y: -6)))
+                    // Animation scoped to the dropdown: a window-wide one also animated the page push when picking a result, leaving pages stacked.
+                    .transition(.opacity.combined(with: .offset(y: -6)).animation(.easeOut(duration: 0.15)))
                     .zIndex(2)
                 }
 
@@ -169,22 +172,30 @@ struct MainView: View {
                 }
             }
 
+            if queueSpace { Color.clear.frame(width: 320) }
+        }
+        .padding(.horizontal, 8)
+        .overlay(alignment: .trailing) {
             if showQueue {
                 QueueView()
                     .frame(width: 320)
                     .glassCard()
                     .padding(.top, 8)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .padding(.trailing, 8)
+                    .transition(.move(edge: .trailing).combined(with: .opacity).animation(.snappy))
             }
         }
-        .padding(.horizontal, 8)
         .overlay(alignment: .topLeading) {
             CircleIconButton(icon: "sidebar.left", help: compactSidebar ? "Expand Sidebar" : "Collapse Sidebar", size: 26, action: toggleSidebar)
                 .padding(.leading, Self.toggleX)
                 .padding(.top, 14)
         }
         .ignoresSafeArea(.container, edges: .top)
-        .animation(.snappy, value: showQueue)
+        .task(id: showQueue) {
+            // Opening: the queue slides over the page, then the page settles; closing: the page widens under it at once.
+            if showQueue { try? await Task.sleep(for: .milliseconds(320)) }
+            if !Task.isCancelled { queueSpace = showQueue }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             PlayerBar(
                 showQueue: $showQueue,
@@ -215,9 +226,16 @@ struct MainView: View {
             case "album":
                 select(.home)
                 if let id = model.current?.albumId { open(.album(id)) }
+            case "queue":
+                select(.home)
+                Task {
+                    let name = ProcessInfo.processInfo.environment["GROOVE_ARTIST"] ?? "Oliver Tree"
+                    if let artist = try? await client.search(query: name).artist.first { open(.artist(artist.id)) }
+                }
             default: select(.home)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .grooveBenchQueue)) { _ in showQueue.toggle() }
         .onChange(of: query) {
             suggestions.highlight = nil
             if searchFocused && onResultsPage && !trimmedQuery.isEmpty { searched = trimmedQuery }
@@ -234,7 +252,6 @@ struct MainView: View {
             if Date().timeIntervalSince(closedAt) > 0.3 { openDropdown() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in appearedAt = Date() }
-        .animation(.easeOut(duration: 0.15), value: showsDropdown)
         .task(id: "\(client.credentials.serverUrl)|\(model.playlistsVersion)") {
             if model.playlists.isEmpty { model.playlists = client.cachedPlaylists() ?? [] }
             if let fresh = try? await client.playlists() { model.playlists = fresh }
@@ -365,7 +382,7 @@ struct MainView: View {
         let position = Int64(ProcessInfo.processInfo.environment["GROOVE_POS"] ?? "") ?? 42_000
         let play = ProcessInfo.processInfo.environment["GROOVE_PLAY"] != nil
         if play { model.engine.volume = 0 }
-        model.core.player.load(songs: detail.song, startIndex: 1, positionMs: position, play: play)
+        if !mode.contains("hop") { model.core.player.load(songs: detail.song, startIndex: 1, positionMs: position, play: play, original: nil) }
         if mode.contains("album") { path.append(Route.album(album.id)) }
         if mode.contains("artists") { selection = .artists }
         if mode.contains("remoteartist"), let sc = model.soulSync,
@@ -378,6 +395,17 @@ struct MainView: View {
         }
         if mode.contains("artistpage"), let artistId = album.artistId { path.append(Route.artist(artistId)) }
         if mode.contains("playlist"), let first = playlists.first { selection = .playlist(first.id) }
+        if mode.contains("hop") {
+            let names = (ProcessInfo.processInfo.environment["GROOVE_HOP"] ?? "Dire Straits|Oliver Tree").split(separator: "|").map(String.init)
+            for name in names {
+                guard let artist = try? await client.search(query: name).artist.first else { continue }
+                query = name
+                if ProcessInfo.processInfo.environment["GROOVE_NODROP"] == nil { openDropdown() }
+                try? await Task.sleep(for: .seconds(1))
+                open(.artist(artist.id))
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
         if mode.contains("queue") { showQueue = true }
         if mode.contains("compact") { compactSidebar = true }
         if let q = ProcessInfo.processInfo.environment["GROOVE_QUERY"] { query = q; searched = q }

@@ -51,7 +51,8 @@ private struct ArtistPage: View {
     @State private var filter: ReleaseKind = .all
     @State private var appearsOn: [Album] = []
     @State private var palette: Palette?
-    @State private var width: CGFloat = 0
+    @State private var wide = false
+    @State private var pastMiddle = false
 
     private var albums: [Album] {
         artist.album.sorted { ($0.year?.intValue ?? 0) > ($1.year?.intValue ?? 0) }
@@ -69,7 +70,7 @@ private struct ArtistPage: View {
             VStack(alignment: .leading, spacing: 44) {
                 ArtistHero(artist: artist, songs: songs, popular: popular, palette: p, playRadio: playRadio)
                 Group {
-                    if width > 1080, let bio = biography {
+                    if wide, let bio = biography {
                         HStack(alignment: .top, spacing: 28) {
                             popularSection
                             AboutCard(text: bio, link: info?.lastFmUrl).frame(width: 340)
@@ -85,8 +86,12 @@ private struct ArtistPage: View {
             }
             .padding(.horizontal, Metrics.pagePadding)
             .padding(.bottom, Metrics.pagePadding)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            // Only the threshold is state, so animated width changes (queue) don't rebuild the page every frame.
+            .onGeometryChange(for: Bool.self) { $0.size.width > 1080 } action: { wide = $0 }
         }
+        // When the page reflows (queue opened), keep whichever end is nearer in place so what's on screen stays put.
+        .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.midY > $0.contentSize.height / 2 } action: { pastMiddle = $1 }
+        .defaultScrollAnchor(pastMiddle ? .bottom : .top, for: .sizeChanges)
         .debugBottom()
         .tint(p.accentColor)
         .coverPalette(artist.coverArt ?? artist.album.first?.coverArt, into: $palette)
@@ -150,7 +155,14 @@ private struct ArtistPage: View {
     private func similarSection(_ similar: [Artist]) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             SectionHeader(title: "Fans also like")
-            TileRows(items: similar, minWidth: 150, oneRow: true) { ArtistTile(artist: $0, hovered: $1) }
+            // A scrolling shelf like the home page's, so it doesn't reflow when the page width changes.
+            ScrollView(.horizontal) {
+                TileShelf(items: similar, id: \.id, width: 150) { ArtistTile(artist: $0, hovered: $1) }
+                    .padding(.horizontal, Metrics.pagePadding)
+                    .padding(.vertical, 6)
+            }
+            .scrollIndicators(.never)
+            .padding(.horizontal, -Metrics.pagePadding)
         }
     }
 
@@ -285,7 +297,8 @@ private struct ArtistHero: View {
     private var genres: [String] {
         var counts: [String: Int] = [:]
         for genre in artist.album.compactMap(\.genre) where !genre.isEmpty { counts[genre, default: 0] += 1 }
-        return counts.sorted { $0.value > $1.value }.prefix(4).map(\.key)
+        // Ties broken by name: dictionary order differs between redraws, which made the tags swap places.
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(4).map(\.key)
     }
 }
 
@@ -307,13 +320,21 @@ private struct AboutCard: View {
                     Kicker(text: expanded ? "Show less" : "Read more", size: 9)
                 }
                 .buttonStyle(.plain)
-                if let link, let url = URL(string: link) {
-                    Link(destination: url) { Kicker(text: "Last.fm ↗", size: 9).foregroundStyle(.secondary) }
+                if let link, let url = URL(string: link), let site = Self.site(url) {
+                    Link(destination: url) { Kicker(text: "\(site) ↗", size: 9).foregroundStyle(.secondary) }
+                        .help(link)
                 }
             }
         }
         .padding(22)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard()
+    }
+
+    /// Navidrome's "lastFmUrl" holds whatever page the metadata source gives, so name the actual site.
+    private static func site(_ url: URL) -> String? {
+        guard let host = url.host()?.lowercased() else { return nil }
+        let name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        return name == "last.fm" || name.hasSuffix(".last.fm") ? "Last.fm" : name
     }
 }

@@ -527,40 +527,45 @@ struct PlaylistTile: View {
     }
 }
 
-/// Lazy grid of equal-size tiles. Rows in a LazyVStack scroll much lighter than LazyVGrid on macOS,
-/// and one hover tracker for the whole grid replaces a costly .onHover on every tile.
+/// Lazy grid of fixed-size tiles (like the home shelves, so covers keep their size when the page width changes).
+/// Rows in a LazyVStack scroll much lighter than LazyVGrid on macOS, and one hover tracker for the whole grid
+/// replaces a costly .onHover on every tile.
 struct TileRows<Item, Tile: View>: View {
     let items: [Item]
-    var minWidth: CGFloat = 170
+    var minWidth: CGFloat = 180
     var spacing: CGFloat = 24
     var rowSpacing: CGFloat = 32
     /// Caps the grid to a single row.
     var oneRow = false
     @ViewBuilder let tile: (Item, Bool) -> Tile
-    @State private var size: CGSize = .zero
+    @State private var measured: Int?
+    @State private var size = SizeBox()
     @State private var hovered: Int?
     @State private var pointer = PointerWatch()
 
-    private var columns: Int { max(1, Int((size.width + spacing) / (minWidth + spacing))) }
+    private var columns: Int { measured ?? 1 }
+    private func columns(for width: CGFloat) -> Int { max(1, Int((width + spacing) / (minWidth + spacing))) }
     private var count: Int { oneRow ? min(items.count, columns) : items.count }
 
     var body: some View {
         let n = columns
         let count = count
         LazyVStack(alignment: .leading, spacing: rowSpacing) {
-            ForEach(Array(stride(from: 0, to: count, by: n)), id: \.self) { start in
+            // Rows keyed by row number and tiles by position, so tiles slide when the column count changes.
+            ForEach(Array(stride(from: 0, to: count, by: n).enumerated()), id: \.offset) { _, start in
                 HStack(alignment: .top, spacing: spacing) {
-                    ForEach(start..<start + n, id: \.self) { i in
-                        if i < count {
-                            tile(items[i], hovered == i).frame(maxWidth: .infinity)
-                        } else {
-                            Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
-                        }
+                    ForEach(start..<min(start + n, count), id: \.self) { i in
+                        tile(items[i], hovered == i).frame(width: minWidth)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        // Only the column count is state, so animated width changes don't rebuild the grid every frame.
+        .onGeometryChange(for: Int.self) { columns(for: $0.size.width) } action: { new in
+            if measured != nil { withAnimation(.snappy) { measured = new } } else { measured = new }
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size.value = $0 }
         .onContinuousHover { phase in
             var index: Int?
             if case .active(let point) = phase, pointer.moved() { index = self.index(at: point, columns: n, count: count) }
@@ -570,8 +575,9 @@ struct TileRows<Item, Tile: View>: View {
 
     private func index(at point: CGPoint, columns n: Int, count: Int) -> Int? {
         let rows = (count + n - 1) / n
+        let size = size.value
         guard rows > 0, size.width > 0 else { return nil }
-        let tileWidth = (size.width - spacing * CGFloat(n - 1)) / CGFloat(n)
+        let tileWidth = minWidth
         let rowHeight = (size.height - rowSpacing * CGFloat(rows - 1)) / CGFloat(rows)
         let col = Int(point.x / (tileWidth + spacing)), row = Int(point.y / (rowHeight + rowSpacing))
         guard point.x >= 0, point.y >= 0, col < n, row < rows,
@@ -609,6 +615,11 @@ struct TileShelf<Item, Tile: View>: View {
 }
 
 /// Tells real pointer moves from content scrolling under a still pointer, which drops the hover.
+/// Holds a size for event handlers without making the view redraw when it changes.
+final class SizeBox {
+    var value: CGSize = .zero
+}
+
 final class PointerWatch {
     private var last = CGPoint(x: -1, y: -1)
 

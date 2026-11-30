@@ -44,6 +44,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.collectAsState
@@ -195,7 +196,7 @@ fun PlaylistTile(playlist: Playlist, modifier: Modifier = Modifier) {
 /** Big serif page title with a date-like kicker and a trailing action. */
 @Composable
 fun PageHeader(kicker: String?, title: String, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) {
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(modifier.fillMaxWidth().padding(top = LocalBackInset.current), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
             if (kicker != null) Kicker(kicker)
             Text(title, Modifier.padding(top = 6.dp), style = display(34.sp, FontWeight.Black), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -204,6 +205,9 @@ fun PageHeader(kicker: String?, title: String, modifier: Modifier = Modifier, tr
         trailing()
     }
 }
+
+/** Room above page headers for a floating back button (phone and rail layouts on pushed pages). */
+val LocalBackInset = compositionLocalOf { 0.dp }
 
 /** Three bouncing bars for the playing track. */
 @Composable

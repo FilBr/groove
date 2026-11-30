@@ -105,7 +105,7 @@ data class SyncPeer(val id: String, val name: String, val lastSyncMs: Long)
  * [paired]: part of a sync group. [code]: the setup code shown while adding a device.
  * [message]: the outcome of the last setup attempt, for the screen showing the code.
  */
-data class SyncState(val paired: Boolean, val peers: List<SyncPeer>, val code: String?, val message: String?)
+data class SyncState(val paired: Boolean, val peers: List<SyncPeer>, val code: String?, val message: String?, val codeExpiresMs: Long = 0)
 
 @Serializable
 private data class Wire(
@@ -139,6 +139,7 @@ class SettingsSync internal constructor(
     private val deviceName: () -> String,
     private val scope: CoroutineScope,
     private val foreground: () -> Boolean,
+    private val port: Int = PORT,
     private val applied: (Set<String>) -> Unit,
 ) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
@@ -150,7 +151,7 @@ class SettingsSync internal constructor(
     private var selector: SelectorManager? = null
     private var udp: BoundDatagramSocket? = null
     private var tcp: ServerSocket? = null
-    private val tcpPort get() = (tcp?.localAddress as? InetSocketAddress)?.port ?: PORT
+    private val tcpPort get() = (tcp?.localAddress as? InetSocketAddress)?.port ?: port
     private var hosting: Hosting? = null
     private var pushJob: Job? = null
     private val syncing = mutableSetOf<String>()
@@ -171,12 +172,19 @@ class SettingsSync internal constructor(
     /** Shows a setup code for a new device for a few minutes. */
     fun startPairing() {
         hosting = Hosting(newCode(), now() + PAIRING_MS)
-        _state.value = _state.value.copy(code = hosting!!.code, message = null)
+        _state.value = _state.value.copy(code = hosting!!.code, codeExpiresMs = hosting!!.expires, message = null)
+        expireLater()
+        scope.launch { ensureSockets() }
+    }
+
+    private fun expireLater() {
+        val mine = hosting ?: return
         scope.launch {
-            ensureSockets()
-            val mine = hosting
-            delay(PAIRING_MS)
-            if (hosting === mine) stopPairing()
+            delay(mine.expires - now())
+            if (hosting === mine) {
+                stopPairing()
+                _state.value = _state.value.copy(message = "The code expired")
+            }
         }
     }
 
@@ -205,7 +213,9 @@ class SettingsSync internal constructor(
     }
 
     /** Joins using the code shown on another device; returns the sign-in it handed over, if any. */
-    internal suspend fun join(code: String): Map<String, String> {
+    internal suspend fun join(code: String): Map<String, String> = withContext(Dispatchers.Default) { joinOffMain(code) }
+
+    private suspend fun joinOffMain(code: String): Map<String, String> {
         val clean = code.filter { it.isDigit() }
         require(clean.length == CODE_LENGTH) { "Enter the $CODE_LENGTH-digit code" }
         val hosts = findHosts()
@@ -257,7 +267,8 @@ class SettingsSync internal constructor(
             // One guess per code, so it can't be worked out by trying them all.
             if (hosting === pairing) {
                 hosting = Hosting(newCode(), now() + PAIRING_MS)
-                _state.value = _state.value.copy(code = hosting!!.code, message = "Wrong code entered. Use the new one.")
+                _state.value = _state.value.copy(code = hosting!!.code, codeExpiresMs = hosting!!.expires, message = "Wrong code entered. Use the new one.")
+                expireLater()
             }
             return output.send(Wire(err = "code"))
         }
@@ -324,7 +335,7 @@ class SettingsSync internal constructor(
         val sock = socket ?: return
         val text = json.encodeToString(Wire.serializer(), message)
         for (address in broadcastAddresses()) {
-            runCatching { sock.send(Datagram(buildPacket { writeText(text) }, InetSocketAddress(address, PORT))) }
+            runCatching { sock.send(Datagram(buildPacket { writeText(text) }, InetSocketAddress(address, port))) }
         }
     }
 
@@ -348,7 +359,7 @@ class SettingsSync internal constructor(
                     val wire = runCatching { json.decodeFromString(Wire.serializer(), datagram.packet.readString()) }.getOrNull()
                     val from = datagram.address as? InetSocketAddress
                     if (wire?.t == "pairing" && from != null) {
-                        val host = from.hostname to (wire.p ?: PORT)
+                        val host = from.ip() to (wire.p ?: port)
                         if (host !in found) found += host
                     }
                 }
@@ -365,9 +376,9 @@ class SettingsSync internal constructor(
         val sel = SelectorManager(Dispatchers.Default)
         selector = sel
         udp = runCatching {
-            aSocket(sel).udp().bind(InetSocketAddress("0.0.0.0", PORT)) { broadcast = true; reuseAddress = true; reusePort = true }
+            aSocket(sel).udp().bind(InetSocketAddress("0.0.0.0", port)) { broadcast = true; reuseAddress = true; reusePort = true }
         }.onFailure { println("GrooveSync UDP: ${it.message}") }.getOrNull()
-        tcp = runCatching { aSocket(sel).tcp().bind("0.0.0.0", PORT) }
+        tcp = runCatching { aSocket(sel).tcp().bind("0.0.0.0", port) }
             .recoverCatching { aSocket(sel).tcp().bind("0.0.0.0", 0) }
             .onFailure { println("GrooveSync TCP: ${it.message}") }.getOrNull()
         udp?.let { socket -> scope.launch { listenUdp(socket) } }
@@ -401,7 +412,7 @@ class SettingsSync internal constructor(
                 }
                 "hello" -> {
                     val group = store.read(GROUP)?.unb64() ?: continue
-                    if (wire.d != deviceId && wire.g == Crypto.groupId(group)) scope.launch { syncWith(from.hostname, wire.p ?: PORT) }
+                    if (wire.d != deviceId && wire.g == Crypto.groupId(group)) scope.launch { syncWith(from.ip(), wire.p ?: port) }
                 }
             }
         }
@@ -453,6 +464,10 @@ class SettingsSync internal constructor(
 
     private fun ByteArray.b64() = Base64.encode(this)
     private fun String.unb64() = Base64.decode(this)
+    /** The sender's IP as text; `hostname` would do a reverse DNS lookup. */
+    private fun InetSocketAddress.ip(): String =
+        resolveAddress()?.takeIf { it.size == 4 }?.joinToString(".") { (it.toInt() and 0xff).toString() } ?: hostname
+
     private fun Int.dotted() = listOf(24, 16, 8, 0).joinToString(".") { (this ushr it and 0xff).toString() }
 
     private companion object {

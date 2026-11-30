@@ -141,7 +141,7 @@ struct LoginView: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             } else {
                 Button { withAnimation(.snappy) { fromDevice = true } } label: {
-                    Label("Set up from another device", systemImage: "laptopcomputer.and.iphone")
+                    Label("Use a setup code from another device", systemImage: "laptopcomputer.and.iphone")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.white.opacity(0.7))
                         .frame(maxWidth: .infinity)

@@ -29,8 +29,8 @@ class SettingsSyncTest {
         a.write("server", "https://music.example")
         a.write("token", "tok")
         val hostApplied = mutableListOf<Set<String>>()
-        val host = SettingsSync(a, "A", { "Mac" }, scope, { true }) { hostApplied += it }
-        val joiner = SettingsSync(b, "B", { "Phone" }, scope, { true }) {}
+        val host = SettingsSync(a, "A", { "Mac" }, scope, { true }, TEST_PORT) { hostApplied += it }
+        val joiner = SettingsSync(b, "B", { "Phone" }, scope, { true }, TEST_PORT) {}
         host.startPairing()
         delay(500)
         val code = host.state.value.code!!
@@ -55,3 +55,6 @@ class SettingsSyncTest {
         scope.cancel()
     } }
 }
+
+// Not the real port, so a running Groove app can't answer the test.
+private const val TEST_PORT = 47923

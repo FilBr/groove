@@ -30,7 +30,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi)
             packageName = "Groove"
-            packageVersion = "0.1.3"
+            packageVersion = "0.1.4"
             // The Windows workflow drops libmpv-2.dll into build/mpv/windows before packaging
             appResourcesRootDir.set(layout.buildDirectory.dir("mpv"))
             modules("java.naming", "java.net.http", "jdk.unsupported")

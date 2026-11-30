@@ -3,6 +3,7 @@ import SwiftUI
 
 extension Notification.Name {
     static let grooveBenchPage = Notification.Name("grooveBenchPage")
+    static let grooveBenchQueue = Notification.Name("grooveBenchQueue")
 }
 
 /// Scroll benchmark, run with GROOVE_BENCH=home|albums|artists|album: scrolls the page and logs frame timings.
@@ -29,6 +30,7 @@ extension Notification.Name {
     private var frameDuration: CFTimeInterval = 1 / 60
     private var started: CFTimeInterval = 0
     private var cpuStart = 0.0
+    private var toggles: Int?
     private let seconds = 8.0
     private let speed: CGFloat = 2400
 
@@ -42,6 +44,7 @@ extension Notification.Name {
             .filter { ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height + 200 }
             .max { $0.contentView.bounds.width * $0.contentView.bounds.height < $1.contentView.bounds.width * $1.contentView.bounds.height }
         guard scroll != nil else { return print("GrooveBench no scroll view") }
+        if page == "queue" { toggles = 0 }
         let size = scroll!.contentView.bounds.size
         print("GrooveBench window \(Int(window.frame.width))x\(Int(window.frame.height)), page \(Int(size.width))x\(Int(size.height)) at \(window.backingScaleFactor)x")
         cpuStart = Self.cpuSeconds()
@@ -56,6 +59,12 @@ extension Notification.Name {
         stamps.append(link.timestamp)
         frameDuration = link.targetTimestamp - link.timestamp
         let t = link.timestamp - started
+        if let done = toggles {
+            // Queue bench: toggle the queue every 0.6 s instead of scrolling.
+            if Int(t / 0.6) >= done { toggles = done + 1; NotificationCenter.default.post(name: .grooveBenchQueue, object: nil) }
+            if t >= seconds { finish() }
+            return
+        }
         let clip = scroll.contentView
         let maxY = max(0, doc.frame.height - clip.bounds.height)
         let distance = min(maxY, speed * seconds / 2)

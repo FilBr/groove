@@ -647,7 +647,8 @@ private struct SyncSettings: View {
                     Text(String(code.prefix(3)) + " " + String(code.dropFirst(3)))
                         .font(.display(40, weight: .black))
                         .textSelection(.enabled)
-                    Text("Enter this code on the other device, under Settings → Sync between devices → Join, or with Set up from another device when signing in. It works for 5 minutes, on the same network.")
+                    CodeCountdown(expires: state?.codeExpiresMs ?? 0)
+                    Text("Enter this code on the other device, under Settings → Sync between devices → Join, or with Use a setup code when signing in. It works once, on the same network.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 if let message = state?.message {
@@ -683,6 +684,24 @@ private struct SyncSettings: View {
         } message: {
             Text("This Mac keeps its current settings but stops swapping changes with your other devices.")
         }
+    }
+}
+
+private struct CodeCountdown: View {
+    let expires: Int64
+    @State private var seconds = 0
+
+    var body: some View {
+        Text("Expires in \(seconds / 60):\(String(format: "%02d", seconds % 60))")
+            .font(.callout.weight(.medium).monospacedDigit())
+            .foregroundStyle(seconds < 30 ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            .task(id: expires) {
+                repeat {
+                    let now = Int64(Date().timeIntervalSince1970 * 1000)
+                    seconds = max(0, Int((expires - now) / 1000))
+                    try? await Task.sleep(for: .milliseconds(1000 - Int(now % 1000)))
+                } while seconds > 0 && !Task.isCancelled
+            }
     }
 }
 

@@ -48,6 +48,12 @@ struct TrackList: View {
         return max(100, (width - fixed) * 0.27)
     }
 
+    /// Only width changes that alter the columns, so animated resizes (queue) don't rebuild every row each frame.
+    private func layoutWidth(_ width: CGFloat) -> CGFloat {
+        if details && sources && style.isArtwork { return width.rounded() }
+        return width > (style.isArtwork ? 1040 : 760) ? 10_000 : 0
+    }
+
     var body: some View {
         let sources = sourceWidth
         let discs = discTitle == nil ? nil : discNumbers(songs.map { $0.discNumber.map { Int($0.int32Value) } })
@@ -86,7 +92,7 @@ struct TrackList: View {
             }
         }
         .gesture(reorder, isEnabled: move != nil)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) { layoutWidth($0.size.width) } action: { width = $0 }
         .onContinuousHover { phase in
             var index: Int?
             if case .active(let point) = phase, pointer.moved() {
