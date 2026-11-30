@@ -259,6 +259,25 @@ class AppState(val core: GrooveCore) {
     var queueOpen by mutableStateOf(false)
     var lyricsOpen by mutableStateOf(false)
 
+    /** Wide layout: the top search field's text, its dropdown and the row picked with the arrow keys. */
+    var searchText by mutableStateOf("")
+    var searchOpen by mutableStateOf(false)
+    var searchHighlight by mutableStateOf<Int?>(null)
+    val onSearchResults: Boolean get() = tab == Tab.Search && stack.size == 1
+
+    fun openSearch() {
+        searchHighlight = null
+        searchOpen = true
+        lyricsOpen = false
+    }
+
+    /** Hides the dropdown and puts the field back to the results page's query. */
+    fun closeSearch() {
+        searchOpen = false
+        searchHighlight = null
+        searchText = if (tab == Tab.Search) searchQuery else ""
+    }
+
     /** Wide layout: this device's playback volume, 0..1; null where the app can't set it. */
     var setVolume: ((Float) -> Unit)? = null
     var volume by mutableStateOf(1f)
@@ -281,11 +300,12 @@ class AppState(val core: GrooveCore) {
 
     private val history = mutableStateListOf<Place>()
     private val ahead = mutableStateListOf<Place>()
-    val canGoBackWide: Boolean get() = history.isNotEmpty()
+    val canGoBackWide: Boolean get() = history.isNotEmpty() || searchOpen
     val canGoForward: Boolean get() = ahead.isNotEmpty()
     private val here: Place get() = Place(tab, librarySection, stack.toList(), searchQuery)
 
     private fun record(before: Place) {
+        if (searchOpen) closeSearch()
         if (here == before) return
         history.add(before)
         if (history.size > 200) history.removeAt(0)
@@ -324,12 +344,14 @@ class AppState(val core: GrooveCore) {
             stacks.getValue(Tab.Search).let { while (it.size > 1) it.removeAt(it.lastIndex) }
             tab = Tab.Search
             lyricsOpen = false
+            searchQuery = query
             record(before)
         }
         searchQuery = query
     }
 
     fun goBack() {
+        if (searchOpen) { closeSearch(); return }
         if (lyricsOpen) { lyricsOpen = false; return }
         val previous = history.removeLastOrNull() ?: return
         ahead.add(here)
@@ -351,6 +373,7 @@ class AppState(val core: GrooveCore) {
         tab = place.tab
         librarySection = place.section
         searchQuery = place.query
+        closeSearch()
     }
 
     fun back() {

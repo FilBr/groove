@@ -69,7 +69,9 @@ Compose wide layout (≥840dp: Windows, also Android tablets) rebuilt to mirror 
 - [ ] Library grids with fixed-size tiles
 - [ ] Album / Playlist pages
 - [ ] Artist page: bio, genre tags, Fans also like
-- [ ] Search with its dropdown
+- [x] Search dropdown like the Mac: recent searches before typing, top artists/songs/albums/playlists while typing, arrow keys + Enter, "Show all results" opens the full page, Esc / click outside / Back closes it; typing on the results page updates it live
+- [ ] Search results page in the Mac style
+- [ ] Check on the PC: search dropdown (typing, arrows, Enter, Esc, click outside)
 - [ ] Check Android phone/tablet layouts still work
 
 ## Roadmap

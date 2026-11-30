@@ -12,6 +12,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -172,7 +173,18 @@ internal fun WideLayout(app: AppState) {
                                 ScreenContent(app)
                             }
                         }
-                        TopBar(app, Modifier.alpha(if (app.lyricsOpen) 0f else 1f))
+                        val dropdown = app.searchOpen && !app.lyricsOpen && !(app.onSearchResults && app.searchText.isNotBlank())
+                        val entries = searchEntries(app, dropdown)
+                        if (dropdown) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { app.closeSearch() } })
+                        TopBar(app, entries, Modifier.alpha(if (app.lyricsOpen) 0f else 1f))
+                        androidx.compose.animation.AnimatedVisibility(
+                            dropdown,
+                            Modifier.align(Alignment.TopCenter).padding(top = 50.dp).padding(horizontal = 44.dp).widthIn(max = 480.dp).fillMaxWidth(),
+                            enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { -it / 20 },
+                            exit = fadeOut(tween(150)),
+                        ) {
+                            SearchDropdown(app, entries)
+                        }
                         androidx.compose.animation.AnimatedVisibility(app.lyricsOpen && song != null, enter = fadeIn(tween(300)), exit = fadeOut(tween(150))) {
                             WideLyrics(app, Modifier.fillMaxSize().padding(top = 8.dp))
                         }
@@ -320,7 +332,7 @@ private fun SidebarRow(title: String, icon: ImageVector?, coverArt: String?, sel
 // Top bar
 
 @Composable
-private fun TopBar(app: AppState, modifier: Modifier = Modifier) {
+private fun TopBar(app: AppState, entries: List<SearchEntry>, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().padding(top = 8.dp).height(38.dp).padding(horizontal = 10.dp)) {
         AnimatedVisibility(
             app.canGoBackWide,
@@ -330,59 +342,13 @@ private fun TopBar(app: AppState, modifier: Modifier = Modifier) {
         ) {
             GlassCircleButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Back", 30.dp) { app.goBack() }
         }
-        TopSearchField(app, Modifier.align(Alignment.Center).padding(horizontal = 44.dp).widthIn(max = 440.dp).fillMaxWidth())
-    }
-}
-
-@Composable
-private fun TopSearchField(app: AppState, modifier: Modifier) {
-    val focus = remember { FocusRequester() }
-    val focusManager = LocalFocusManager.current
-    var focused by remember { mutableStateOf(false) }
-    val fill by animateColorAsState(Color.White.copy(alpha = if (focused) 0.14f else 0.08f), tween(150))
-    val stroke by animateColorAsState(Color.White.copy(alpha = if (focused) 0.45f else 0.12f), tween(150))
-    LaunchedEffect(app.focusSearch) {
-        if (app.focusSearch) {
-            runCatching { focus.requestFocus() }
-            app.focusSearch = false
-        }
-    }
-    val query = app.searchQuery
-    Row(
-        modifier.height(34.dp).clip(CircleShape).background(fill).border(1.dp, stroke, CircleShape)
-            .tap { runCatching { focus.requestFocus() } }.padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(Icons.Default.Search, null, Modifier.size(16.dp), tint = Color.White.copy(alpha = if (focused) 0.9f else 0.5f))
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (query.isEmpty()) Text("What do you want to play?", style = body(13.sp, color = Color.White.copy(alpha = 0.4f)), maxLines = 1)
-            BasicTextField(
-                query, { app.search(it) },
-                Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
-                    .onPreviewKeyEvent { e ->
-                        if (e.type == KeyEventType.KeyDown && e.key == Key.Escape) { focusManager.clearFocus(); true } else false
-                    },
-                singleLine = true,
-                textStyle = body(13.sp),
-                cursorBrush = SolidColor(Color.White),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { app.search(query) }),
-            )
-        }
-        when {
-            query.isNotEmpty() -> Icon(
-                Icons.Default.Close, "Clear", Modifier.size(14.dp).tap { app.search(""); runCatching { focus.requestFocus() } },
-                tint = Color.White.copy(alpha = 0.5f),
-            )
-            !focused -> app.searchShortcut?.let { Text(it, style = body(10.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.3f))) }
-        }
+        TopSearchField(app, entries, Modifier.align(Alignment.Center).padding(horizontal = 44.dp).widthIn(max = 440.dp).fillMaxWidth())
     }
 }
 
 /** The Mac's round glass button: faint fill and hairline, brighter on hover. */
 @Composable
-private fun GlassCircleButton(icon: ImageVector, description: String, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+internal fun GlassCircleButton(icon: ImageVector, description: String, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     Box(

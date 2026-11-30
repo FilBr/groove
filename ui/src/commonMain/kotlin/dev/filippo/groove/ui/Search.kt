@@ -175,7 +175,7 @@ private fun RecentSearches() {
     }
 }
 
-private fun openRecent(app: AppState, item: RecentSearch) {
+internal fun openRecent(app: AppState, item: RecentSearch) {
     app.core.searchHistory.add(item)
     when (item.kind) {
         RecentKind.SONG -> item.song?.let { app.core.playSongs(listOf(it)) }
