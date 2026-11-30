@@ -193,10 +193,17 @@ struct Collage: View {
     let urls: [String]
     var corner: CGFloat = 10
 
+    static let flow = "groove:flow"
+    private static let flowImage = Bundle.main.url(forResource: "Flow", withExtension: "jpg").flatMap(NSImage.init(contentsOf:))
+
     var body: some View {
         let parsed = urls.compactMap(URL.init(string:))
         Group {
-            if parsed.count >= 4 {
+            if urls == [Self.flow], let image = Self.flowImage {
+                Image(nsImage: image).resizable().scaledToFill()
+                    .aspectRatio(1, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: corner))
+            } else if parsed.count >= 4 {
                 Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                     GridRow { cell(parsed[0]); cell(parsed[1]) }
                     GridRow { cell(parsed[2]); cell(parsed[3]) }
@@ -218,6 +225,11 @@ struct Collage: View {
     private func cell(_ url: URL) -> some View { CoverView(coverArt: nil, size: 200, corner: 0, url: url) }
 }
 
+extension DiscoverMix {
+    /// Mixes SoulSync builds on opening (Flow) get their own artwork.
+    var artwork: [String] { generated ? [Collage.flow] : covers }
+}
+
 private struct MixTile: View {
     @Environment(\.router) private var router
     let mix: DiscoverMix
@@ -225,7 +237,7 @@ private struct MixTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Collage(urls: mix.covers)
+            Collage(urls: mix.artwork)
                 .background { if hovered { TileShadow(corner: 10, y: 5) } }
                 .scaleEffect(hovered ? 1.02 : 1)
                 .padding(.bottom, 7)
@@ -365,7 +377,7 @@ struct DiscoverMixView: View {
         if let soulSync = model.soulSync {
             Loading(id: "mix|\(key)", load: { try await soulSync.discovery.mix(key: key) }) { detail in
                 DiscoverSongsPage(key: key, kicker: detail.mix.section == "listenbrainz" ? "ListenBrainz" : "Mix",
-                                  title: detail.mix.name, blurb: detail.mix.blurb, covers: detail.mix.covers, tracks: detail.tracks)
+                                  title: detail.mix.name, blurb: detail.mix.blurb, covers: detail.mix.artwork, tracks: detail.tracks)
             }
         } else {
             ContentUnavailableView("SoulSync Isn't Set Up", systemImage: "sparkles")

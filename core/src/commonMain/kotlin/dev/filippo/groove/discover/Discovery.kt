@@ -45,6 +45,8 @@ data class DiscoverMix(
     /** -1 when SoulSync builds it on opening (Flow). */
     val trackCount: Int,
     val covers: List<String>,
+    /** Built fresh each time it's opened (Flow), so it has no covers of its own. */
+    val generated: Boolean = trackCount < 0,
 )
 
 data class DiscoverMixSection(val id: String, val label: String, val mixes: List<DiscoverMix>)
@@ -85,17 +87,33 @@ class DiscoverPage(
 class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient) {
     private val json = Json { ignoreUnknownKeys = true }
     private val raw = mutableMapOf<String, JsonObject>()
+    private val generatedKeys = mutableSetOf<String>()
     private var page: DiscoverPage? = null
     private var pageAt = 0L
 
     /** The last loaded page, if any, without asking SoulSync. */
     val cachedPage: DiscoverPage? get() = page
 
-    /** All sections, kept for ten minutes unless [refresh]. Sections that fail are left out. */
+    /** All sections, kept for ten minutes unless [refresh]. Sections that fail are left out; the saved copy stands in while SoulSync can't be reached. */
     @Throws(Exception::class)
     suspend fun page(refresh: Boolean): DiscoverPage {
         val now = Clock.System.now().toEpochMilliseconds()
         page?.takeIf { !refresh && now - pageAt < 600_000 }?.let { return it }
+        val before = client.fallbacks
+        val built = build(saved = false)
+        page = built
+        // Saved copies are tried again on the next visit.
+        pageAt = if (client.fallbacks > before) 0 else now
+        return built
+    }
+
+    /** Loads the last saved page from disk, so the first visit shows it at once. */
+    suspend fun loadSaved() {
+        if (page != null) return
+        runCatching { build(saved = true) }.getOrNull()?.let { if (page == null) page = it }
+    }
+
+    private suspend fun build(saved: Boolean): DiscoverPage {
         var failure: Exception? = null
         suspend fun <T> safe(block: suspend () -> T): T? = try {
             block()
@@ -104,13 +122,13 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
             null
         }
         val built = coroutineScope {
-            val mixes = async { safe { mixes() } }
-            val releases = async { safe { albums("/api/discover/recent-releases") } }
-            val artists = async { safe { artists("/api/discover/similar-artists") } }
-            val played = async { safe { artists("/api/discover/listening-recommendations") } }
-            val groups = async { safe { groups() } }
-            val season = async { safe { season() } }
-            val editorial = async { safe { editorial() } }
+            val mixes = async { safe { mixes(saved) } }
+            val releases = async { safe { albums("/api/discover/recent-releases", saved) } }
+            val artists = async { safe { artists("/api/discover/similar-artists", saved) } }
+            val played = async { safe { artists("/api/discover/listening-recommendations", saved) } }
+            val groups = async { safe { groups(saved) } }
+            val season = async { safe { season(saved) } }
+            val editorial = async { safe { editorial(saved) } }
             val sections = mixes.await().orEmpty().associateBy { it.id }
             DiscoverPage(
                 made = sections["made"]?.mixes.orEmpty(),
@@ -126,13 +144,11 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
             )
         }
         failure?.let { if (built.isEmpty) throw it }
-        page = built
-        pageAt = now
         return built
     }
 
-    private suspend fun mixes(): List<DiscoverMixSection> {
-        val data = client.getJson("/api/player/discover-playlists") as JsonObject
+    private suspend fun mixes(saved: Boolean): List<DiscoverMixSection> {
+        val data = client.getJsonSaved("/api/player/discover-playlists", saved) as JsonObject
         return data.list("sections").mapNotNull { element ->
             val s = element as? JsonObject ?: return@mapNotNull null
             DiscoverMixSection(s.str("id").orEmpty(), s.str("label").orEmpty(), s.list("playlists").mapNotNull { (it as? JsonObject)?.toMix() })
@@ -147,12 +163,12 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
         owned = this["owned"]?.bool() == true,
         trackCount = int("track_count") ?: -1,
         covers = list("cover_tiles").mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.map { url(it) },
-    )
+    ).also { if (it.generated) generatedKeys += it.key }
 
     /** A mix's songs; owned ones say so, missing ones can be requested by position. */
     @Throws(Exception::class)
     suspend fun mix(key: String): DiscoverMixDetail {
-        val data = client.getJson("/api/player/discover-playlists/${key.encodeURLPathPart()}") as JsonObject
+        val data = client.getJsonSaved("/api/player/discover-playlists/${key.encodeURLPathPart()}") as JsonObject
         val p = data["playlist"] as? JsonObject ?: throw SoulSyncException("SoulSync has no such mix")
         val mix = p.toMix() ?: throw SoulSyncException("SoulSync has no such mix")
         val tracks = p.list("songs").mapNotNull { element ->
@@ -175,11 +191,11 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
                 albumId = null,
             )
         }
-        return DiscoverMixDetail(mix.copy(trackCount = tracks.size), tracks)
+        return DiscoverMixDetail(mix.copy(trackCount = tracks.size, generated = mix.generated || key in generatedKeys), tracks)
     }
 
-    private suspend fun albums(path: String): List<RemoteAlbum> {
-        val data = client.getJson(path) as JsonObject
+    private suspend fun albums(path: String, saved: Boolean): List<RemoteAlbum> {
+        val data = client.getJsonSaved(path, saved) as JsonObject
         val source = data.str("source").orEmpty()
         return data.list("albums").mapNotNull { (it as? JsonObject)?.toDiscoverAlbum(source) }
     }
@@ -200,8 +216,8 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
         )
     }
 
-    private suspend fun artists(path: String): List<DiscoverArtist> {
-        val data = client.getJson(path) as JsonObject
+    private suspend fun artists(path: String, saved: Boolean): List<DiscoverArtist> {
+        val data = client.getJsonSaved(path, saved) as JsonObject
         val source = data.str("source").orEmpty()
         return data.list("artists").mapNotNull { element ->
             val a = element as? JsonObject ?: return@mapNotNull null
@@ -216,8 +232,8 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
         }
     }
 
-    private suspend fun groups(): List<DiscoverGroup> {
-        val data = client.getJson("/api/discover/because-you-listen-to") as JsonObject
+    private suspend fun groups(saved: Boolean): List<DiscoverGroup> {
+        val data = client.getJsonSaved("/api/discover/because-you-listen-to", saved) as JsonObject
         return data.list("sections").mapNotNull { element ->
             val s = element as? JsonObject ?: return@mapNotNull null
             val tracks = s.list("tracks").mapNotNull { (it as? JsonObject)?.let(::track) }
@@ -233,15 +249,15 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
         }
     }
 
-    private suspend fun season(): DiscoverSeason? {
-        val data = client.getJson("/api/discover/seasonal/current") as JsonObject
+    private suspend fun season(saved: Boolean): DiscoverSeason? {
+        val data = client.getJsonSaved("/api/discover/seasonal/current", saved) as JsonObject
         val albums = data.list("albums").mapNotNull { (it as? JsonObject)?.toDiscoverAlbum(data.str("source").orEmpty()) }
         if (albums.isEmpty()) return null
         return DiscoverSeason(data.str("name") ?: return null, data.str("description").orEmpty(), data.str("icon").orEmpty(), albums)
     }
 
-    private suspend fun editorial(): List<DiscoverPlaylist> {
-        val data = client.getJson("/api/discover/deezer/editorial") as JsonObject
+    private suspend fun editorial(saved: Boolean): List<DiscoverPlaylist> {
+        val data = client.getJsonSaved("/api/discover/deezer/editorial", saved) as JsonObject
         return data.list("playlists").mapNotNull { element ->
             val p = element as? JsonObject ?: return@mapNotNull null
             DiscoverPlaylist(
@@ -257,7 +273,7 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
     /** An editorial playlist's songs. SoulSync looks up each album, so this can take a while. */
     @Throws(Exception::class)
     suspend fun playlist(playlist: DiscoverPlaylist): DiscoverPlaylistDetail {
-        val data = client.getJson("/api/deezer/playlist/${playlist.id.encodeURLPathPart()}") as JsonObject
+        val data = client.getJsonSaved("/api/deezer/playlist/${playlist.id.encodeURLPathPart()}") as JsonObject
         val tracks = data.list("tracks").mapNotNull { element ->
             (element as? JsonObject)?.let { track(JsonObject(it + ("source" to JsonPrimitive("deezer")))) }
         }
@@ -380,6 +396,12 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
     /** Headers needed to load [url]: SoulSync's own images need the key. */
     fun imageHeaders(url: String): Map<String, String> =
         if (url.startsWith(client.base + "/")) mapOf("Authorization" to "Bearer ${client.settings.apiKey.trim()}") else emptyMap()
+
+    /** Navidrome cover id for an image SoulSync serves from the library, so it loads without SoulSync. */
+    fun coverArtOf(url: String): String? = coverArt(url)
+
+    /** Cache key for an image that's the same at home and away, where SoulSync's address differs. */
+    fun imageKey(url: String): String = if (url.startsWith(client.base + "/")) "soulsync:" + url.removePrefix(client.base) else url
 
     private fun coverArt(path: String): String? = path.substringAfter("/api/navidrome/cover/", "").substringBefore("?").ifEmpty { null }
 

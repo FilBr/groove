@@ -37,7 +37,13 @@ fun OpenInYouTubeMusicItem(item: ShareItem, onDismiss: () -> Unit) {
     val uri = LocalUriHandler.current
     DropdownMenuItem(
         { Text("Open in YouTube Music", style = body(14.sp)) },
-        onClick = { onDismiss(); runCatching { uri.openUri(app.core.searchLinks(item.title, item.artist).youtubeMusic) } },
+        onClick = {
+            onDismiss()
+            app.core.scope.launch {
+                val link = runCatching { app.core.youTubeMusicLink(item.title, item.artist, item.album) }.getOrElse { app.core.searchLinks(item.title, item.artist).youtubeMusic }
+                runCatching { uri.openUri(link) }
+            }
+        },
         leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp), tint = Ink.secondary) },
     )
 }
@@ -70,9 +76,18 @@ fun ShareMenuItems(item: ShareItem, onDismiss: () -> Unit) {
             val links = runCatching {
                 if (item.album) app.core.albumLinks(item.title, item.artist) else app.core.songLinks(item.title, item.artist, item.isrc)
             }.getOrElse { app.core.searchLinks(item.title, item.artist) }
-            send(links.best, "Not found on song.link, used a Spotify search link".takeIf { links.songLink == null })
+            val page = links.songLink
+            if (page != null) send(page) else send(spotify(app, item), "Not found on song.link, used a Spotify link")
         }
     }
-    Sub("Spotify") { send(app.core.searchLinks(item.title, item.artist).spotify) }
-    Sub("YouTube Music") { send(app.core.searchLinks(item.title, item.artist).youtubeMusic) }
+    Sub("Spotify") { app.core.scope.launch { send(spotify(app, item)) } }
+    Sub("YouTube Music") {
+        app.core.scope.launch {
+            send(runCatching { app.core.youTubeMusicLink(item.title, item.artist, item.album) }.getOrElse { app.core.searchLinks(item.title, item.artist).youtubeMusic })
+        }
+    }
 }
+
+/** The Spotify page when the Spotify keys are set (Settings → Integrations), else a Spotify search. */
+private suspend fun spotify(app: AppState, item: ShareItem): String =
+    runCatching { app.core.spotifyLink(item.title, item.artist, item.isrc, item.album) }.getOrElse { app.core.searchLinks(item.title, item.artist).spotify }

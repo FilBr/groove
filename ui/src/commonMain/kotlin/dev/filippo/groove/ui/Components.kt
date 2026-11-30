@@ -109,9 +109,14 @@ fun ImageRequest.Builder.withHeaders(headers: Map<String, String>): ImageRequest
 fun Cover(coverArt: String?, modifier: Modifier = Modifier, size: Int = 300, corner: Dp = 8.dp, url: String? = null) {
     val client = LocalClient.current
     val app = LocalApp.current
+    val discovery = app.soulSync?.discovery
+    // SoulSync's copies of library covers come straight from Navidrome, so they load without SoulSync.
+    val libraryCover = url?.let { discovery?.coverArtOf(it) }
+    val direct = url.takeIf { libraryCover == null }
+    val cover = coverArt ?: libraryCover
     // Downloads keep their covers on disk so they show offline.
-    val src = url ?: app.core.downloads.coverPath(coverArt) ?: client.coverUrl(coverArt, size)
-    val headers = imageHeaders(url) ?: client.credentials.headers
+    val src = direct ?: app.core.downloads.coverPath(cover) ?: client.coverUrl(cover, size)
+    val headers = imageHeaders(direct) ?: client.credentials.headers
     val context = LocalPlatformContext.current
     val shape = if (corner >= 999.dp) CircleShape else RoundedCornerShape(corner)
     Box(
@@ -123,7 +128,10 @@ fun Cover(coverArt: String?, modifier: Modifier = Modifier, size: Int = 300, cor
             val request = remember(src) {
                 ImageRequest.Builder(context).data(src).withHeaders(headers).crossfade(true)
                     // Same key at home and away, where the server address differs.
-                    .apply { if (url == null && coverArt != null) "cover:$coverArt:$size".let { memoryCacheKey(it); diskCacheKey(it) } }
+                    .apply {
+                        val key = if (direct == null) cover?.let { "cover:$it:$size" } else discovery?.imageKey(direct)
+                        key?.let { memoryCacheKey(it); diskCacheKey(it) }
+                    }
                     .build()
             }
             AsyncImage(request, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)

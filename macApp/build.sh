@@ -17,5 +17,6 @@ cp "$(swift build -c release --arch arm64 --show-bin-path)/Groove" "$app/Content
 vtool -set-build-version macos 15.0 "$(xcrun --show-sdk-version)" -replace -output "$app/Contents/MacOS/Groove" "$app/Contents/MacOS/Groove"
 cp Info.plist "$app/Contents/"
 [[ -f AppIcon.icns ]] && cp AppIcon.icns "$app/Contents/Resources/"
+cp Resources/*.jpg "$app/Contents/Resources/"
 codesign --force --sign - "$app"
 echo "Built $PWD/$app"

@@ -1,5 +1,6 @@
 package dev.filippo.groove.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -54,6 +56,9 @@ import dev.filippo.groove.discover.DiscoverPlaylist
 import dev.filippo.groove.discover.DiscoverTrack
 import dev.filippo.groove.discover.RemoteAlbum
 import dev.filippo.groove.subsonic.Song
+import dev.filippo.groove.ui.res.Res
+import dev.filippo.groove.ui.res.flow
+import org.jetbrains.compose.resources.painterResource
 
 /** SoulSync's recommendations: mixes, new releases and artists, with missing music ready to request. */
 @Composable
@@ -171,6 +176,10 @@ private fun BecauseGroup(group: DiscoverGroup) {
 @Composable
 fun Collage(urls: List<String>, modifier: Modifier = Modifier, corner: Dp = 10.dp) {
     when {
+        urls.singleOrNull() == FLOW_ART -> Image(
+            painterResource(Res.drawable.flow), null,
+            modifier.aspectRatio(1f).clip(RoundedCornerShape(corner)), contentScale = ContentScale.Crop,
+        )
         urls.size >= 4 -> Column(modifier.aspectRatio(1f).clip(RoundedCornerShape(corner))) {
             urls.take(4).chunked(2).forEach { row ->
                 Row(Modifier.weight(1f)) { row.forEach { Cover(null, Modifier.weight(1f), size = 200, corner = 0.dp, url = it) } }
@@ -183,11 +192,16 @@ fun Collage(urls: List<String>, modifier: Modifier = Modifier, corner: Dp = 10.d
     }
 }
 
+/** Stands in for the covers of mixes SoulSync builds on opening. */
+const val FLOW_ART = "groove:flow"
+
+val DiscoverMix.artwork: List<String> get() = if (generated) listOf(FLOW_ART) else covers
+
 @Composable
 private fun MixTile(mix: DiscoverMix, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     Column(modifier.tap { app.navigate(Screen.DiscoverMix(mix.key)) }) {
-        Collage(mix.covers, Modifier.fillMaxWidth().shadow(10.dp, RoundedCornerShape(10.dp)))
+        Collage(mix.artwork, Modifier.fillMaxWidth().shadow(10.dp, RoundedCornerShape(10.dp)))
         Spacer(Modifier.height(10.dp))
         Text(mix.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (mix.blurb.isNotEmpty()) Text(mix.blurb, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -254,7 +268,7 @@ fun DiscoverMixScreen(key: String) {
     val ss = app.soulSync ?: return EmptyState("SoulSync isn't set up", modifier = Modifier.fillMaxSize())
     val detail by load(ss, key) { ss.discovery.mix(key) }
     Loaded(detail) { d ->
-        DiscoverSongsPage(key, if (d.mix.section == "listenbrainz") "ListenBrainz" else "Mix", d.mix.name, d.mix.blurb, d.mix.covers, d.tracks)
+        DiscoverSongsPage(key, if (d.mix.section == "listenbrainz") "ListenBrainz" else "Mix", d.mix.name, d.mix.blurb, d.mix.artwork, d.tracks)
     }
 }
 

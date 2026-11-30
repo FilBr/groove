@@ -1,35 +1,19 @@
 package dev.filippo.groove.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.RemoveCircleOutline
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.zIndex
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.Canvas
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -50,18 +34,25 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -74,28 +65,42 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import dev.filippo.groove.cast.CastTarget
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import dev.filippo.groove.NowPlaying
-import dev.filippo.groove.subsonic.Song
+import dev.filippo.groove.cast.CastTarget
 import dev.filippo.groove.player.RepeatMode
-import kotlinx.coroutines.delay
+import dev.filippo.groove.subsonic.Song
 import kotlin.time.TimeSource
+import kotlinx.coroutines.delay
 
 /** Playback position that keeps advancing between state updates while playing. */
 @Composable
@@ -432,6 +437,46 @@ private fun LyricsPeek(song: Song, now: NowPlaying, modifier: Modifier = Modifie
     }
 }
 
+/** The bar's lyrics preview: the current line and the next, centred, never cut off; tap to open the lyrics. */
+@Composable
+private fun BarLyrics(song: Song, now: NowPlaying, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val client = LocalClient.current
+    val lyrics by load(client, song.id, cached = { client.cachedLyrics(song) }) { client.lyrics(song) }
+    val lines = (lyrics as? Load.Ok)?.value?.let { l -> l.lines.filter { it.value.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { l.synced to it } }
+    val (synced, list) = lines ?: return Spacer(modifier)
+    val position = rememberPosition(now, 300)
+    val active = if (synced) list.indexOfLast { it.start <= position } else 0
+    AnimatedContent(
+        active,
+        modifier.clip(RoundedCornerShape(10.dp)).tap { app.playerPage = PlayerPage.Lyrics; app.playerOpen = true },
+        transitionSpec = { (fadeIn() + slideInVertically { it / 4 }) togetherWith (fadeOut() + slideOutVertically { -it / 4 }) },
+        contentAlignment = Alignment.Center,
+        label = "barLine",
+    ) { i ->
+        val current = if (i < 0) "♪" else list[i].value
+        val next = if (synced) list.getOrNull(i + 1)?.value else "Open to read the lyrics"
+        val style = display(14.sp, FontWeight.SemiBold).copy(color = Color.White, textAlign = TextAlign.Center)
+        val nextStyle = style.copy(color = Ink.tertiary)
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val measurer = rememberTextMeasurer()
+            val fit = Constraints(maxWidth = constraints.maxWidth)
+            val gap = with(LocalDensity.current) { 3.dp.roundToPx() }
+            val currentHeight = measurer.measure(current, style, constraints = fit).size.height
+            val nextHeight = next?.let { measurer.measure(it, nextStyle, constraints = fit).size.height }
+            // Both lines in full when they fit, else the current one alone, shrunk if it has to be.
+            when {
+                nextHeight != null && currentHeight + gap + nextHeight <= constraints.maxHeight -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(current, style = style)
+                    Text(next!!, Modifier.padding(top = 3.dp), style = nextStyle)
+                }
+                currentHeight <= constraints.maxHeight -> Text(current, style = style)
+                else -> BasicText(current, style = style, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 14.sp))
+            }
+        }
+    }
+}
+
 /** Synced lyrics that follow playback, tap a line to seek; plain lyrics just scroll. */
 @Composable
 fun LyricsPane(modifier: Modifier = Modifier) {
@@ -723,7 +768,8 @@ fun DesktopPlayerBar(modifier: Modifier = Modifier) {
             }
             SeekBar(now)
         }
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+            if (app.prefs.lyricsPreview) BarLyrics(song, now, Modifier.weight(1f).widthIn(max = 320.dp).height(52.dp))
             var autoplay by remember { mutableStateOf(app.core.autoplay) }
             BarIcon(Icons.Default.AllInclusive, "Autoplay similar", on = autoplay, accent = p.accent) { autoplay = !autoplay; app.core.autoplay = autoplay }
             BarIcon(Icons.Default.Lyrics, "Lyrics and queue", on = app.playerOpen, accent = p.accent) { app.playerOpen = !app.playerOpen }

@@ -24,7 +24,7 @@ struct Sidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     row("Home", icon: "square.grid.2x2", item: .home)
-                    if model.discoverEnabled { row("Discover", icon: "sparkles", item: .discover) }
+                    if model.discoverShown { row("Discover", icon: "sparkles", item: .discover) }
 
                     SidebarHeading(title: "Library", compact: compact)
                     row("Albums", icon: "square.stack", item: .albums)

@@ -13,6 +13,9 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.encodeURLPathPart
 import io.ktor.http.isSuccess
+import dev.filippo.groove.platform.ResponseCache
+import dev.filippo.groove.platform.md5Hex
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -101,7 +104,7 @@ data class DownloadEntry(
  * SoulSync client. Search, discography and wishlist calls use the same endpoints as SoulSync's web app,
  * which accept an admin API key; downloads come from the documented v1 API.
  */
-class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSettings) {
+class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSettings, private val cache: ResponseCache? = null) {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     internal val base = settings.url.trim().trimEnd('/')
     private val albums = mutableMapOf<String, JsonObject>()
@@ -133,11 +136,29 @@ class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSetting
                 },
             )
         }
-        return body ?: throw SoulSyncException("SoulSync sent an unreadable answer")
+        // A web page instead of JSON: usually a login or error page in front of SoulSync.
+        return body ?: throw SoulSyncException(if (text.trimStart().startsWith("<")) "SoulSync isn't reachable right now" else "SoulSync sent an unreadable answer")
     }
 
     internal suspend fun getJson(path: String, params: Map<String, String> = emptyMap()) =
         read(http.get(base + path) { auth(); params.forEach { (k, v) -> parameter(k, v) } })
+
+    /** Answers served from the saved copy because SoulSync couldn't be reached. */
+    internal var fallbacks = 0
+
+    /** [getJson], saving each answer so the last one is used while SoulSync can't be reached; [savedOnly] skips the network. */
+    internal suspend fun getJsonSaved(path: String, savedOnly: Boolean = false): JsonElement {
+        val key = md5Hex("soulsync|$path")
+        fun saved() = cache?.read(key)?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
+        if (savedOnly) return saved() ?: throw SoulSyncException("Nothing saved yet")
+        return try {
+            getJson(path).also { body -> runCatching { cache?.write(key, body.toString()) } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            saved()?.also { fallbacks++ } ?: throw e
+        }
+    }
 
     internal suspend fun postJson(path: String, body: JsonObject) = read(
         http.post(base + path) {

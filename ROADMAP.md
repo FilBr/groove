@@ -138,6 +138,8 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Idle devices in the background used to stop polling entirely; they now look every 60 s, so one that starts playing elsewhere shows up (Android may still freeze a cached app; then it shows on open)
 - [x] Mac: found why AVPlayer missed the end of FLACs. Without `AVURLAssetPreferPreciseDurationAndTimingKey`, its FLAC seeks land seconds off while the clock shows the requested time, so after any seek (including resuming a session or a Continuity handoff) a song either ended early, cutting off its end, or seeked past the end and ran on in silence. Reproduced with local files and a local HTTP server, both before and after the fix. Assets now open with precise timing; durations are exact too, e.g. 218.0 s instead of 218.08 s. The watchdog stays as a safety net and logs when it fires
 - [x] **Check (Mac):** seek near the end of a FLAC (also one that isn't cached yet): it plays to the real end and moves on with no gap; long seeks in a song that's still streaming may buffer briefly
+- [x] Settings sync between devices (`core/.../sync/SettingsSync.kt`): Settings → Sync between devices → "Add a device" shows a 6-digit code; the new device enters it (Settings → Join with a code, or "Set up from another device" on the sign-in screen) and gets the Navidrome sign-in, local server address, home Wi-Fi list, SoulSync / Home Assistant / Spotify / YouTube settings, hidden speakers and version skip/dim settings. Devices find each other on the LAN (UDP broadcast, port 47823) and swap changes over TCP whenever they're together, newest change per setting wins, deletions included. Encrypted end to end (pairing: ECDH P-256 + PBKDF2 of the code, one guess per code; afterwards AES-GCM with a shared group key); nothing stored off the devices. Sign-in is only handed over at setup, never synced afterwards (so signing out on one device doesn't sign out the others). Appearance and layout stay per device. "Stop syncing" removes it. Tested between two instances on JVM and macOS native
+- [ ] **Check:** pair the Mac and the phone (and the Windows PC; Windows may ask to allow Groove through the firewall); change a key on one and see it on the other within ~2 min of both being open on the home Wi-Fi
 - [ ] *(Optional, deferred — revisit in a few days)* Hub as a sidecar next to Navidrome for instant control (only if polling feels too slow)
 - [ ] *(Optional, deferred)* Hub: deploy Dockerfile + compose behind Pangolin (needs approval before deploy)
 
@@ -208,6 +210,8 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Android Search tab: from another tab an empty search opens with the keyboard; from a page opened in search it goes back to the results without the keyboard; on the results, tapping Search again clears the search, opens the keyboard and shows the history
 - [x] Mac: Back while the search field was focused left the cursor in it; Back now behaves like Esc
 - [x] Mac search works like Spotify's: clicking into the field opens a dropdown (recent searches before typing, the top artists, songs, albums and playlists while typing, arrow keys to move); Enter or "Show all results" opens the full results page; opening something from it keeps the results behind, so Back returns to them; Esc or a click outside closes the dropdown. On the results page itself, typing updates the page live and the dropdown only shows recent searches (empty field)
+- [x] Mac: reopening the window after closing it (music still playing) focused the search field and opened its dropdown; focus macOS gives the field within 1 s of the window becoming key is now dropped unless it came from a click or typing
+- [ ] **Check (Mac):** close the window while music plays, click the Dock icon: search isn't selected; clicking the field still opens the dropdown
 - [x] **Verified:** search history on Android and Mac: open an artist, play a song, reopen from the list, remove one, clear; the same list shows on the other device after opening search there
 - [x] **Verified:** Android Search tab taps (Home → Search → artist → Search → Search) and the Mac dropdown (type, arrows, Enter, Back, Esc, click outside)
 - [x] Shuffle / repeat (Spotify-style: current song stays, the rest is shuffled; turning it off restores the order; repeat off/all/one; saved across launches; follows the session across devices and works as a remote control; Mac menu ⌃⌘S / ⌃⌘R)
@@ -221,6 +225,11 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Pages reload when downloads finish (now, +15 s, +45 s, +2 min); Cmd+R refreshes any page
 - [x] "Awaiting scan" label for finished downloads not yet in Navidrome; "Open in library" on SoulSync album pages
 - [x] Trigger a Navidrome scan when a SoulSync download completes (`startScan`, best effort: silently ignored without an admin user), then the library reloads as before
+- [x] SoulSync offline: mix list, each mix, Discover sections and Deezer playlists saved to disk (`ResponseCache`, now also on Android and Windows) and shown when SoulSync can't be reached; the last saved page shows at once on launch. A web page instead of JSON (Pangolin login) now says "SoulSync isn't reachable right now"
+- [x] Mix covers: SoulSync's copies of library covers load straight from Navidrome; other SoulSync/Deezer images kept on disk under an address-independent key (Mac, Android, Windows)
+- [x] Flow (the mix SoulSync builds on opening) has its own artwork instead of a placeholder
+- [x] Discover hidden (tab, sidebar) while SoulSync can't be reached and nothing is saved; tried again every 2 min and on network changes, so it comes back by itself
+- [ ] **Check:** with SoulSync unreachable, Discover, a Daily Mix and its covers still show; Flow artwork; with nothing saved, Discover is hidden and returns when SoulSync answers
 
 ### Other
 
@@ -228,7 +237,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] "Open in YouTube Music" for songs and albums not in the library (Discover, missing tracks, SoulSync search results and releases)
 - [x] **Verified:** Mac: right-click a song → Share → Copy Link, paste it (should be a song.link page for the right song); right-click a missing track / Discover song → Open in YouTube Music
 - [x] **Verified:** Android: long-press a song → Share → song.link opens the share sheet; long-press a song not in the library → Open in YouTube Music
-- [ ] Share: Spotify and YouTube Music links are searches, not the song itself. song.link's public API is gone (401 PUBLIC_API_ACCESS_DEPRECATED), so direct links need another source. Plan: YouTube Music via the official YouTube Data API v3 (search, user-supplied API key in Settings, removable); Spotify via its Web API only if the user wants it
+- [x] Share: direct Spotify and YouTube Music links (song/album pages instead of searches) with the user's own keys under Settings → Integrations (Spotify client ID + secret via the Web API, ISRC first; YouTube Data API v3 key, "Artist - Topic" uploads and OLAK5uy_ album playlists preferred); ⓘ button explains where to create the keys; removable; falls back to search links; looked-up links cached for the session
 - [x] Android launch screen: the glowing disc on Groove's dark background instead of the square icon on grey; it swells and fades into the app (`splash_disc.png` from `icons/make.sh`)
 - [ ] **Check:** open the Android app from fully closed and look at the launch screen
 - [x] Android Now Playing: lyrics under the title as plain text, no card: the line being sung in full and white, the next one in full, dimmed, in the same serif (or the first lines of plain lyrics); tap opens the full lyrics page
@@ -251,6 +260,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
   - [ ] Crossfade between songs (not started; gapless already works on Android through media3)
 - [x] Windows: replace vlcj with a bundled libmpv engine (`libmpv-2.dll` in the installer, small JNA binding) so VLC needn't be installed; gapless via mpv's playlist prefetch
 - [x] Windows: trim the installer with a ProGuard release build (app jars 105 → 54 MB)
+- [x] Mac: browser-style history: ⌘[ / ⌘] (and the back arrow) step through sidebar sections, search results and pages
 - [x] Multi-disc albums: "Disc N" headers (with OpenSubsonic disc titles) on library album pages and SoulSync release pages (Android, Mac, Windows)
 - [ ] Windows: ReplayGain toggle (mpv `replaygain=track|album`)
 - [ ] **Check:** 0.1.1 msi on the Windows PC without VLC: plays, seeks, gapless album, next/prev, quit
@@ -267,6 +277,8 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Bug: Android doesn't connect on mobile data (29 Nov). Not Groove: CrowdSec on the Pangolin VPS banned the phone's mobile IP. blocklist-import couldn't read existing decisions (stray `"` in the compose `CROWDSEC_LAPI_KEY` line), so it re-added ~137k IPs every run; the 2.4 GB DB made bouncer lookups time out → 403s → ban scenarios. Fixed: duplicates deleted, WAL on, 5h duration, importer key fixed (dedup works)
   - [ ] **Check:** each new setting on the phone and the Mac, and that Reset (or picking the default) puts it back
 - [x] Lyrics centred: Android Now Playing preview and full lyrics page; Mac lyrics view (synced and plain) and the player bar preview
+- [x] Player bar lyrics preview like Android's: current and next line centred, never cut off (both lines when they fit, else the current one alone, shrunk if needed). Mac bar updated; Windows bar now has one too (Settings → Now Playing → Lyrics under the title), tap opens lyrics
+- [ ] **Check:** bar lyrics preview with long lines on Mac and Windows
 - [x] Android Now Playing: waveform seek bar (Symfonium-style). Worked out on the phone from a 64 kbps MP3 copy from Navidrome (or the downloaded file), 200 slices cached in `cacheDir/waveforms`; plain bar until it's ready. Settings → Appearance → Seek bar: Waveform / Plain (on by default)
 - [x] Android Now Playing: album name opens the album
 - [x] Several credited artists: tapping the artist (Android Now Playing, "Go to artists" in the song menu) asks which one; the Mac player bar's artist opens a small chooser. Mac track lists already link each artist separately

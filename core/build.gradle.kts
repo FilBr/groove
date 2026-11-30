@@ -32,6 +32,8 @@ kotlin {
             implementation(libs.ktor.client.core)
             implementation(libs.ktor.network)
             implementation(libs.ktor.client.websockets)
+            implementation(libs.cryptography.core)
+            implementation(libs.cryptography.provider.optimal)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

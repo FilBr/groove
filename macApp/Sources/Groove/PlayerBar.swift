@@ -157,7 +157,7 @@ private struct ArtistLink: View {
     }
 }
 
-/// Lyrics that scroll line by line like a teleprompter; clicking grows it into the lyrics card.
+/// The current lyric line and the next, centred and never cut off; clicking grows it into the lyrics card.
 private struct LyricPreview: View {
     @Environment(AppModel.self) private var model
     @Binding var showLyrics: Bool
@@ -187,12 +187,12 @@ private struct LyricPreview: View {
                         Text(text)
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.white.opacity(0.4))
-                            .frame(maxHeight: .infinity)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     case .lines(let current, let lines):
                         scroller(current: current, lines: lines)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .padding(.leading, 10)
             .padding(.trailing, 12)
@@ -213,27 +213,36 @@ private struct LyricPreview: View {
     }
 
     private func scroller(current: Int, lines: [Line]) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ForEach(lines, id: \.self) { line in
-                let active = line.id == current
-                Text(line.text)
-                    .font(.display(16, weight: .semibold))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(.white.opacity(active ? (hover ? 1 : 0.94) : 0.38))
-                    .scaleEffect(active ? 1 : 0.84, anchor: .topLeading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .transition(.asymmetric(
-                        insertion: .opacity,
-                        removal: .move(edge: .top).combined(with: .opacity)
-                    ))
+        let now = lines.first?.text ?? ""
+        let next = lines.dropFirst().first?.text
+        return ZStack {
+            // Both lines in full when they fit, else the current one alone, shrunk if it has to be.
+            ViewThatFits(in: .vertical) {
+                VStack(spacing: 3) {
+                    line(now, active: true).fixedSize(horizontal: false, vertical: true)
+                    if let next { line(next, active: false).fixedSize(horizontal: false, vertical: true) }
+                }
+                line(now, active: true).fixedSize(horizontal: false, vertical: true)
+                line(now, active: true).minimumScaleFactor(0.5)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .id(current)
+            .transition(.asymmetric(
+                insertion: .opacity.combined(with: .offset(y: 12)),
+                removal: .opacity.combined(with: .offset(y: -12))
+            ))
         }
-        .padding(.top, 8)
-        .frame(height: 56, alignment: .top)
-        .animation(.smooth(duration: 0.55), value: current)
+        .frame(height: 56)
+        .animation(.smooth(duration: 0.45), value: current)
         .clipped()
-        .mask(LinearGradient(stops: [.init(color: .black, location: 0.78), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+    }
+
+    private func line(_ text: String, active: Bool) -> some View {
+        Text(text)
+            .font(.display(15, weight: .semibold))
+            .multilineTextAlignment(.center)
+            .foregroundStyle(.white.opacity(active ? (hover ? 1 : 0.94) : 0.38))
+            .frame(maxWidth: .infinity)
     }
 
     private var content: Content {

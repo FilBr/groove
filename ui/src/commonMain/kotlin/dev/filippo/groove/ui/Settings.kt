@@ -36,6 +36,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Check
@@ -56,6 +59,9 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.runtime.key
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.SwitchDefaults
@@ -174,15 +180,26 @@ fun LoginScreen(app: AppState) {
                     }
                 }
             }
+            var fromDevice by remember { mutableStateOf(false) }
+            if (fromDevice) Column(Modifier.glassCard(radius = 22.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("On a device that's already set up, open Settings → Sync between devices → Add a device, then enter the code it shows. Both need to be on the same network.", style = body(13.sp, color = Ink.secondary))
+                JoinWithCode { fromDevice = false }
+            } else OutlineButton("Set up from another device", Icons.Default.Devices, Modifier.fillMaxWidth()) { fromDevice = true }
         }
     }
 }
 
 @Composable
-internal fun SettingsCard(title: String, subtitle: String?, content: @Composable () -> Unit) {
+internal fun SettingsCard(title: String, subtitle: String?, info: (() -> Unit)? = null, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().glassCard(radius = 22.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column {
-            Text(title, style = display(20.sp, FontWeight.Black))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = display(20.sp, FontWeight.Black))
+                if (info != null) Icon(
+                    Icons.Outlined.Info, "Where to get the keys",
+                    Modifier.clip(CircleShape).tap(onClick = info).padding(4.dp).size(22.dp), tint = Ink.secondary,
+                )
+            }
             if (subtitle != null) Text(subtitle, Modifier.padding(top = 4.dp), style = body(13.sp, color = Ink.secondary))
         }
         content()
@@ -207,6 +224,7 @@ enum class SettingsSection(val title: String, val group: String?, val icon: Imag
     Speakers("Speakers", "Connections", Icons.Default.Speaker),
     Devices("Groove Connect", "Connections", Icons.Default.Devices),
     Integrations("Integrations", "Connections", Icons.Default.Extension),
+    Sync("Sync between devices", "Connections", Icons.Default.Sync),
 }
 
 /** Settings menu: the account on top, then the other sections in groups, each opening its own page. */
@@ -222,6 +240,7 @@ fun SettingsScreen() {
     val speakers by core.cast.targets.collectAsState()
     val soulSync by core.soulSync.collectAsState()
     val downloads by core.downloads.state.collectAsState()
+    val sync by core.sync.state.collectAsState()
     val pad = LocalPagePadding.current
     fun summary(section: SettingsSection): String = when (section) {
         SettingsSection.Account -> ""
@@ -248,7 +267,10 @@ fun SettingsScreen() {
         SettingsSection.Integrations -> listOfNotNull(
             "SoulSync".takeIf { soulSync != null },
             "Home Assistant".takeIf { core.cast.homeAssistant.configured },
-        ).let { if (it.isEmpty()) "SoulSync, Home Assistant" else it.joinToString(" · ") + " connected" }
+            "Spotify".takeIf { core.spotifyConfigured },
+            "YouTube".takeIf { core.youTubeConfigured },
+        ).let { if (it.isEmpty()) "SoulSync, Home Assistant, Spotify, YouTube" else it.joinToString(" · ") + " connected" }
+        SettingsSection.Sync -> if (sync.paired) "With " + sync.peers.joinToString(", ") { it.name }.ifEmpty { "your other devices" } else "Off"
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { PageHeader("Preferences", "Settings", Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp, bottom = 8.dp)) }
@@ -320,9 +342,11 @@ fun SettingsPageScreen(section: SettingsSection) {
             SettingsSection.Layout -> listOf({ TabsCard() }, { HomeSectionsCard() }, { LibraryDefaultsCard() })
             SettingsSection.Speakers -> listOf({ SpeakersFoundCard() })
             SettingsSection.Devices -> listOf({ DevicesCard() })
-            SettingsSection.Integrations -> listOf({ SoulSyncCard() }, { HomeAssistantCard() })
+            SettingsSection.Integrations -> listOf({ SoulSyncCard() }, { HomeAssistantCard() }, { SpotifyCard() }, { YouTubeCard() })
+            SettingsSection.Sync -> listOf({ SyncCard() })
         }
-        cards.forEach { card -> item { Box(Modifier.padding(horizontal = Metrics.page)) { card() } } }
+        // Rebuilt when another device changes a synced setting, so fields show the new values.
+        cards.forEach { card -> item { val rev by LocalApp.current.core.syncRevision.collectAsState(); key(rev) { Box(Modifier.padding(horizontal = Metrics.page)) { card() } } } }
     }
 }
 
@@ -424,6 +448,88 @@ private fun HomeAssistantCard() {
             { core.cast.homeAssistant.localUrl }, { core.cast.saveHomeAssistantLocal(it) }, { core.cast.testHomeAssistantLocal(it) },
         )
     }
+}
+
+/** Steps for creating a service's keys, with a button to its developer console. */
+@Composable
+private fun KeyHelp(title: String, steps: String, link: String, url: String, onDismiss: () -> Unit) {
+    val uri = LocalUriHandler.current
+    ChoiceDialog(
+        title, steps, onDismiss,
+        Choice("Close", null) {},
+        Choice(link, Icons.AutoMirrored.Filled.OpenInNew, primary = true) { runCatching { uri.openUri(url) } },
+    )
+}
+
+@Composable
+private fun SpotifyCard() {
+    val core = LocalApp.current.core
+    val id = remember { TextFieldState(core.spotifyClientId) }
+    val secret = remember { TextFieldState(core.spotifyClientSecret) }
+    var saved by remember { mutableStateOf(core.spotifyConfigured) }
+    var status by remember { mutableStateOf(if (core.spotifyConfigured) "Connected" else null) }
+    var help by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    SettingsCard("Spotify", "Share and open songs and albums as their own Spotify page instead of a Spotify search.", info = { help = true }) {
+        GlassField("Client ID", id)
+        GlassField("Client secret", secret, secret = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccentButton("Test & save", Icons.Default.Check, enabled = id.text.isNotBlank() && secret.text.isNotBlank()) {
+                status = "Testing…"
+                scope.launch {
+                    status = runCatching {
+                        core.testSpotify(id.text.toString(), secret.text.toString())
+                        core.saveSpotify(id.text.toString(), secret.text.toString())
+                        saved = true
+                        "Connected"
+                    }.getOrElse { it.message ?: "Failed" }
+                }
+            }
+            if (saved) OutlineButton("Remove", null) {
+                core.saveSpotify("", "")
+                id.clearText()
+                secret.clearText()
+                saved = false
+                status = "Spotify removed"
+            }
+        }
+        status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
+    }
+    if (help) KeyHelp("Spotify keys", SPOTIFY_STEPS, "Open dashboard", SPOTIFY_DASHBOARD) { help = false }
+}
+
+@Composable
+private fun YouTubeCard() {
+    val core = LocalApp.current.core
+    val key = remember { TextFieldState(core.youTubeApiKey) }
+    var saved by remember { mutableStateOf(core.youTubeConfigured) }
+    var status by remember { mutableStateOf(if (core.youTubeConfigured) "Connected" else null) }
+    var help by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    SettingsCard("YouTube Music", "Share and open songs and albums as their own YouTube Music page instead of a search.", info = { help = true }) {
+        GlassField("API key", key, secret = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AccentButton("Test & save", Icons.Default.Check, enabled = key.text.isNotBlank()) {
+                status = "Testing…"
+                scope.launch {
+                    status = runCatching {
+                        core.testYouTube(key.text.toString())
+                        core.saveYouTube(key.text.toString())
+                        saved = true
+                        "Connected"
+                    }.getOrElse { it.message ?: "Failed" }
+                }
+            }
+            if (saved) OutlineButton("Remove", null) {
+                core.saveYouTube("")
+                key.clearText()
+                saved = false
+                status = "YouTube removed"
+            }
+        }
+        status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
+    }
+    if (help) KeyHelp("YouTube API key", YOUTUBE_STEPS, "Open Google Cloud", YOUTUBE_CONSOLE) { help = false }
 }
 
 @Composable
@@ -577,6 +683,85 @@ private fun DevicesCard() {
 }
 
 @Composable
+private fun SyncCard() {
+    val core = LocalApp.current.core
+    val state by core.sync.state.collectAsState()
+    var joining by remember { mutableStateOf(false) }
+    var confirmLeave by remember { mutableStateOf(false) }
+    SettingsCard(
+        "Sync between devices",
+        "Keeps the server sign-in, home addresses, integration keys, hidden speakers and version settings the same on all your devices. They swap changes whenever they're on the same network; nothing is stored anywhere else. Appearance and layout stay per device.",
+    ) {
+        if (state.paired) {
+            StatusLine(true, if (state.peers.isEmpty()) "On" else "Synced with " + state.peers.joinToString(", ") { it.name })
+            state.peers.forEach { Text("${it.name} · last synced ${ago(it.lastSyncMs)}", style = body(13.sp, color = Ink.secondary)) }
+        }
+        val code = state.code
+        if (code != null) {
+            Text(code.chunked(3).joinToString(" "), style = display(40.sp, FontWeight.Black))
+            Text("Enter this code on the other device, under Settings → Sync between devices → Join, or with Set up from another device when signing in. It works for 5 minutes, on the same network.", style = body(13.sp, color = Ink.secondary))
+        }
+        state.message?.let { Text(it, style = body(13.sp, FontWeight.Medium, Ink.secondary)) }
+        if (joining) JoinWithCode { joining = false }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (code != null) OutlineButton("Cancel", null) { core.sync.stopPairing() }
+            else if (!joining) {
+                AccentButton("Add a device", Icons.Default.Add) { core.sync.startPairing() }
+                OutlineButton("Join with a code", null) { joining = true }
+            }
+        }
+        if (state.paired && code == null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlineButton("Sync now", Icons.Default.Refresh) { core.sync.syncNow() }
+            OutlineButton("Stop syncing", null) { confirmLeave = true }
+        }
+    }
+    if (confirmLeave) ChoiceDialog(
+        "Stop syncing?", "This device keeps its current settings but stops swapping changes with your other devices.", { confirmLeave = false },
+        Choice("Cancel", null) {},
+        Choice("Stop syncing", null, primary = true) { core.sync.leave() },
+    )
+}
+
+/** Code field for joining another device's sync; signs in too when used from the login screen. */
+@Composable
+internal fun JoinWithCode(onDone: () -> Unit) {
+    val core = LocalApp.current.core
+    val code = rememberTextFieldState()
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    GlassField("Code shown on the other device", code, placeholder = "123 456", keyboard = KeyboardType.Number)
+    status?.let { Text(it, style = body(13.sp, color = Color(0xFFFF8A80))) }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        AccentButton(if (busy) "Joining…" else "Join", Icons.Default.Check, enabled = !busy && code.text.count { it.isDigit() } == 6) {
+            busy = true
+            status = null
+            scope.launch {
+                try {
+                    core.setUpFromDevice(code.text.toString())
+                    onDone()
+                } catch (e: Exception) {
+                    status = e.message ?: "Couldn't join"
+                } finally {
+                    busy = false
+                }
+            }
+        }
+        OutlineButton("Cancel", null, enabled = !busy) { onDone() }
+    }
+}
+
+private fun ago(ms: Long): String {
+    val minutes = (kotlin.time.Clock.System.now().toEpochMilliseconds() - ms) / 60_000
+    return when {
+        minutes < 1 -> "just now"
+        minutes < 60 -> "$minutes min ago"
+        minutes < 48 * 60 -> "${minutes / 60} h ago"
+        else -> "${minutes / (24 * 60)} days ago"
+    }
+}
+
+@Composable
 private fun SoulSyncCard() {
     val app = LocalApp.current
     val core = app.core
@@ -616,6 +801,16 @@ private fun SoulSyncCard() {
         )
     }
 }
+
+private const val SPOTIFY_DASHBOARD = "https://developer.spotify.com/dashboard"
+private const val SPOTIFY_STEPS = """1. Open the Spotify developer dashboard and log in. Your account needs Spotify Premium.
+2. Create an app with any name and description. Enter http://127.0.0.1:8888/callback as the redirect URI (Groove doesn't use it) and tick Web API.
+3. In the app's Settings, copy the Client ID, then View client secret and copy that too."""
+private const val YOUTUBE_CONSOLE = "https://console.cloud.google.com/apis/library/youtube.googleapis.com"
+private const val YOUTUBE_STEPS = """1. Open Google Cloud, log in, and create a project if you don't have one.
+2. Enable the YouTube Data API v3.
+3. Go to APIs & Services → Credentials → Create credentials → API key, and copy it. You can restrict the key to the YouTube Data API v3.
+The free quota covers about 100 lookups a day; Groove remembers each one until you quit."""
 
 private const val GB = 1024L * 1024 * 1024
 private val CACHE_SIZES = listOf(0L, 1 * GB, 2 * GB, 5 * GB, 10 * GB, 20 * GB)

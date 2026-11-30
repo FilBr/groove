@@ -63,6 +63,12 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import dev.filippo.groove.share.SongLinkResolver
 import dev.filippo.groove.share.SongLinks
+import dev.filippo.groove.share.LinkCache
+import dev.filippo.groove.share.SpotifyApi
+import dev.filippo.groove.share.YouTubeApi
+import dev.filippo.groove.sync.LOGIN_KEYS
+import dev.filippo.groove.sync.SettingsSync
+import dev.filippo.groove.sync.SyncedStore
 
 /** A Navidrome instance remembered for the login form; headers are one `Name: value` per line. */
 data class SavedServer(val url: String, val username: String, val headers: String)
@@ -89,7 +95,7 @@ const val DEFAULT_SONG_CACHE = 2L * 1024 * 1024 * 1024
 
 @OptIn(ExperimentalUuidApi::class, ExperimentalCoroutinesApi::class)
 class GrooveCore(
-    private val store: KeyValueStore,
+    store: KeyValueStore,
     engine: AudioEngine,
     private val platform: String,
     private val defaultDeviceName: String,
@@ -98,6 +104,8 @@ class GrooveCore(
 ) {
     constructor(store: KeyValueStore, engine: AudioEngine, platform: String, defaultDeviceName: String, cache: ResponseCache?) :
         this(store, engine, platform, defaultDeviceName, MainScope(), cache)
+
+    private val store = SyncedStore(store)
 
     val http = HttpClient {
         install(WebSockets) { pingIntervalMillis = 20.seconds.inWholeMilliseconds }
@@ -359,6 +367,11 @@ class GrooveCore(
     val soulSyncUsingLocal: StateFlow<Boolean> = _soulSyncUsingLocal.asStateFlow()
     private var soulSyncCheck: Job? = null
 
+    private val _soulSyncUnavailable = MutableStateFlow(false)
+    /** SoulSync can't be reached and nothing from it is saved, so Discover has nothing to show. */
+    val soulSyncUnavailable: StateFlow<Boolean> = _soulSyncUnavailable.asStateFlow()
+    private var soulSyncProbe: Job? = null
+
     private val _soulSync = MutableStateFlow(loadSoulSync())
     /** Present when a SoulSync instance is configured: finds missing music and wishlists it. */
     val soulSync: StateFlow<SoulSyncClient?> = _soulSync.asStateFlow()
@@ -385,7 +398,10 @@ class GrooveCore(
             val reachable = local != null && withTimeoutOrNull(2_500) {
                 runCatching { SoulSyncClient(http, settings.copy(url = local)).check() }.isSuccess
             } == true
-            if (reachable == _soulSyncUsingLocal.value) return@launch
+            if (reachable == _soulSyncUsingLocal.value) {
+                if (_soulSyncUnavailable.value) _soulSync.value?.let { probeSoulSync(it) }
+                return@launch
+            }
             _soulSyncUsingLocal.value = reachable
             _soulSync.value = loadSoulSync()
         }
@@ -425,6 +441,66 @@ class GrooveCore(
 
     /** Spotify / YouTube Music search links, without any request (e.g. for songs not in the library). */
     fun searchLinks(title: String, artist: String): SongLinks = linkResolver.searchLinks(title, artist)
+
+    private val directLinks = LinkCache()
+
+    val spotifyClientId: String get() = store.read("spotifyClientId").orEmpty()
+    val spotifyClientSecret: String get() = store.read("spotifyClientSecret").orEmpty()
+    val spotifyConfigured: Boolean get() = spotifyClientId.isNotBlank() && spotifyClientSecret.isNotBlank()
+    private var spotifyApi: SpotifyApi? = null
+
+    val youTubeApiKey: String get() = store.read("youtubeApiKey").orEmpty()
+    val youTubeConfigured: Boolean get() = youTubeApiKey.isNotBlank()
+
+    /** Checks a Spotify app's client id and secret; throws with Spotify's reason when they don't work. */
+    @Throws(Exception::class)
+    suspend fun testSpotify(clientId: String, clientSecret: String) {
+        withTimeout(10_000) { SpotifyApi(http, clientId.trim(), clientSecret.trim()).check() }
+    }
+
+    /** Saves the Spotify app keys; empty values remove them. */
+    fun saveSpotify(clientId: String, clientSecret: String) {
+        store.write("spotifyClientId", clientId.trim().ifEmpty { null })
+        store.write("spotifyClientSecret", clientSecret.trim().ifEmpty { null })
+        spotifyApi = null
+        scope.launch { directLinks.clear() }
+    }
+
+    /** Checks a YouTube Data API key; throws with Google's reason when it doesn't work. */
+    @Throws(Exception::class)
+    suspend fun testYouTube(apiKey: String) {
+        withTimeout(10_000) { YouTubeApi(http, apiKey.trim()).check() }
+    }
+
+    /** Saves the YouTube Data API key; empty removes it. */
+    fun saveYouTube(apiKey: String) {
+        store.write("youtubeApiKey", apiKey.trim().ifEmpty { null })
+        scope.launch { directLinks.clear() }
+    }
+
+    /** The song's or album's Spotify page when the Spotify keys are set and it's found, else a Spotify search. */
+    @Throws(Exception::class)
+    suspend fun spotifyLink(title: String, artist: String, isrc: String?, album: Boolean): String {
+        val search = searchLinks(title, artist).spotify
+        if (_offlineOnly.value || !spotifyConfigured) return search
+        val api = spotifyApi ?: SpotifyApi(http, spotifyClientId, spotifyClientSecret).also { spotifyApi = it }
+        val key = "s|$album|$title|$artist|$isrc"
+        return runCatching {
+            withTimeout(8_000) { directLinks.get(key) { if (album) api.album(title, artist) else api.track(title, artist, isrc) } }
+        }.getOrNull() ?: search
+    }
+
+    /** The song's or album's YouTube Music page when the YouTube key is set and it's found, else a YouTube Music search. */
+    @Throws(Exception::class)
+    suspend fun youTubeMusicLink(title: String, artist: String, album: Boolean): String {
+        val search = searchLinks(title, artist).youtubeMusic
+        if (_offlineOnly.value || !youTubeConfigured) return search
+        val api = YouTubeApi(http, youTubeApiKey)
+        val key = "y|$album|$title|$artist"
+        return runCatching {
+            withTimeout(8_000) { directLinks.get(key) { if (album) api.album(title, artist) else api.track(title, artist) } }
+        }.getOrNull() ?: search
+    }
 
     /** Verifies a URL and key before saving them; returns the server version if reported. */
     @Throws(Exception::class)
@@ -475,13 +551,71 @@ class GrooveCore(
 
     private fun loadSoulSync(): SoulSyncClient? =
         soulSyncSettings.takeIf { it.configured }?.let { s ->
-            SoulSyncClient(http, if (_soulSyncUsingLocal.value && s.localUrl.isNotBlank()) s.copy(url = s.localUrl) else s)
+            SoulSyncClient(http, if (_soulSyncUsingLocal.value && s.localUrl.isNotBlank()) s.copy(url = s.localUrl) else s, cache)
+                .also { probeSoulSync(it) }
+        }.also { if (it == null) { soulSyncProbe?.cancel(); _soulSyncUnavailable.value = false } }
+
+    /** Loads the saved Discover page, or tries SoulSync until it answers when nothing is saved. */
+    private fun probeSoulSync(client: SoulSyncClient) {
+        soulSyncProbe?.cancel()
+        soulSyncProbe = scope.launch {
+            client.discovery.loadSaved()
+            while (client.discovery.cachedPage == null) {
+                val ok = runCatching { client.discovery.page(false) }.isSuccess
+                _soulSyncUnavailable.value = !ok
+                if (ok) return@launch
+                delay(120_000)
+            }
+            _soulSyncUnavailable.value = false
         }
+    }
 
     val deviceId: String = store.read("deviceId") ?: Uuid.random().toString().also { store.write("deviceId", it) }
 
     private val _hub = MutableStateFlow(loadHub())
     val hub: StateFlow<HubSettings> = _hub.asStateFlow()
+
+    /** Shares sign-in, integrations, hidden speakers and version settings with this user's other devices. */
+    val sync = SettingsSync(this.store, deviceId, { _hub.value.deviceName }, scope, { foregroundFlow.value }) { applySynced(it) }
+
+    private val _syncRevision = MutableStateFlow(0)
+    /** Bumps whenever another device changed a synced setting here, so open settings screens can reload. */
+    val syncRevision: StateFlow<Int> = _syncRevision.asStateFlow()
+
+    private fun applySynced(changed: Set<String>) {
+        if ("localServer" in changed) _localServer.value = store.read("localServer").orEmpty()
+        if ("homeWifi" in changed) _homeWifi.value = store.read("homeWifi")?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
+        if ("localServer" in changed || "homeWifi" in changed) {
+            if (_localServer.value.isBlank() && _usingLocal.value) saveLocalServer("") else probeLocal()
+        }
+        if (changed.any { it.startsWith("soulsync") }) {
+            _soulSync.value = loadSoulSync()
+            recheckSoulSync()
+        }
+        if (changed.any { it.startsWith("ha") }) cast.refresh()
+        if ("castHidden" in changed) cast.reloadHidden()
+        if (changed.any { it.startsWith("spotify") || it == "youtubeApiKey" }) {
+            spotifyApi = null
+            scope.launch { directLinks.clear() }
+        }
+        _syncRevision.value++
+    }
+
+    /** Sets this device up from another one showing a setup code: signs in and copies the shared settings. */
+    @Throws(Exception::class)
+    suspend fun setUpFromDevice(code: String) {
+        val login = sync.join(code)
+        if (_credentials.value != null || login["server"] == null) return
+        LOGIN_KEYS.forEach { store.write(it, login[it]) }
+        store.write("lastServer", login["server"])
+        store.write("lastUsername", login["username"])
+        store.write("lastHeaders", login["headers"])
+        val creds = loadCredentials() ?: return
+        _credentials.value = creds
+        client.first { it?.credentials == creds }
+        restartContinuity()
+        if (resuming) queueMemory.restore()
+    }
 
     private val _continuity = MutableStateFlow<Continuity?>(null)
     /** Present while signed in: through the hub when one is configured, otherwise through Navidrome. */

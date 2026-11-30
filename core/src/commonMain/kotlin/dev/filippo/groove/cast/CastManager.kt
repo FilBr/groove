@@ -49,6 +49,10 @@ class CastManager internal constructor(
     private fun hiddenEntries(): Map<String, String> = store.read("castHidden").orEmpty().lines()
         .filter { '\t' in it }.associate { it.substringBefore('\t') to it.substringAfter('\t') }
 
+    internal fun reloadHidden() {
+        _hidden.value = readHidden()
+    }
+
     fun setHidden(target: CastTarget, hidden: Boolean) {
         val entries = hiddenEntries().toMutableMap()
         if (hidden) entries[target.id] = target.name else entries.remove(target.id)

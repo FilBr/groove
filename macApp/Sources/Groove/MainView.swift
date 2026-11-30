@@ -1,6 +1,13 @@
 import GrooveCore
 import SwiftUI
 
+/// Where the main window is: a sidebar section, search results, and the pages opened on top.
+struct Place: Equatable {
+    var selection: SidebarItem
+    var searched: String?
+    var path: [Route]
+}
+
 enum SidebarItem: Hashable {
     case home, discover, albums, artists, playlists
     case playlist(String)
@@ -35,7 +42,12 @@ struct MainView: View {
     let client: SubsonicClient
     @State private var selection: SidebarItem = (StartPage(rawValue: UserDefaults.standard.string(forKey: UIKey.startPage) ?? "") ?? .home).item
     @AppStorage(UIKey.albumSort) private var albumSort = AlbumSort.alphabeticalByName.rawValue
-    @State private var path = NavigationPath()
+    @State private var path: [Route] = []
+    /// Browser-style history: places behind (⌘[) and ahead (⌘]), most recent last.
+    @State private var history: [Place] = []
+    @State private var forward: [Place] = []
+    /// The page stack as history last saw it; anything else pushed it (a NavigationLink).
+    @State private var knownPath: [Route] = []
     @State private var router = Router()
     @State private var query = ""
     private var playlists: [Playlist] { model.playlists }
@@ -110,7 +122,7 @@ struct MainView: View {
 
                 TopBar(
                     leadingInset: compactSidebar ? Self.toggleX + 26 + 8 - (16 + Sidebar.compactWidth) : 0,
-                    canGoBack: !path.isEmpty || searched != nil || dropdownOpen,
+                    canGoBack: !history.isEmpty || dropdownOpen,
                     back: back,
                     query: $query,
                     focus: $searchFocused,
@@ -120,6 +132,14 @@ struct MainView: View {
                 )
                 .opacity(showLyrics ? 0 : 1)
                 .allowsHitTesting(!showLyrics)
+                .background {
+                    Group {
+                        Button("Back") { back() }.keyboardShortcut("[", modifiers: .command)
+                        Button("Forward") { goForward() }.keyboardShortcut("]", modifiers: .command)
+                    }
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                }
 
                 if showsDropdown {
                     SearchDropdown(
@@ -178,8 +198,13 @@ struct MainView: View {
         }
         .overlay(alignment: .bottom) { ToastView().padding(.bottom, 120) }
         .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
-        .onChange(of: selection) { path = NavigationPath() }
-        .onChange(of: model.discoverEnabled) { if !model.discoverEnabled, selection == .discover { selection = .home } }
+        .onChange(of: path) {
+            guard path != knownPath else { return }
+            history.append(Place(selection: selection, searched: searched, path: knownPath))
+            forward = []
+            knownPath = path
+        }
+        .onChange(of: model.discoverShown) { if !model.discoverShown, selection == .discover { selection = .home; path = []; knownPath = [] } }
         .onReceive(NotificationCenter.default.publisher(for: .grooveBenchPage)) { note in
             switch note.object as? String {
             case "albums": select(.albums)
@@ -199,9 +224,16 @@ struct MainView: View {
             if searchFocused && !dropdownOpen && Date().timeIntervalSince(closedAt) > 0.3 { openDropdown() }
         }
         .onChange(of: searchFocused) {
-            // Skips the focus macOS may give the field when the window opens.
-            if searchFocused && Date().timeIntervalSince(appearedAt) > 1 && Date().timeIntervalSince(closedAt) > 0.3 { openDropdown() }
+            guard searchFocused else { return }
+            // macOS focuses the first text field when the window opens or reopens; only a click or typing should.
+            let event = NSApp.currentEvent?.type
+            if Date().timeIntervalSince(appearedAt) < 1 && event != .leftMouseDown && event != .keyDown {
+                searchFocused = false
+                return
+            }
+            if Date().timeIntervalSince(closedAt) > 0.3 { openDropdown() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in appearedAt = Date() }
         .animation(.easeOut(duration: 0.15), value: showsDropdown)
         .task(id: "\(client.credentials.serverUrl)|\(model.playlistsVersion)") {
             if model.playlists.isEmpty { model.playlists = client.cachedPlaylists() ?? [] }
@@ -213,18 +245,21 @@ struct MainView: View {
     }
 
     private func select(_ item: SidebarItem) {
-        searched = nil
         closeDropdown()
-        query = ""
         setLyrics(false)
-        if selection == item { path = NavigationPath() } else { selection = item }
+        go {
+            searched = nil
+            query = ""
+            selection = item
+            path = []
+        }
     }
 
     /// Pushes onto the current page, the results page included, so Back returns to it.
     private func open(_ route: Route) {
         setLyrics(false)
         closeDropdown()
-        path.append(route)
+        go { path.append(route) }
     }
 
     private func openDropdown() {
@@ -251,20 +286,49 @@ struct MainView: View {
     private func showAllResults() {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return }
-        searched = q
-        path = NavigationPath()
+        go {
+            searched = q
+            path = []
+        }
         closeDropdown()
     }
 
     private func back() {
         if dropdownOpen {
             closeDropdown()
-        } else if !path.isEmpty {
-            path.removeLast()
-        } else if searched != nil {
-            searched = nil
-            query = ""
+        } else if let previous = history.popLast() {
+            forward.append(here)
+            restore(previous)
         }
+    }
+
+    private func goForward() {
+        guard let next = forward.popLast() else { return }
+        history.append(here)
+        restore(next)
+    }
+
+    private var here: Place { Place(selection: selection, searched: searched, path: path) }
+
+    /// Applies a navigation and records where it came from, dropping anything ahead.
+    private func go(_ change: () -> Void) {
+        let before = here
+        change()
+        knownPath = path
+        guard here != before else { return }
+        history.append(before)
+        if history.count > 200 { history.removeFirst() }
+        forward = []
+    }
+
+    private func restore(_ place: Place) {
+        setLyrics(false)
+        closeDropdown()
+        selection = place.selection
+        searched = place.searched
+        query = place.searched ?? ""
+        path = place.path
+        knownPath = place.path
     }
 
     private func openArtist(of song: Song) {

@@ -108,7 +108,11 @@ class AppState(val core: GrooveCore) {
     val discoverEnabled: Boolean get() = soulSync != null && showMissing && !offline
 
     /** Tabs shown in the navigation; Discover needs SoulSync. */
-    val tabs: List<Tab> get() = prefs.tabs.filter { it != Tab.Discover || discoverEnabled }
+    var soulSyncUnavailable by mutableStateOf(core.soulSyncUnavailable.value)
+        private set
+    /** The Discover tab, hidden while SoulSync can't be reached and nothing is saved. */
+    val discoverShown: Boolean get() = discoverEnabled && !soulSyncUnavailable
+    val tabs: List<Tab> get() = prefs.tabs.filter { it != Tab.Discover || discoverShown }
 
     /** SoulSync's wishlist and downloads, refreshed while a SoulSync page is on screen. */
     var acquire by mutableStateOf<SoulSyncState?>(null)
@@ -122,7 +126,9 @@ class AppState(val core: GrooveCore) {
 
     init {
         core.scope.launch { core.soulSync.collect { soulSync = it; acquire = null; completedDownloads = null } }
+        core.scope.launch { core.soulSyncUnavailable.collect { soulSyncUnavailable = it } }
         core.scope.launch { core.downloads.state.collect { downloads = it } }
+        core.scope.launch { core.syncRevision.collect { showMissing = core.showMissing } }
         core.scope.launch {
             core.offline.collect { off ->
                 // Back online: pages showing saved copies load fresh.

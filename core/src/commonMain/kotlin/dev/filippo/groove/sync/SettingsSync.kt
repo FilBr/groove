@@ -1,0 +1,497 @@
+package dev.filippo.groove.sync
+
+import dev.filippo.groove.cast.lanAddresses
+import dev.filippo.groove.platform.KeyValueStore
+import dev.whyoleg.cryptography.BinarySize.Companion.bits
+import dev.whyoleg.cryptography.CryptographyProvider
+import dev.whyoleg.cryptography.algorithms.AES
+import dev.whyoleg.cryptography.algorithms.EC
+import dev.whyoleg.cryptography.algorithms.ECDH
+import dev.whyoleg.cryptography.algorithms.PBKDF2
+import dev.whyoleg.cryptography.algorithms.SHA256
+import dev.whyoleg.cryptography.random.CryptographyRandom
+import io.ktor.network.selector.SelectorManager
+import io.ktor.network.sockets.BoundDatagramSocket
+import io.ktor.network.sockets.Datagram
+import io.ktor.network.sockets.InetSocketAddress
+import io.ktor.network.sockets.ServerSocket
+import io.ktor.network.sockets.Socket
+import io.ktor.network.sockets.aSocket
+import io.ktor.network.sockets.openReadChannel
+import io.ktor.network.sockets.openWriteChannel
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.core.buildPacket
+import io.ktor.utils.io.core.writeText
+import io.ktor.utils.io.readLine
+import io.ktor.utils.io.writeStringUtf8
+import kotlin.io.encoding.Base64
+import kotlin.time.Clock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.readString
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+
+/** Settings shared by paired devices; appearance and layout stay per device. */
+internal val SYNCED_KEYS = listOf(
+    "localServer", "homeWifi",
+    "soulsyncUrl", "soulsyncKey", "soulsyncLocalUrl",
+    "haUrl", "haToken", "haLocalUrl",
+    "spotifyClientId", "spotifyClientSecret", "youtubeApiKey",
+    "castHidden",
+    "skippedVariants", "variantDisplay", "showMissing",
+)
+
+/** The Navidrome sign-in, handed over once when a new device is set up, never synced afterwards. */
+internal val LOGIN_KEYS = listOf("server", "username", "token", "salt", "headers")
+
+@Serializable
+internal data class Entry(val v: String? = null, val t: Long = 0)
+
+/** Stamps synced settings with the time they changed, so devices can keep the newest. */
+internal class SyncedStore(private val inner: KeyValueStore) : KeyValueStore {
+    var onChange: (() -> Unit)? = null
+
+    override fun read(key: String): String? = inner.read(key)
+
+    override fun write(key: String, value: String?) {
+        val changed = key in SYNCED_KEYS && inner.read(key) != value
+        inner.write(key, value)
+        if (changed) {
+            inner.write("sync.t.$key", Clock.System.now().toEpochMilliseconds().toString())
+            onChange?.invoke()
+        }
+    }
+
+    fun entries(): Map<String, Entry> =
+        SYNCED_KEYS.associateWith { Entry(inner.read(it), inner.read("sync.t.$it")?.toLongOrNull() ?: 0) }
+
+    /** Keeps the newer side of each setting; on a tie a value beats nothing, and [preferRemote] breaks the rest. Returns the keys whose value changed. */
+    fun merge(remote: Map<String, Entry>, preferRemote: Boolean = false): Set<String> {
+        val changed = mutableSetOf<String>()
+        for (key in SYNCED_KEYS) {
+            val theirs = remote[key] ?: continue
+            val mine = Entry(inner.read(key), inner.read("sync.t.$key")?.toLongOrNull() ?: 0)
+            val take = theirs.t > mine.t || (theirs.t == mine.t && theirs.v != null &&
+                (mine.v == null || (preferRemote && theirs.v != mine.v)))
+            if (!take) continue
+            if (theirs.v != mine.v) {
+                inner.write(key, theirs.v)
+                changed += key
+            }
+            inner.write("sync.t.$key", theirs.t.toString())
+        }
+        return changed
+    }
+}
+
+/** A device this one has synced settings with. */
+data class SyncPeer(val id: String, val name: String, val lastSyncMs: Long)
+
+/**
+ * [paired]: part of a sync group. [code]: the setup code shown while adding a device.
+ * [message]: the outcome of the last setup attempt, for the screen showing the code.
+ */
+data class SyncState(val paired: Boolean, val peers: List<SyncPeer>, val code: String?, val message: String?)
+
+@Serializable
+private data class Wire(
+    val t: String = "",
+    val pub: String? = null,
+    val box: String? = null,
+    val d: String? = null,
+    val n: String? = null,
+    val g: String? = null,
+    val p: Int? = null,
+    val err: String? = null,
+)
+
+@Serializable
+private data class Snapshot(val d: String, val n: String, val entries: Map<String, Entry>)
+
+@Serializable
+private data class Setup(val group: String, val d: String, val n: String, val entries: Map<String, Entry>, val login: Map<String, String> = emptyMap())
+
+@Serializable
+private data class StoredPeer(val id: String, val name: String, val last: Long)
+
+/**
+ * Keeps credentials and shared settings in step between this user's devices on the home network.
+ * A new device joins with a 6-digit code shown on one already set up; afterwards devices that see each
+ * other on the LAN swap changes, newest wins. Everything on the wire is encrypted; nothing leaves the LAN.
+ */
+class SettingsSync internal constructor(
+    private val store: SyncedStore,
+    private val deviceId: String,
+    private val deviceName: () -> String,
+    private val scope: CoroutineScope,
+    private val foreground: () -> Boolean,
+    private val applied: (Set<String>) -> Unit,
+) {
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+
+    private val _state = MutableStateFlow(SyncState(store.read(GROUP) != null, readPeers(), null, null))
+    val state: StateFlow<SyncState> = _state.asStateFlow()
+
+    private val lock = Mutex()
+    private var selector: SelectorManager? = null
+    private var udp: BoundDatagramSocket? = null
+    private var tcp: ServerSocket? = null
+    private val tcpPort get() = (tcp?.localAddress as? InetSocketAddress)?.port ?: PORT
+    private var hosting: Hosting? = null
+    private var pushJob: Job? = null
+    private val syncing = mutableSetOf<String>()
+
+    private class Hosting(val code: String, val expires: Long)
+
+    init {
+        store.onChange = { changed() }
+        scope.launch {
+            delay(2_000)
+            while (true) {
+                if (_state.value.paired && foreground()) hello()
+                delay(HELLO_EVERY_MS)
+            }
+        }
+    }
+
+    /** Shows a setup code for a new device for a few minutes. */
+    fun startPairing() {
+        hosting = Hosting(newCode(), now() + PAIRING_MS)
+        _state.value = _state.value.copy(code = hosting!!.code, message = null)
+        scope.launch {
+            ensureSockets()
+            val mine = hosting
+            delay(PAIRING_MS)
+            if (hosting === mine) stopPairing()
+        }
+    }
+
+    fun stopPairing() {
+        hosting = null
+        _state.value = _state.value.copy(code = null)
+    }
+
+    /** Stops syncing on this device; others keep their copies. */
+    fun leave() {
+        store.write(GROUP, null)
+        store.write(PEERS, null)
+        _state.value = SyncState(false, emptyList(), null, null)
+        closeSockets()
+    }
+
+    /** Looks for paired devices on the network right away. */
+    fun syncNow() {
+        if (_state.value.paired) scope.launch { hello() }
+    }
+
+    internal fun changed() {
+        if (!_state.value.paired) return
+        pushJob?.cancel()
+        pushJob = scope.launch { delay(2_000); hello() }
+    }
+
+    /** Joins using the code shown on another device; returns the sign-in it handed over, if any. */
+    internal suspend fun join(code: String): Map<String, String> {
+        val clean = code.filter { it.isDigit() }
+        require(clean.length == CODE_LENGTH) { "Enter the $CODE_LENGTH-digit code" }
+        val hosts = findHosts()
+        if (hosts.isEmpty()) error("No device showing a code was found. Both devices need to be on the same network.")
+        var last: Throwable? = null
+        for ((host, port) in hosts) {
+            val result = runCatching { pairWith(host, port, clean) }
+            result.getOrNull()?.let { return it }
+            last = result.exceptionOrNull()
+            if (last is WrongCode) break
+        }
+        throw last ?: IllegalStateException("Couldn't reach the other device")
+    }
+
+    private class WrongCode : Exception("Wrong code. The other device now shows a new one.")
+
+    private suspend fun pairWith(host: String, port: Int, code: String): Map<String, String> = talk(host, port) { input, output ->
+        val keys = Crypto.keyPair()
+        val mine = Crypto.publicBytes(keys)
+        output.send(Wire("pair", pub = mine.b64(), d = deviceId, n = deviceName()))
+        val reply = input.receive(10_000)
+        reply.err?.let { error(it) }
+        val theirs = reply.pub?.unb64() ?: error("The other device didn't answer")
+        val key = Crypto.pairKey(keys, theirs, code, theirs, mine)
+        output.send(Wire("proof", box = Crypto.seal(key, PROOF).b64()))
+        val answer = input.receive(30_000)
+        if (answer.err == "code") throw WrongCode()
+        answer.err?.let { error(it) }
+        val setup = json.decodeFromString(Setup.serializer(), Crypto.open(key, answer.box!!.unb64()).decodeToString())
+        store.write(GROUP, setup.group)
+        val changed = store.merge(setup.entries, preferRemote = true)
+        remember(setup.d, setup.n)
+        _state.value = _state.value.copy(paired = true)
+        ensureSockets()
+        applied(changed)
+        setup.login
+    }
+
+    private suspend fun hostPair(first: Wire, input: ByteReadChannel, output: ByteWriteChannel) {
+        val pairing = hosting?.takeIf { it.expires > now() } ?: return output.send(Wire(err = "The code has expired"))
+        val theirs = first.pub?.unb64() ?: return
+        val keys = Crypto.keyPair()
+        val mine = Crypto.publicBytes(keys)
+        output.send(Wire(pub = mine.b64()))
+        val key = Crypto.pairKey(keys, theirs, pairing.code, mine, theirs)
+        val proof = input.receive(30_000)
+        val ok = runCatching { Crypto.open(key, proof.box!!.unb64()).contentEquals(PROOF) }.getOrDefault(false)
+        if (!ok) {
+            // One guess per code, so it can't be worked out by trying them all.
+            if (hosting === pairing) {
+                hosting = Hosting(newCode(), now() + PAIRING_MS)
+                _state.value = _state.value.copy(code = hosting!!.code, message = "Wrong code entered. Use the new one.")
+            }
+            return output.send(Wire(err = "code"))
+        }
+        val group = store.read(GROUP) ?: Crypto.random(32).b64().also { store.write(GROUP, it) }
+        val login = LOGIN_KEYS.mapNotNull { k -> store.read(k)?.let { k to it } }.toMap()
+        val setup = Setup(group, deviceId, deviceName(), store.entries(), login)
+        output.send(Wire(box = Crypto.seal(key, json.encodeToString(Setup.serializer(), setup).encodeToByteArray()).b64()))
+        val name = first.n ?: "Device"
+        remember(first.d ?: return, name)
+        hosting = null
+        _state.value = _state.value.copy(paired = true, code = null, message = "$name is set up")
+    }
+
+    private suspend fun syncWith(host: String, port: Int) {
+        val group = store.read(GROUP)?.unb64() ?: return
+        if (!lock.withLock { syncing.add(host) }) return
+        try {
+            talk(host, port) { input, output ->
+                output.send(Wire("sync", g = Crypto.groupId(group), box = sealSnapshot(group)))
+                val reply = input.receive(10_000)
+                val theirs = json.decodeFromString(Snapshot.serializer(), Crypto.open(group, reply.box!!.unb64()).decodeToString())
+                adopt(theirs)
+            }
+        } catch (e: Exception) {
+            println("GrooveSync with $host failed: ${e.message}")
+        } finally {
+            lock.withLock { syncing.remove(host) }
+        }
+    }
+
+    private suspend fun answerSync(first: Wire, output: ByteWriteChannel) {
+        val group = store.read(GROUP)?.unb64() ?: return
+        if (first.g != Crypto.groupId(group)) return
+        val theirs = json.decodeFromString(Snapshot.serializer(), Crypto.open(group, first.box!!.unb64()).decodeToString())
+        adopt(theirs)
+        output.send(Wire(box = sealSnapshot(group)))
+    }
+
+    private suspend fun sealSnapshot(group: ByteArray): String =
+        Crypto.seal(group, json.encodeToString(Snapshot.serializer(), Snapshot(deviceId, deviceName(), store.entries())).encodeToByteArray()).b64()
+
+    private fun adopt(theirs: Snapshot) {
+        val changed = store.merge(theirs.entries)
+        remember(theirs.d, theirs.n)
+        if (changed.isNotEmpty()) applied(changed)
+    }
+
+    private suspend fun hello() {
+        val group = store.read(GROUP)?.unb64() ?: return
+        ensureSockets()
+        val message = Wire("hello", g = Crypto.groupId(group), d = deviceId, p = tcpPort)
+        if (udp != null) return broadcast(message)
+        // Another app holds the port: say hello from a spare one; peers answer over TCP anyway.
+        val sel = SelectorManager(Dispatchers.Default)
+        runCatching {
+            val socket = aSocket(sel).udp().bind(InetSocketAddress("0.0.0.0", 0)) { broadcast = true }
+            broadcast(message, socket)
+            socket.close()
+        }
+        sel.close()
+    }
+
+    private suspend fun broadcast(message: Wire, socket: BoundDatagramSocket? = udp) {
+        val sock = socket ?: return
+        val text = json.encodeToString(Wire.serializer(), message)
+        for (address in broadcastAddresses()) {
+            runCatching { sock.send(Datagram(buildPacket { writeText(text) }, InetSocketAddress(address, PORT))) }
+        }
+    }
+
+    private fun broadcastAddresses(): List<String> {
+        val subnets = runCatching { lanAddresses() }.getOrDefault(emptyList())
+            .filter { it.prefix in 8..30 }
+            .map { (it.address or (-1 ushr it.prefix)).dotted() }
+        return (subnets + "255.255.255.255").distinct()
+    }
+
+    /** Asks the network for devices showing a setup code. */
+    private suspend fun findHosts(): List<Pair<String, Int>> {
+        val sel = SelectorManager(Dispatchers.Default)
+        val socket = aSocket(sel).udp().bind(InetSocketAddress("0.0.0.0", 0)) { broadcast = true }
+        try {
+            val found = mutableListOf<Pair<String, Int>>()
+            withTimeoutOrNull(3_000) {
+                launch { repeat(3) { broadcast(Wire("pair?"), socket); delay(700) } }
+                while (true) {
+                    val datagram = socket.receive()
+                    val wire = runCatching { json.decodeFromString(Wire.serializer(), datagram.packet.readString()) }.getOrNull()
+                    val from = datagram.address as? InetSocketAddress
+                    if (wire?.t == "pairing" && from != null) {
+                        val host = from.hostname to (wire.p ?: PORT)
+                        if (host !in found) found += host
+                    }
+                }
+            }
+            return found
+        } finally {
+            socket.close()
+            sel.close()
+        }
+    }
+
+    private suspend fun ensureSockets() = lock.withLock {
+        if (selector != null) return@withLock
+        val sel = SelectorManager(Dispatchers.Default)
+        selector = sel
+        udp = runCatching {
+            aSocket(sel).udp().bind(InetSocketAddress("0.0.0.0", PORT)) { broadcast = true; reuseAddress = true; reusePort = true }
+        }.onFailure { println("GrooveSync UDP: ${it.message}") }.getOrNull()
+        tcp = runCatching { aSocket(sel).tcp().bind("0.0.0.0", PORT) }
+            .recoverCatching { aSocket(sel).tcp().bind("0.0.0.0", 0) }
+            .onFailure { println("GrooveSync TCP: ${it.message}") }.getOrNull()
+        udp?.let { socket -> scope.launch { listenUdp(socket) } }
+        tcp?.let { server ->
+            scope.launch {
+                while (true) {
+                    val client = runCatching { server.accept() }.getOrElse { break }
+                    launch {
+                        runCatching { serve(client) }.onFailure { println("GrooveSync: ${it.message}") }
+                        client.close()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun closeSockets() {
+        udp?.close(); udp = null
+        tcp?.close(); tcp = null
+        selector?.close(); selector = null
+    }
+
+    private suspend fun listenUdp(socket: BoundDatagramSocket) {
+        while (true) {
+            val datagram = runCatching { socket.receive() }.getOrElse { break }
+            val from = datagram.address as? InetSocketAddress ?: continue
+            val wire = runCatching { json.decodeFromString(Wire.serializer(), datagram.packet.readString()) }.getOrNull() ?: continue
+            when (wire.t) {
+                "pair?" -> if (hosting != null) runCatching {
+                    socket.send(Datagram(buildPacket { writeText(json.encodeToString(Wire.serializer(), Wire("pairing", p = tcpPort, n = deviceName()))) }, from))
+                }
+                "hello" -> {
+                    val group = store.read(GROUP)?.unb64() ?: continue
+                    if (wire.d != deviceId && wire.g == Crypto.groupId(group)) scope.launch { syncWith(from.hostname, wire.p ?: PORT) }
+                }
+            }
+        }
+    }
+
+    private suspend fun serve(socket: Socket) {
+        val input = socket.openReadChannel()
+        val output = socket.openWriteChannel(autoFlush = true)
+        val first = input.receive(10_000)
+        when (first.t) {
+            "pair" -> hostPair(first, input, output)
+            "sync" -> answerSync(first, output)
+        }
+    }
+
+    private suspend fun <T> talk(host: String, port: Int, block: suspend (ByteReadChannel, ByteWriteChannel) -> T): T {
+        val sel = SelectorManager(Dispatchers.Default)
+        try {
+            val socket = withTimeout(5_000) { aSocket(sel).tcp().connect(host, port) }
+            try {
+                return block(socket.openReadChannel(), socket.openWriteChannel(autoFlush = true))
+            } finally {
+                socket.close()
+            }
+        } finally {
+            sel.close()
+        }
+    }
+
+    private suspend fun ByteWriteChannel.send(wire: Wire) = writeStringUtf8(json.encodeToString(Wire.serializer(), wire) + "\n")
+
+    private suspend fun ByteReadChannel.receive(timeoutMs: Long): Wire =
+        json.decodeFromString(Wire.serializer(), withTimeout(timeoutMs) { readLine() } ?: error("Connection closed"))
+
+    private fun readPeers(): List<SyncPeer> = runCatching {
+        json.decodeFromString(ListSerializer(StoredPeer.serializer()), store.read(PEERS) ?: "[]").map { SyncPeer(it.id, it.name, it.last) }
+    }.getOrDefault(emptyList())
+
+    private fun remember(id: String, name: String) {
+        if (id == deviceId) return
+        val peers = readPeers().filter { it.id != id } + SyncPeer(id, name, now())
+        store.write(PEERS, json.encodeToString(ListSerializer(StoredPeer.serializer()), peers.map { StoredPeer(it.id, it.name, it.lastSyncMs) }))
+        _state.value = _state.value.copy(peers = peers.sortedBy { it.name.lowercase() })
+    }
+
+    private fun newCode() = (0 until CODE_LENGTH).joinToString("") { (CryptographyRandom.nextInt(10)).toString() }
+
+    private fun now() = Clock.System.now().toEpochMilliseconds()
+
+    private fun ByteArray.b64() = Base64.encode(this)
+    private fun String.unb64() = Base64.decode(this)
+    private fun Int.dotted() = listOf(24, 16, 8, 0).joinToString(".") { (this ushr it and 0xff).toString() }
+
+    private companion object {
+        const val PORT = 47823
+        const val CODE_LENGTH = 6
+        const val PAIRING_MS = 5 * 60_000L
+        const val HELLO_EVERY_MS = 2 * 60_000L
+        const val GROUP = "sync.group"
+        const val PEERS = "sync.peers"
+        val PROOF = "groove-setup".encodeToByteArray()
+    }
+}
+
+private object Crypto {
+    private val provider get() = CryptographyProvider.Default
+
+    suspend fun keyPair(): ECDH.KeyPair = provider.get(ECDH).keyPairGenerator(EC.Curve.P256).generateKey()
+
+    suspend fun publicBytes(keys: ECDH.KeyPair): ByteArray = keys.publicKey.encodeToByteArray(EC.PublicKey.Format.RAW)
+
+    /** ECDH, then a deliberately slow derivation mixing in the code, so a wrong code can't be checked offline cheaply. */
+    suspend fun pairKey(keys: ECDH.KeyPair, peer: ByteArray, code: String, hostPub: ByteArray, joinerPub: ByteArray): ByteArray {
+        val ecdh = provider.get(ECDH)
+        val peerKey = ecdh.publicKeyDecoder(EC.Curve.P256).decodeFromByteArray(EC.PublicKey.Format.RAW, peer)
+        val shared = keys.privateKey.sharedSecretGenerator().generateSharedSecretToByteArray(peerKey)
+        val salt = provider.get(SHA256).hasher().hash(shared + hostPub + joinerPub)
+        return withContext(Dispatchers.Default) {
+            provider.get(PBKDF2).secretDerivation(SHA256, 200_000, 256.bits, salt).deriveSecretToByteArray(code.encodeToByteArray())
+        }
+    }
+
+    suspend fun seal(key: ByteArray, plain: ByteArray): ByteArray =
+        provider.get(AES.GCM).keyDecoder().decodeFromByteArray(AES.Key.Format.RAW, key).cipher().encrypt(plain)
+
+    suspend fun open(key: ByteArray, sealed: ByteArray): ByteArray =
+        provider.get(AES.GCM).keyDecoder().decodeFromByteArray(AES.Key.Format.RAW, key).cipher().decrypt(sealed)
+
+    suspend fun groupId(group: ByteArray): String =
+        provider.get(SHA256).hasher().hash(group).take(8).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+
+    fun random(size: Int): ByteArray = CryptographyRandom.nextBytes(size)
+}

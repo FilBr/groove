@@ -41,6 +41,7 @@ class GrooveApplication : Application() {
             platform = "android",
             defaultDeviceName = android.provider.Settings.Global.getString(contentResolver, android.provider.Settings.Global.DEVICE_NAME) ?: Build.MODEL,
             scope = MainScope(),
+            cache = dev.filippo.groove.platform.FileCache(java.io.File(cacheDir, "api")),
         )
         core.downloads.enable(java.io.File(getExternalFilesDir(null) ?: filesDir, "downloads").path)
         // The old ExoPlayer stream cache, replaced by the shared song cache.

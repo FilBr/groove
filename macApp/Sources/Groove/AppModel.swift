@@ -44,6 +44,7 @@ final class AppModel {
     private(set) var castVolume: Int?
     private(set) var haUsingLocal = false
     private(set) var soulSyncUsingLocal = false
+    private(set) var soulSyncUnavailable = false
     /** The volume the controls show and change: the speaker's while casting, this Mac's otherwise. */
     var outputVolume: Double {
         get { castTarget != nil ? Double(castVolume ?? 0) / 100 : volume }
@@ -86,6 +87,9 @@ final class AppModel {
     private(set) var libraryVersion = 0
     /// Bumped when the skipped versions or how album pages show them change.
     private(set) var variantRevision = 0
+    private(set) var sync: SyncState?
+    /// Bumps when another device changed a synced setting, so settings pages reload.
+    private(set) var syncRevision = 0
     var playlists: [Playlist] = []
     /// Bumped after editing playlists so the sidebar reloads them.
     private(set) var playlistsVersion = 0
@@ -116,6 +120,8 @@ final class AppModel {
     /** Whether pages should look for music that isn't in the library. */
     /// Offline mode hides SoulSync too: nothing it shows can be requested or played.
     var discoverEnabled: Bool { soulSync != nil && showMissing && !offline }
+    /// The Discover page, hidden while SoulSync can't be reached and nothing is saved.
+    var discoverShown: Bool { discoverEnabled && !soulSyncUnavailable }
     @ObservationIgnored private var acquireStamp = Date.distantPast
     @ObservationIgnored private var toastTask: Task<Void, Never>?
 
@@ -232,7 +238,15 @@ final class AppModel {
             watch(core.cast.hidden) { [unowned self] (h: Set<String>?) in hiddenSpeakers = h ?? [] },
             watch(core.cast.active) { [unowned self] (t: CastTarget?) in castTarget = t },
             watch(core.cast.haUsingLocal) { [unowned self] (v: KotlinBoolean?) in haUsingLocal = v?.boolValue ?? false },
+            watch(core.sync.state) { [unowned self] (s: SyncState?) in sync = s },
+            watch(core.syncRevision) { [unowned self] (r: KotlinInt?) in
+                guard let r, r.intValue != syncRevision else { return }
+                syncRevision = r.intValue
+                showMissing = core.showMissing
+                variantRevision += 1
+            },
             watch(core.soulSyncUsingLocal) { [unowned self] (v: KotlinBoolean?) in soulSyncUsingLocal = v?.boolValue ?? false },
+            watch(core.soulSyncUnavailable) { [unowned self] (v: KotlinBoolean?) in soulSyncUnavailable = v?.boolValue ?? false },
             watch(core.cast.volume) { [unowned self] (v: KotlinInt?) in castVolume = v?.intValue },
             watch(core.cast.searching) { [unowned self] (b: KotlinBoolean?) in castSearching = b?.boolValue ?? false },
             watch(core.cast.error) { [unowned self] (e: String?) in
@@ -354,6 +368,10 @@ final class AppModel {
 
     func login(server: String, username: String, password: String, headers: [String: String]) async throws {
         try await core.login(serverUrl: server, username: username, password: password, headers: headers)
+    }
+
+    func setUpFromDevice(code: String) async throws {
+        try await core.setUpFromDevice(code: code)
     }
 
     func logout() { core.logout() }

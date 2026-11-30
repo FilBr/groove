@@ -34,6 +34,7 @@ fun main() {
         platform = platform,
         defaultDeviceName = hostName,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
+        cache = dev.filippo.groove.platform.FileCache(java.io.File(System.getProperty("user.home"), ".groove/cache/api")),
     )
     core.downloads.enable(java.io.File(System.getProperty("user.home"), ".groove/downloads").path)
     core.resumeLastSession()

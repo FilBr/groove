@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The same sections and groups as Settings on Android.
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case account, playback, storage, appearance, nowPlaying, layout, speakers, devices, integrations
+    case account, playback, storage, appearance, nowPlaying, layout, speakers, devices, integrations, sync
 
     var id: String { rawValue }
 
@@ -18,6 +18,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .speakers: "Speakers"
         case .devices: "Groove Connect"
         case .integrations: "Integrations"
+        case .sync: "Sync between devices"
         }
     }
 
@@ -32,13 +33,14 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .speakers: "hifispeaker.fill"
         case .devices: "laptopcomputer.and.iphone"
         case .integrations: "puzzlepiece.extension.fill"
+        case .sync: "arrow.triangle.2.circlepath"
         }
     }
 
     static let groups: [(String, [SettingsPage])] = [
         ("Listening", [.playback, .storage]),
         ("Look & feel", [.appearance, .nowPlaying, .layout]),
-        ("Connections", [.speakers, .devices, .integrations]),
+        ("Connections", [.speakers, .devices, .integrations, .sync]),
     ]
 }
 
@@ -83,8 +85,10 @@ struct SettingsView: View {
                 case .speakers: SpeakerSettings()
                 case .devices: DeviceSettings()
                 case .integrations: IntegrationsSettings()
+                case .sync: SyncSettings()
                 }
             }
+            .id(model.syncRevision)
             .navigationTitle((page ?? .account).title)
         }
         .frame(width: 720, height: 540)
@@ -621,6 +625,109 @@ private struct DeviceSettings: View {
     }
 }
 
+private struct SyncSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var joining = false
+    @State private var confirmLeave = false
+
+    var body: some View {
+        let state = model.sync
+        Form {
+            Section {
+                if let state, state.paired {
+                    HStack(spacing: 6) {
+                        Circle().fill(.green).frame(width: 8, height: 8)
+                        Text(state.peers.isEmpty ? "On" : "Synced with " + state.peers.map(\.name).joined(separator: ", "))
+                    }
+                    ForEach(state.peers, id: \.id) { peer in
+                        LabeledContent(peer.name, value: "Last synced " + syncedAgo(peer.lastSyncMs))
+                    }
+                }
+                if let code = state?.code {
+                    Text(String(code.prefix(3)) + " " + String(code.dropFirst(3)))
+                        .font(.display(40, weight: .black))
+                        .textSelection(.enabled)
+                    Text("Enter this code on the other device, under Settings → Sync between devices → Join, or with Set up from another device when signing in. It works for 5 minutes, on the same network.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if let message = state?.message {
+                    Text(message).font(.callout.weight(.medium)).foregroundStyle(.secondary)
+                }
+                if joining {
+                    JoinCodeRow { joining = false }
+                }
+                HStack {
+                    if state?.code != nil {
+                        Button("Cancel") { model.core.sync.stopPairing() }
+                    } else if !joining {
+                        Button("Add a device") { model.core.sync.startPairing() }
+                        Button("Join with a code") { joining = true }
+                    }
+                    Spacer()
+                    if state?.paired == true, state?.code == nil {
+                        Button("Sync now") { model.core.sync.syncNow() }
+                        Button("Stop syncing") { confirmLeave = true }
+                    }
+                }
+            } header: {
+                Text("Sync between devices")
+            } footer: {
+                Text("Keeps the server sign-in, home addresses, integration keys, hidden speakers and version settings the same on all your devices. They swap changes whenever they're on the same network; nothing is stored anywhere else. Appearance and layout stay per device.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .confirmationDialog("Stop syncing?", isPresented: $confirmLeave) {
+            Button("Stop syncing", role: .destructive) { model.core.sync.leave() }
+        } message: {
+            Text("This Mac keeps its current settings but stops swapping changes with your other devices.")
+        }
+    }
+}
+
+/// Code field for joining another device's sync.
+private struct JoinCodeRow: View {
+    @Environment(AppModel.self) private var model
+    let done: () -> Void
+    @State private var code = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        SettingsField("Code shown on the other device", text: $code, prompt: "123 456")
+        if let error {
+            Text(error).font(.callout).foregroundStyle(.red)
+        }
+        HStack {
+            Spacer()
+            if busy { ProgressView().controlSize(.small) }
+            Button("Cancel", action: done).disabled(busy)
+            Button("Join") {
+                busy = true
+                error = nil
+                Task {
+                    do { try await model.setUpFromDevice(code: code); done() }
+                    catch { self.error = error.localizedDescription }
+                    busy = false
+                }
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(busy || code.filter(\.isNumber).count != 6)
+        }
+    }
+}
+
+func syncedAgo(_ ms: Int64) -> String {
+    let minutes = Int64(Date().timeIntervalSince1970 * 1000 - Double(ms)) / 60_000
+    switch minutes {
+    case ..<1: return "just now"
+    case ..<60: return "\(minutes) min ago"
+    case ..<(48 * 60): return "\(minutes / 60) h ago"
+    default: return "\(minutes / (24 * 60)) days ago"
+    }
+}
+
 private struct SpeakerSettings: View {
     @Environment(AppModel.self) private var model
     @State private var haSaved = false
@@ -674,6 +781,13 @@ private struct IntegrationsSettings: View {
     @State private var haToken = ""
     @State private var haMessage: String?
     @State private var haSaved = false
+    @State private var spotifyId = ""
+    @State private var spotifySecret = ""
+    @State private var spotifySaved = false
+    @State private var spotifyMessage: String?
+    @State private var youTubeKey = ""
+    @State private var youTubeSaved = false
+    @State private var youTubeMessage: String?
 
     var body: some View {
         @Bindable var model = model
@@ -761,6 +875,62 @@ private struct IntegrationsSettings: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            Section {
+                SettingsField("Client ID", text: $spotifyId, prompt: "From your Spotify app")
+                SettingsField("Client secret", text: $spotifySecret, prompt: "From your Spotify app", secure: true)
+                KeyButtons(message: spotifyMessage, saved: spotifySaved, disabled: blank(spotifyId, spotifySecret)) {
+                    spotifyMessage = "Testing…"
+                    Task {
+                        do {
+                            try await model.core.testSpotify(clientId: spotifyId, clientSecret: spotifySecret)
+                            model.core.saveSpotify(clientId: spotifyId, clientSecret: spotifySecret)
+                            spotifySaved = true
+                            spotifyMessage = "Connected"
+                        } catch {
+                            spotifyMessage = error.localizedDescription
+                        }
+                    }
+                } remove: {
+                    model.core.saveSpotify(clientId: "", clientSecret: "")
+                    spotifyId = ""
+                    spotifySecret = ""
+                    spotifySaved = false
+                    spotifyMessage = "Spotify removed"
+                }
+            } header: {
+                KeyHeader(title: "Spotify", help: KeyHelp.spotify)
+            } footer: {
+                Text("Share and open songs and albums as their own Spotify page instead of a Spotify search.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                SettingsField("API key", text: $youTubeKey, prompt: "YouTube Data API v3 key", secure: true)
+                KeyButtons(message: youTubeMessage, saved: youTubeSaved, disabled: youTubeKey.trimmingCharacters(in: .whitespaces).isEmpty) {
+                    youTubeMessage = "Testing…"
+                    Task {
+                        do {
+                            try await model.core.testYouTube(apiKey: youTubeKey)
+                            model.core.saveYouTube(apiKey: youTubeKey)
+                            youTubeSaved = true
+                            youTubeMessage = "Connected"
+                        } catch {
+                            youTubeMessage = error.localizedDescription
+                        }
+                    }
+                } remove: {
+                    model.core.saveYouTube(apiKey: "")
+                    youTubeKey = ""
+                    youTubeSaved = false
+                    youTubeMessage = "YouTube removed"
+                }
+            } header: {
+                KeyHeader(title: "YouTube Music", help: KeyHelp.youTube)
+            } footer: {
+                Text("Share and open songs and albums as their own YouTube Music page instead of a search.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .task {
@@ -772,6 +942,13 @@ private struct IntegrationsSettings: View {
             haUrl = ha.url
             haToken = ha.token
             haSaved = ha.configured
+            spotifyId = model.core.spotifyClientId
+            spotifySecret = model.core.spotifyClientSecret
+            spotifySaved = model.core.spotifyConfigured
+            if spotifySaved { spotifyMessage = "Connected" }
+            youTubeKey = model.core.youTubeApiKey
+            youTubeSaved = model.core.youTubeConfigured
+            if youTubeSaved { youTubeMessage = "Connected" }
         }
     }
 
@@ -790,6 +967,89 @@ private struct IntegrationsSettings: View {
                 (ok, message) = (false, error.localizedDescription)
             }
             testing = false
+        }
+    }
+}
+
+/// Status, Remove and Test & Save for a service keyed by the user's own API keys.
+private struct KeyButtons: View {
+    let message: String?
+    let saved: Bool
+    let disabled: Bool
+    let save: () -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        HStack {
+            if let message { Text(message).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
+            Spacer()
+            if saved { Button("Remove", action: remove) }
+            Button("Test & Save", action: save).disabled(disabled)
+        }
+    }
+}
+
+/// Where to create a service's keys, shown from the ⓘ button.
+struct KeyHelp {
+    let title: String
+    let steps: [String]
+    let note: String?
+    let link: String
+    let url: URL
+
+    static let spotify = KeyHelp(
+        title: "Spotify keys",
+        steps: [
+            "Open the Spotify developer dashboard and log in. Your account needs Spotify Premium.",
+            "Create an app with any name and description. Enter http://127.0.0.1:8888/callback as the redirect URI (Groove doesn't use it) and tick Web API.",
+            "In the app's Settings, copy the Client ID, then View client secret and copy that too.",
+        ],
+        note: nil,
+        link: "Open Spotify Dashboard",
+        url: URL(string: "https://developer.spotify.com/dashboard")!
+    )
+
+    static let youTube = KeyHelp(
+        title: "YouTube API key",
+        steps: [
+            "Open Google Cloud, log in, and create a project if you don't have one.",
+            "Enable the YouTube Data API v3.",
+            "Go to APIs & Services → Credentials → Create credentials → API key, and copy it. You can restrict the key to the YouTube Data API v3.",
+        ],
+        note: "The free quota covers about 100 lookups a day; Groove remembers each one until you quit.",
+        link: "Open Google Cloud",
+        url: URL(string: "https://console.cloud.google.com/apis/library/youtube.googleapis.com")!
+    )
+}
+
+private struct KeyHeader: View {
+    let title: String
+    let help: KeyHelp
+    @State private var open = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title)
+            Button { open.toggle() } label: { Image(systemName: "info.circle") }
+                .buttonStyle(.borderless)
+                .help("Where to get the keys")
+                .popover(isPresented: $open, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(help.title).font(.headline)
+                        ForEach(Array(help.steps.enumerated()), id: \.offset) { i, step in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text("\(i + 1).").monospacedDigit().foregroundStyle(.secondary)
+                                Text(step).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        if let note = help.note {
+                            Text(note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Link(destination: help.url) { Label(help.link, systemImage: "arrow.up.right.square") }
+                    }
+                    .padding(16)
+                    .frame(width: 340)
+                }
         }
     }
 }

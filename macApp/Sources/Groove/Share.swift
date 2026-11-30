@@ -27,10 +27,10 @@ struct ShareMenu: View {
     var body: some View {
         Menu("Share") {
             Button("Copy Link") { model.copySongLink(item) }
-            Button("Copy Spotify Link") { model.copy(model.core.searchLinks(title: item.title, artist: item.artist).spotify) }
-            Button("Copy YouTube Music Link") { model.copy(model.core.searchLinks(title: item.title, artist: item.artist).youtubeMusic) }
+            Button("Copy Spotify Link") { Task { model.copy(await model.spotifyLink(item)) } }
+            Button("Copy YouTube Music Link") { Task { model.copy(await model.youTubeMusicLink(item)) } }
             Divider()
-            Button("Open in Spotify") { model.open(model.core.searchLinks(title: item.title, artist: item.artist).spotify) }
+            Button("Open in Spotify") { Task { model.open(await model.spotifyLink(item)) } }
             OpenInYouTubeMusic(item: item)
         }
     }
@@ -41,7 +41,7 @@ struct OpenInYouTubeMusic: View {
     let item: ShareItem
 
     var body: some View {
-        Button("Open in YouTube Music") { model.open(model.core.searchLinks(title: item.title, artist: item.artist).youtubeMusic) }
+        Button("Open in YouTube Music") { Task { model.open(await model.youTubeMusicLink(item)) } }
     }
 }
 
@@ -62,8 +62,23 @@ extension AppModel {
             let links = (try? await item.album
                 ? core.albumLinks(title: item.title, artist: item.artist)
                 : core.songLinks(title: item.title, artist: item.artist, isrc: item.isrc))
-                ?? core.searchLinks(title: item.title, artist: item.artist)
-            copy(links.best, toast: links.songLink == nil ? "Not found on song.link, copied a Spotify search link" : "Link copied")
+            if let page = links?.songLink {
+                copy(page)
+            } else {
+                copy(await spotifyLink(item), toast: "Not found on song.link, copied a Spotify link")
+            }
         }
+    }
+
+    /// The Spotify page when the Spotify keys are set (Settings → Integrations), else a Spotify search.
+    func spotifyLink(_ item: ShareItem) async -> String {
+        (try? await core.spotifyLink(title: item.title, artist: item.artist, isrc: item.isrc, album: item.album))
+            ?? core.searchLinks(title: item.title, artist: item.artist).spotify
+    }
+
+    /// The YouTube Music page when the YouTube key is set, else a YouTube Music search.
+    func youTubeMusicLink(_ item: ShareItem) async -> String {
+        (try? await core.youTubeMusicLink(title: item.title, artist: item.artist, album: item.album))
+            ?? core.searchLinks(title: item.title, artist: item.artist).youtubeMusic
     }
 }

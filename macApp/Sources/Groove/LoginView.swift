@@ -9,6 +9,8 @@ struct LoginView: View {
     @State private var showAdvanced = false
     @State private var error: String?
     @State private var busy = false
+    @State private var fromDevice = false
+    @State private var code = ""
 
     private var canSubmit: Bool { !busy && !server.isEmpty && !username.isEmpty && !password.isEmpty }
 
@@ -116,6 +118,38 @@ struct LoginView: View {
             .disabled(!canSubmit)
             .keyboardShortcut(.defaultAction)
             .padding(.top, 24)
+
+            if fromDevice {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("On a device that's already set up, open Settings → Sync between devices → Add a device, then enter the code it shows. Both need to be on the same network.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .bottom, spacing: 10) {
+                        LoginField(label: "Code", icon: "number", prompt: "123 456", text: $code)
+                        Button("Join", action: join)
+                            .buttonStyle(.plain)
+                            .font(.kicker(11))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 16)
+                            .frame(height: 42)
+                            .background(Capsule().fill(.white.opacity(code.filter(\.isNumber).count == 6 && !busy ? 1 : 0.4)))
+                            .disabled(code.filter(\.isNumber).count != 6 || busy)
+                    }
+                }
+                .padding(.top, 18)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            } else {
+                Button { withAnimation(.snappy) { fromDevice = true } } label: {
+                    Label("Set up from another device", systemImage: "laptopcomputer.and.iphone")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 16)
+            }
         }
         .padding(32)
         .background {
@@ -126,6 +160,16 @@ struct LoginView: View {
                 .shadow(color: .black.opacity(0.35), radius: 40, y: 20)
         }
         .onSubmit { if canSubmit { connect() } }
+    }
+
+    private func join() {
+        busy = true
+        error = nil
+        Task {
+            do { try await model.setUpFromDevice(code: code) }
+            catch { withAnimation { self.error = error.localizedDescription } }
+            busy = false
+        }
     }
 
     private func connect() {

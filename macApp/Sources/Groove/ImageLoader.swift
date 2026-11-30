@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import ImageIO
 import SwiftUI
 
@@ -27,11 +28,28 @@ actor ImageLoader {
         return URLSession(configuration: config)
     }()
 
-    nonisolated func image(_ url: URL, headers: [String: String], key: String? = nil) async -> NSImage? {
+    /// Images from outside Navidrome, kept on disk by a key that doesn't change with the server address.
+    private nonisolated let saved: URL = {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let dir = base.appending(path: Bundle.main.bundleIdentifier ?? "dev.filippo.groove").appending(path: "images")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    /// [diskKey] keeps the image on disk, for sources that may be unreachable later (SoulSync).
+    nonisolated func image(_ url: URL, headers: [String: String], key: String? = nil, diskKey: String? = nil) async -> NSImage? {
         if let hit = cache.object(forKey: url as NSURL) { remember(hit, key: key); return hit }
-        var request = URLRequest(url: url)
-        headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
-        guard let (data, _) = try? await session.data(for: request), let image = Self.decode(data) else { return nil }
+        let file = diskKey.map { saved.appending(path: SHA256.hash(data: Data($0.utf8)).map { String(format: "%02x", $0) }.joined()) }
+        var data = file.flatMap { try? Data(contentsOf: $0) }
+        if data == nil {
+            var request = URLRequest(url: url)
+            headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+            if let (fetched, response) = try? await session.data(for: request), (response as? HTTPURLResponse)?.statusCode ?? 200 < 300 {
+                data = fetched
+                if let file, Self.decode(fetched) != nil { try? fetched.write(to: file, options: .atomic) }
+            }
+        }
+        guard let data, let image = Self.decode(data) else { return nil }
         cache.setObject(image, forKey: url as NSURL, cost: Int(image.size.width * image.size.height * 4))
         remember(image, key: key)
         return image
@@ -87,7 +105,11 @@ struct CoverView: View {
     @State private var image: CGImage?
     @State private var missing = false
 
-    private var key: String? { url?.absoluteString ?? coverArt.map { "\($0)@\(size)" } }
+    /// SoulSync's copy of a library cover, loaded from Navidrome instead so it shows without SoulSync.
+    private var libraryCover: String? { url.flatMap { model.soulSync?.discovery.coverArtOf(url: $0.absoluteString) } }
+    private var direct: URL? { libraryCover == nil ? url : nil }
+    private var cover: String? { coverArt ?? libraryCover }
+    private var key: String? { direct?.absoluteString ?? cover.map { "\($0)@\(size)" } }
 
     var body: some View {
         // Memory-cached covers show on the first frame, with no second pass once the task runs.
@@ -109,11 +131,13 @@ struct CoverView: View {
                 missing = false
                 return
             }
-            let direct = self.url
+            let direct = self.direct
+            let cover = self.cover
             let headers = direct.map { model.soulSync?.discovery.imageHeaders(url: $0.absoluteString) ?? [:] } ?? model.imageHeaders
+            let diskKey = direct.map { model.soulSync?.discovery.imageKey(url: $0.absoluteString) ?? $0.absoluteString }
             // Downloads keep their covers on disk so they show offline.
-            let saved = direct == nil ? model.core.downloads.coverPath(coverArt: coverArt).map { URL(fileURLWithPath: $0) } : nil
-            guard let url = direct ?? saved ?? model.coverURL(coverArt, size: size) else { image = nil; missing = true; return }
+            let saved = direct == nil ? model.core.downloads.coverPath(coverArt: cover).map { URL(fileURLWithPath: $0) } : nil
+            guard let url = direct ?? saved ?? model.coverURL(cover, size: size) else { image = nil; missing = true; return }
             image = nil
             missing = false
             let started = Date()
@@ -122,7 +146,7 @@ struct CoverView: View {
             for delay in [0, 2, 6] {
                 if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
                 if Task.isCancelled { return }
-                loaded = await ImageLoader.shared.image(url, headers: headers, key: key)
+                loaded = await ImageLoader.shared.image(url, headers: headers, key: key, diskKey: diskKey)
                 if loaded != nil { break }
             }
             // Fades only covers that came over the network; disk-cache hits appear at once.
