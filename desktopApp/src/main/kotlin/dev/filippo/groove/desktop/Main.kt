@@ -27,7 +27,20 @@ import kotlinx.coroutines.runBlocking
 import java.net.InetAddress
 import org.jetbrains.skia.Image
 
+@Volatile private var mainWindow: java.awt.Frame? = null
+
+private fun showWindow() = javax.swing.SwingUtilities.invokeLater {
+    val w = mainWindow ?: return@invokeLater
+    if (w.extendedState and java.awt.Frame.ICONIFIED != 0) w.extendedState = w.extendedState and java.awt.Frame.ICONIFIED.inv()
+    // Windows only flashes the taskbar on toFront(); a moment on top brings it forward.
+    w.isAlwaysOnTop = true
+    w.toFront()
+    w.isAlwaysOnTop = false
+    w.requestFocus()
+}
+
 fun main() {
+    if (!SingleInstance.claim(::showWindow)) return
     val os = System.getProperty("os.name").lowercase()
     val platform = when {
         "mac" in os -> "macos"
@@ -79,7 +92,7 @@ fun main() {
                 }
             },
         ) {
-            LaunchedEffect(Unit) { darkTitleBar(window) }
+            LaunchedEffect(Unit) { darkTitleBar(window); mainWindow = window }
             val focused = LocalWindowInfo.current.isWindowFocused
             LaunchedEffect(focused) { core.focused = focused }
             App(app)

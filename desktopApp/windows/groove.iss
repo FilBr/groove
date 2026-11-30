@@ -36,7 +36,7 @@ WizardSmallImageFile=small-58.bmp,small-73.bmp,small-87.bmp,small-116.bmp
 WizardImageBackColor=#011131
 Compression=lzma2/max
 SolidCompression=yes
-CloseApplications=yes
+CloseApplications=no
 RestartApplications=no
 
 [Messages]
@@ -64,6 +64,41 @@ Name: "{autodesktop}\Groove"; Filename: "{app}\Groove.exe"; Tasks: desktopicon
 Filename: "{app}\Groove.exe"; Description: "Open Groove"; Flags: nowait postinstall skipifsilent
 
 [Code]
+// Windows' Restart Manager can't close a Java app, so close Groove ourselves: politely, then by force.
+function GrooveRunning(): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{cmd}'), '/C tasklist /NH /FI "IMAGENAME eq Groove.exe" | find /I "Groove.exe"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+procedure CloseGroove();
+var
+  Code: Integer;
+  I: Integer;
+begin
+  if not GrooveRunning() then Exit;
+  Exec('taskkill.exe', '/IM Groove.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  for I := 1 to 20 do
+  begin
+    Sleep(500);
+    if not GrooveRunning() then Exit;
+  end;
+  Exec('taskkill.exe', '/F /T /IM Groove.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(1000);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CloseGroove();
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then CloseGroove();
+end;
+
 // Versions up to 0.1.4 came as an MSI in Program Files; offer to remove it so there aren't two copies.
 function OldMsiProduct(): String;
 var
