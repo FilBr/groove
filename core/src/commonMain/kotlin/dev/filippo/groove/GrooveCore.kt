@@ -6,12 +6,12 @@ import dev.filippo.groove.subsonic.ScrobbleQueue
 import dev.filippo.groove.cast.CastManager
 import dev.filippo.groove.cast.SwitchingEngine
 import dev.filippo.groove.continuity.Continuity
-import dev.filippo.groove.continuity.ContinuityClient
 import dev.filippo.groove.continuity.Elsewhere
 import dev.filippo.groove.continuity.GrooveContinuity
 import dev.filippo.groove.continuity.Identity
 import dev.filippo.groove.continuity.RemoteCommand
 import dev.filippo.groove.continuity.RemoteSession
+import dev.filippo.groove.continuity.SidecarLink
 import dev.filippo.groove.discover.DiscoverTrack
 import dev.filippo.groove.discover.Names
 import dev.filippo.groove.discover.SoulSyncClient
@@ -578,11 +578,28 @@ class GrooveCore(
     private val _hub = MutableStateFlow(loadHub())
     val hub: StateFlow<HubSettings> = _hub.asStateFlow()
 
+    private var pendingSidecarHistory: String? = null
+
     /** Shares sign-in, integrations, hidden speakers and version settings with this user's other devices. */
     val sync = SettingsSync(this.store, deviceId, { _hub.value.deviceName }, scope, { foregroundFlow.value }) { applySynced(it) }.also { sync ->
         sync.share("searchHistory", searchHistory::exportDoc, searchHistory::importDoc)
-        searchHistory.onChange = sync::changed
+        searchHistory.onChange = {
+            sync.changed()
+            pushSidecarHistory()
+        }
         searchHistory.onRefresh = sync::syncNow
+    }
+
+    private fun pushSidecarHistory() {
+        val sidecar = _sidecar.value ?: return
+        scope.launch { sync.sealForGroup(searchHistory.exportDoc())?.let { sidecar.sendDoc(SEARCH_HISTORY_DOC, it) } }
+    }
+
+    private fun receiveSidecarHistory(body: String) {
+        pendingSidecarHistory = body
+        scope.launch {
+            if (sync.openFromGroup(body)?.let { searchHistory.importDoc(it); true } == true) pendingSidecarHistory = null
+        }
     }
 
     private val _syncRevision = MutableStateFlow(0)
@@ -669,6 +686,15 @@ class GrooveCore(
     private val continuityForeground = combine(foregroundFlow, pickerFlow) { fg, p -> fg || p }.stateIn(scope, SharingStarted.Eagerly, true)
     private val continuityFocus = combine(focusedFlow, foregroundFlow, pickerFlow) { f, fg, p -> (f && fg) || p }.stateIn(scope, SharingStarted.Eagerly, true)
 
+    private val _sidecar = MutableStateFlow<SidecarLink?>(null)
+
+    /** Connected to the optional Groove sidecar on the server, which adds Continuity and search history away from home. */
+    val sidecarConnected: StateFlow<Boolean> = _sidecar.flatMapLatest { it?.connected ?: flowOf(false) }
+        .stateIn(scope, SharingStarted.Eagerly, false)
+
+    private val sidecarWanted = combine(continuityForeground, player.state.map { it.playing }.distinctUntilChanged()) { fg, playing -> fg || playing }
+        .stateIn(scope, SharingStarted.Eagerly, true)
+
     private val castingTo: StateFlow<String?> = cast.active.map { it?.name }.stateIn(scope, SharingStarted.Eagerly, null)
 
     /** A session on a device this one can't reach directly (another network, or another app), offered as "Continue here". */
@@ -714,6 +740,14 @@ class GrooveCore(
         }
         updateDownloadsAllowed()
         downloads.cache.limit = _songCacheLimit.value
+        scope.launch {
+            sync.state.map { it.paired }.distinctUntilChanged().drop(1).collect { paired ->
+                if (paired) {
+                    pendingSidecarHistory?.let { body -> sync.openFromGroup(body)?.let(searchHistory::importDoc); pendingSidecarHistory = null }
+                    pushSidecarHistory()
+                }
+            }
+        }
         scope.launch { offline.collect { downloads.cache.setAllowed(!it) } }
         scope.launch {
             // The playing song and the next two; on mobile data the playing one is already streaming, so only what's next is fetched.
@@ -922,27 +956,24 @@ class GrooveCore(
     private fun restartContinuity() {
         _continuity.value?.stop()
         _continuity.value = null
-        val hub = _hub.value
-        if (_credentials.value == null) return
-        if (hub.url.isBlank() || hub.token.isBlank()) {
-            _continuity.value = GrooveContinuity(
-                scope, player, queueMemory, { client.value }, store, sync, ::identity,
-                deviceId, hub.deviceName, platform, continuityForeground, continuityFocus, castingTo,
-            )
-                .also { it.start() }
-            return
+        _sidecar.value?.let { old ->
+            // Gives a signing-out device's goodbye time to go out first.
+            scope.launch { delay(3_000); old.stop() }
         }
-        _continuity.value = ContinuityClient(
-            http = http,
-            scope = scope,
-            player = player,
-            deviceId = deviceId,
-            deviceName = hub.deviceName,
-            platform = platform,
-            hubUrl = hub.url,
-            hubToken = hub.token,
+        _sidecar.value = null
+        if (_credentials.value == null) return
+        val sidecar = SidecarLink(http, scope, { _credentials.value }, deviceId, sidecarWanted).apply {
+            onDoc = { name, body -> if (name == SEARCH_HISTORY_DOC) receiveSidecarHistory(body) }
+            onReady = ::pushSidecarHistory
+            start()
+        }
+        _sidecar.value = sidecar
+        _continuity.value = GrooveContinuity(
+            scope, player, queueMemory, { client.value }, store, sync, ::identity,
+            deviceId, _hub.value.deviceName, platform, continuityForeground, continuityFocus, castingTo, sidecar,
         ).also { it.start() }
     }
+
 
     private val scrobbles = ScrobbleQueue(store)
 
@@ -1002,3 +1033,5 @@ class GrooveCore(
         deviceName = store.read("deviceName") ?: defaultDeviceName,
     )
 }
+
+private const val SEARCH_HISTORY_DOC = "searchHistory"

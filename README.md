@@ -27,7 +27,7 @@ All three share a Kotlin Multiplatform core that holds the Subsonic client, the 
 | `androidApp` | Android app: ExoPlayer engine, media session service                                   |
 | `desktopApp` | Desktop (Windows) app: libmpv engine (JNA)                                             |
 | `macApp`     | SwiftUI app (SwiftPM) on top of `GrooveCore`                                             |
-| `hub`        | Optional Ktor relay for instant Continuity (not deployed; polling is used instead)     |
+| `hub`        | Optional sidecar next to Navidrome (`<server>/groove/`): Continuity and search history away from home, per user. See `hub/deploy/` |
 
 ## Building
 

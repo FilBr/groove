@@ -201,8 +201,19 @@ Compose wide layout (≥840dp: Windows, also Android tablets) rebuilt to mirror 
 - [ ] Layer 2: remote volume control
 - [ ] **Check:** Mac and phone paired at home: the phone shows the Mac playing within a second, pause/skip/seek from the phone, "Play on this Mac" and sending playback to the phone; then play on the phone away from home (mobile data) and see "Continue here" on the Mac, which pauses the phone when used
 - [ ] **Check:** Continue from NaviBeat or Feishin: the Home card says "in NaviBeat"/"in feishin" and continues at the right spot
-- [ ] Continuity redesign, layer 3 (optional sidecar, away from home only): the hub as a Docker container next to Navidrome, reached on the same address under `<server>/groove/` through a Pangolin path rule (one entry point, CrowdSec still in front; no LAN port, layer 2 covers home). Signs in through Navidrome (no extra passwords); live connection for full Connect control and search history away from home. Groove finds it on its own after sign-in and falls back to layers 1–2 without it. Not counting on Navidrome plugin endpoints (navidrome/navidrome#5045, stale)
-- [ ] *(Optional, deferred)* Hub: deploy Dockerfile + compose behind Pangolin (needs approval before deploy)
+- [x] Continuity redesign, layer 3 (optional sidecar): the hub as a Docker container next to Navidrome, reached on the same address under `<server>/groove/` through a Pangolin path rule (one entry point, CrowdSec still in front; no LAN port). Signs in through Navidrome (no extra passwords); live connection for full Connect control and search history away from home. Groove finds it on its own after sign-in and falls back to layers 1–2 without it. Not counting on Navidrome plugin endpoints (navidrome/navidrome#5045, stale). Done: `hub` is now the sidecar (`Sidecar`, `NavidromeVerifier`); credentials go in headers and are checked with Navidrome's `tokenInfo` (form POST, cached 5 min) before the WebSocket upgrade, so refusals are plain 401s CrowdSec can see; one room per user relays the same Continuity statuses the LAN uses and keeps each device's latest; only known message kinds and documents are accepted. App: `SidecarLink` probes `<server>/groove/health` (again every 10 min in front), stays connected while in front or playing, and Continuity sends every status both ways (duplicates dropped by timestamp). Settings → Devices says whether it's on. Covered by `SidecarTest` and `GrooveContinuityTest` (end to end through a real sidecar). The old token hub and `ContinuityClient` are gone
+- [x] Sidecar deployed on home-server as the Arcane stack `groove-sidecar` (built there from `hub/build/install/hub`, image `groove-sidecar:local`, on the `pangolin` network only, no ports, named volume for `/data`). Checked: Newt reaches `/groove/health`, the sidecar reaches Navidrome, connecting without credentials gets a 401; ~100 MB RAM, idle CPU ~0.5%
+- [x] Pangolin: on the `navidrome.filbr.dev` resource, a target `groove-sidecar:8090` for path prefix `/groove` (health check path `/groove/health`). `https://navidrome.filbr.dev/groove/health` answers, `/groove/ws` without credentials gets a 401, and the Mac app connects
+- [x] Sidecar stored data encrypted end to end (0.2.0): paired devices seal search history with their shared AES-GCM sync-group key (`e2e1:<groupId>:<ciphertext>`) before sending it, and the sidecar refuses any plaintext document on read or write (needs approval to redeploy the updated sidecar container on home-server and remove the old unencrypted `searchHistory.json`)
+- [ ] Release the sidecar image on GHCR (`ghcr.io/filbr/groove-sidecar`, `.github/workflows/sidecar.yml` builds amd64 + arm64 on pushes touching `hub/`): versioned tags alongside the app releases, public once the repo is open source; then switch the home-server stack from the local build to the published image
+- [ ] **Check (after deploying):** Settings → Devices says "Away from home: on" on the Mac and the phone; on mobile data the phone sees and controls the Mac; search history added on one shows on the other (connected at home confirmed: both devices on the sidecar)
+
+### Public release / open-source polish
+
+- [ ] Redesign the first-run setup flow for new users: clear choice between signing in to an OpenSubsonic/Navidrome server vs pairing from an existing Groove device, guided optional steps (local address, device name), no jargon
+- [ ] Rethink the Settings page across Mac, Android and Windows: cleaner grouping, less clutter, consistent structure and visual hierarchy so it matches the rest of the app
+- [ ] About section in Settings (Mac, Android, Windows): app version & build, connected server & OpenSubsonic/Navidrome version, sidecar status, links/repository & licence
+- [x] Remove the remaining Last.fm / external metadata link from the Mac artist About card (`ArtistInfo.lastFmUrl` dropped; Compose already showed none)
 
 ### Offline
 
@@ -276,7 +287,7 @@ Compose wide layout (≥840dp: Windows, also Android tablets) rebuilt to mirror 
 - [x] **Verified:** search history on Android and Mac: open an artist, play a song, reopen from the list, remove one, clear; the same list shows on the other device after opening search there
 - [x] Search history moved off the server: it now travels with settings sync between paired devices on the home network (same timestamped merge, sent 2 s after a change, asked for when search opens). The old "Groove · Search history" playlist is merged in once per launch and deleted, so no Groove playlist is left for search. Covered by `SettingsSyncTest`
 - [ ] **Check:** search history syncs between paired Mac and phone on the home Wi-Fi, and the old playlist disappears from Navidrome
-- [ ] Sidecar: full shared search history away from home too (the sidecar keeps the merged copy; devices push and pull it through the sidecar when it's set up)
+- [x] Sidecar: full shared search history away from home too (the sidecar keeps the merged copy per user; devices send theirs on connecting and on every change, and merge what arrives)
 - [x] **Verified:** Android Search tab taps (Home → Search → artist → Search → Search) and the Mac dropdown (type, arrows, Enter, Back, Esc, click outside)
 - [x] Shuffle / repeat (Spotify-style: current song stays, the rest is shuffled; turning it off restores the order; repeat off/all/one; saved across launches; follows the session across devices and works as a remote control; Mac menu ⌃⌘S / ⌃⌘R)
 - [x] Shuffle / repeat buttons in the Android notification (media button preferences + player shuffle/repeat state; icons follow the mode)
@@ -355,6 +366,8 @@ Compose wide layout (≥840dp: Windows, also Android tablets) rebuilt to mirror 
 - [x] Android Now Playing: album name opens the album
 - [x] Several credited artists: tapping the artist (Android Now Playing, "Go to artists" in the song menu) asks which one; the Mac player bar's artist opens a small chooser. Mac track lists already link each artist separately
 - [ ] **Check:** Android Now Playing lyrics card, waveform (also on mobile data and with a downloaded song), album tap, a song with several artists; Mac player bar with several artists
+- [x] Go to artist from any song (also released as 0.1.5 from main): Mac song, queue and Discover menus get "Go to Album" and "Go to Artist" (a submenu to pick one when several are credited); Windows song rows open their menu on right-click. On Mac and Windows each artist name (and the album) under a song's title is its own link
+- [ ] Bug: an artist credited only on other artists' tracks (e.g. a featured artist) opens an empty page ("0 releases · 0 songs"); show the songs they appear on
 
 - [ ] Windows build on the PC (`gradlew.bat :desktopApp:packageMsi`)
 - [x] Refresh library button on the home page (small icon next to Shuffle all; Mac also ⌘R)

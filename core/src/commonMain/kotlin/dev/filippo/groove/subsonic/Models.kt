@@ -147,7 +147,6 @@ data class ArtistDetail(
 data class ArtistInfo(
     val biography: String? = null,
     val musicBrainzId: String? = null,
-    val lastFmUrl: String? = null,
     val largeImageUrl: String? = null,
     val similarArtist: List<Artist> = emptyList(),
 )

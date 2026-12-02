@@ -222,6 +222,20 @@ class SettingsSync internal constructor(
         docs[name] = Doc(export, import)
     }
 
+    /** Encrypts a document with the sync group's key so the sidecar cannot read it, or null when unpaired. */
+    internal suspend fun sealForGroup(plain: String): String? {
+        val group = store.read(GROUP)?.unb64() ?: return null
+        return "e2e1:${Crypto.groupId(group)}:${Crypto.seal(group, plain.encodeToByteArray()).b64()}"
+    }
+
+    /** Opens a document sealed by [sealForGroup], or null when unpaired or from another group. */
+    internal suspend fun openFromGroup(sealed: String): String? {
+        val group = store.read(GROUP)?.unb64() ?: return null
+        val parts = sealed.split(':', limit = 3)
+        if (parts.size != 3 || parts[0] != "e2e1" || parts[1] != Crypto.groupId(group)) return null
+        return runCatching { Crypto.open(group, parts[2].unb64()).decodeToString() }.getOrNull()
+    }
+
     private fun exportDocs() = docs.mapValues { it.value.export() }
 
     private fun importDocs(theirs: Map<String, String>) {

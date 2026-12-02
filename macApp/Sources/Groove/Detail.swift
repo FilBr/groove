@@ -305,7 +305,13 @@ private struct TrackRow: View {
                 if subtitle != nil || mark != nil {
                     HStack(spacing: 5) {
                         if let mark { SongDownloadBadge(mark: mark) }
-                        if let subtitle { Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary) }
+                        if let subtitle {
+                            HStack(spacing: 0) {
+                                if subtitle.artist { ArtistLinks(song: song, live: hover, size: 12) }
+                                if subtitle.artist && subtitle.album { Text(" · ").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).fixedSize() }
+                                if subtitle.album { TrackLink(text: song.album, route: song.albumId.map { .album($0) }, live: hover, size: 12) }
+                            }
+                        }
                     }
                 }
             }
@@ -370,7 +376,10 @@ private struct TrackRow: View {
                 }
                 Button("Clear Rating") { model.setRating(song, 0) }
             }
-            if songs.count == 1 { ShareMenu(item: ShareItem(song)) }
+            if songs.count == 1 {
+                GoToMenu(song: song)
+                ShareMenu(item: ShareItem(song))
+            }
         }
     }
 
@@ -409,14 +418,17 @@ private struct TrackRow: View {
         return model.downloadActive[song.id].map { .receiving($0) } ?? .waiting
     }
 
-    private var subtitle: String? {
+    /// Which names the line under the title shows; each one opens its page.
+    private var subtitle: (artist: Bool, album: Bool)? {
         if sourceWidth != nil { return nil }
+        let line: (artist: Bool, album: Bool)
         switch style {
         case .numbered(let albumArtist):
-            return song.artist != nil && song.artist != albumArtist ? song.artist : nil
+            line = (song.artist != nil && song.artist != albumArtist, false)
         case .withArtwork:
-            return [showsArtist ? song.artist : nil, song.album].compactMap { $0 }.joined(separator: " · ")
+            line = (showsArtist && song.artist?.isEmpty == false, song.album?.isEmpty == false)
         }
+        return line.artist || line.album ? line : nil
     }
 
     private var plays: String {
@@ -445,18 +457,19 @@ private struct TrackRow: View {
 private struct ArtistLinks: View {
     let song: Song
     var live = false
+    var size: CGFloat = 13
 
     var body: some View {
         let refs = song.artists.reduce(into: [ArtistRef]()) { list, ref in
             if !list.contains(where: { $0.id == ref.id }) { list.append(ref) }
         }
         if refs.isEmpty {
-            TrackLink(text: song.artist, route: song.artistId.map { .artist($0) }, live: live)
+            TrackLink(text: song.artist, route: song.artistId.map { .artist($0) }, live: live, size: size)
         } else {
             HStack(spacing: 0) {
                 ForEach(Array(refs.enumerated()), id: \.element.id) { i, ref in
-                    if i > 0 { Text(", ").font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).fixedSize() }
-                    TrackLink(text: ref.name, route: .artist(ref.id), live: live).layoutPriority(Double(refs.count - i))
+                    if i > 0 { Text(", ").font(.system(size: size)).foregroundStyle(.white.opacity(0.6)).fixedSize() }
+                    TrackLink(text: ref.name, route: .artist(ref.id), live: live, size: size).layoutPriority(Double(refs.count - i))
                 }
             }
             .clipped()
@@ -471,6 +484,7 @@ private struct TrackLink: View {
     let route: Route?
     /// Only the hovered row gets the interactive version.
     var live = false
+    var size: CGFloat = 13
     @State private var hover = false
 
     var body: some View {
@@ -482,11 +496,11 @@ private struct TrackLink: View {
                     .contentShape(Rectangle())
                     .onTapGesture { router.open(route) }
                     .onHover { hover = $0 }
-                    .font(.system(size: 13))
+                    .font(.system(size: size))
                     .lineLimit(1)
                     .help(text)
             } else {
-                Text(text).font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                Text(text).font(.system(size: size)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
             }
         }
     }
@@ -862,7 +876,27 @@ private struct QueueRow: View {
             if index > first { Button("Move to Top") { model.moveInQueue(from: index, to: first) } }
             if index < last { Button("Move to Bottom") { model.moveInQueue(from: index, to: last) } }
             Divider()
+            GoToMenu(song: song)
+            Divider()
             Button("Remove from Queue", role: .destructive) { model.removeFromQueue(index) }
+        }
+    }
+}
+
+/// "Go to Album" and "Go to Artist"; a song credited to several artists gets a submenu to pick one.
+struct GoToMenu: View {
+    @Environment(\.router) private var router
+    let song: Song
+
+    var body: some View {
+        if let id = song.albumId { Button("Go to Album") { router.open(.album(id)) } }
+        let artists = song.artists.uniqued()
+        if artists.count > 1 {
+            Menu("Go to Artist") {
+                ForEach(artists, id: \.id) { artist in Button(artist.name) { router.open(.artist(artist.id)) } }
+            }
+        } else if let id = artists.first?.id ?? song.artistId {
+            Button("Go to Artist") { router.open(.artist(id)) }
         }
     }
 }
