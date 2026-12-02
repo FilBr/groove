@@ -52,7 +52,7 @@ internal val SYNCED_KEYS = listOf(
     "soulsyncUrl", "soulsyncKey", "soulsyncLocalUrl",
     "haUrl", "haToken", "haLocalUrl",
     "spotifyClientId", "spotifyClientSecret", "youtubeApiKey",
-    "castHidden",
+    "castHidden", "castLeavingHome",
     "skippedVariants", "variantDisplay", "showMissing",
 )
 

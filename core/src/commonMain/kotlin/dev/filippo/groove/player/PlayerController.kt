@@ -193,11 +193,16 @@ class PlayerController(
     }
 
     /** Rebuilds stream URLs after the server address changed; [restartCurrent] also reloads the playing song in place. */
+    /** The queue with stream URLs from the current client. */
+    internal fun freshItems(): List<EngineItem>? {
+        val c = client() ?: return null
+        return state.value.queue.map { item(c, it) }
+    }
+
     fun refreshUrls(restartCurrent: Boolean) {
-        val c = client() ?: return
         val s = state.value
         if (s.index !in s.queue.indices) return
-        val items = s.queue.map { item(c, it) }
+        val items = freshItems() ?: return
         if (restartCurrent) engine.setQueue(items, s.index, positionNow(), s.playing) else engine.replaceQueue(items, s.index)
     }
 

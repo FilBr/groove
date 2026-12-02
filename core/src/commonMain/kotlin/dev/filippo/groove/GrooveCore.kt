@@ -36,6 +36,7 @@ import dev.filippo.groove.subsonic.SubsonicClient
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.websocket.WebSockets
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -237,8 +238,8 @@ class GrooveCore(
             store.write("usingLocal", if (reachable) "1" else null)
             val base = baseUrl(c, reachable)
             client.first { it?.baseUrl == base }
-            // Leaving home breaks the local stream, so the playing song moves over too.
-            player.refreshUrls(restartCurrent = leavingLocal && player.state.value.current != null)
+            // Leaving home breaks the local stream, so the playing song moves over too (a DLNA cast moves to Music Assistant).
+            if (!(leavingLocal && cast.leftHome())) player.refreshUrls(restartCurrent = leavingLocal && player.state.value.current != null)
         }
     }
 
@@ -940,8 +941,8 @@ class GrooveCore(
     fun playOn(targetDeviceId: String) {
         if (cast.active.value != null) {
             // Leaving a speaker: stop it quietly before handing the session to the chosen device.
-            if (targetDeviceId != deviceId) player.pause()
-            cast.stopCasting { if (targetDeviceId != deviceId) _continuity.value?.transferTo(targetDeviceId) }
+            val leaving = targetDeviceId != deviceId
+            cast.stopCasting(resume = !leaving) { if (leaving) _continuity.value?.transferTo(targetDeviceId) }
             return
         }
         _continuity.value?.transferTo(targetDeviceId)
@@ -971,6 +972,10 @@ class GrooveCore(
         _continuity.value = GrooveContinuity(
             scope, player, queueMemory, { client.value }, store, sync, ::identity,
             deviceId, _hub.value.deviceName, platform, continuityForeground, continuityFocus, castingTo, sidecar,
+            stopHere = {
+                if (cast.active.value == null) player.pause()
+                else CompletableDeferred<Unit>().also { done -> cast.stopCasting(resume = false) { done.complete(Unit) } }.await()
+            },
         ).also { it.start() }
     }
 

@@ -788,6 +788,7 @@ func syncedAgo(_ ms: Int64) -> String {
 private struct SpeakerSettings: View {
     @Environment(AppModel.self) private var model
     @State private var haSaved = false
+    @State private var leavingHome = LeavingHome.pauseHere
 
     var body: some View {
         Form {
@@ -821,9 +822,24 @@ private struct SpeakerSettings: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Picker("When leaving home", selection: Binding(
+                    get: { leavingHome },
+                    set: { model.core.cast.leavingHome = $0; leavingHome = $0 }
+                )) {
+                    ForEach(LeavingHome.entries, id: \.name) { c in Text(c.label).tag(c) }
+                }
+            } footer: {
+                Text("When this Mac leaves your home Wi-Fi while playing on a DLNA speaker. Keep playing uses Music Assistant; speakers without it pause either way.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
-        .onAppear { haSaved = model.core.cast.homeAssistant.configured }
+        .onAppear {
+            haSaved = model.core.cast.homeAssistant.configured
+            leavingHome = model.core.cast.leavingHome
+        }
     }
 }
 
