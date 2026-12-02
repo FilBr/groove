@@ -157,7 +157,7 @@ class CastManager internal constructor(
         recheckHomeAssistant()
     }
 
-    /** Checks the public address and token; describes what was found. */
+    /** Checks the public address and token; describes what was found, or throws why it failed. */
     @Throws(Exception::class)
     suspend fun testHomeAssistant(url: String, token: String): String = runCatching {
         withTimeout(8_000) {
@@ -166,15 +166,15 @@ class CastManager internal constructor(
             val players = api.players()
             "$version · " + if (players.isEmpty()) "no Music Assistant speakers — add the Music Assistant integration" else "${players.size} Music Assistant speakers"
         }
-    }.getOrElse { "Not reachable: ${redact(it.message) ?: it::class.simpleName}" }
+    }.getOrElse { throw Exception("Not reachable: ${redact(it.message) ?: it::class.simpleName}") }
 
-    /** Checks a local address with the saved token. */
+    /** Checks a local address with the saved token, or throws why it failed. */
     @Throws(Exception::class)
     suspend fun testHomeAssistantLocal(url: String): String {
-        val token = homeAssistant.token.ifBlank { return "Set up Home Assistant under Speakers first" }
+        val token = homeAssistant.token.ifBlank { throw Exception("Connect Home Assistant first") }
         val base = url.trim().let { if ("://" in it) it else "http://$it" }
         return runCatching { withTimeout(4_000) { HomeAssistantApi(http, token) { base }.version() } + " answers here" }
-            .getOrElse { "Not reachable from here: ${redact(it.message) ?: it::class.simpleName}" }
+            .getOrElse { throw Exception("Not reachable from here: ${redact(it.message) ?: it::class.simpleName}") }
     }
 
     /** Looks for speakers again: DLNA renderers on the LAN, and Music Assistant players through Home Assistant. */

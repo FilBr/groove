@@ -14,7 +14,9 @@ struct LoginView: View {
     @State private var code = ""
 
     private var usingKey: Bool { password.trimmingCharacters(in: .whitespaces).hasPrefix(Credentials.companion.API_KEY_PREFIX) }
-    private var canSubmit: Bool { !busy && !server.isEmpty && (!username.isEmpty || usingKey) && !password.isEmpty }
+    private var canSubmit: Bool { !busy && !blank(server) && (!blank(username) || usingKey) && !blank(password) }
+
+    private func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         ZStack {
@@ -28,11 +30,16 @@ struct LoginView: View {
                         Kicker(text: "Groove", size: 11)
                     }
                     Spacer()
-                    Text("Your library,\neverywhere.")
-                        .font(.display(76, weight: .black))
-                        .lineSpacing(-10)
-                        .minimumScaleFactor(0.5)
-                        .shadow(color: .black.opacity(0.25), radius: 20, y: 6)
+                    // Largest size that keeps each word whole in the column.
+                    ViewThatFits(in: .horizontal) {
+                        ForEach([76, 64, 54, 46, 38], id: \.self) { size in
+                            Text("Your library,\neverywhere.")
+                                .font(.display(CGFloat(size), weight: .black))
+                                .lineSpacing(-10)
+                                .fixedSize()
+                        }
+                    }
+                    .shadow(color: .black.opacity(0.25), radius: 20, y: 6)
                     Rectangle().fill(.white).frame(width: 64, height: 4).padding(.top, 28)
                     Text("Stream your Navidrome collection and pass playback between your Mac, phone and PC without missing a beat.")
                         .font(.system(size: 16))
@@ -66,7 +73,7 @@ struct LoginView: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
             Kicker(text: "Sign in").foregroundStyle(.white.opacity(0.6))
-            Text("Connect to your server").font(.display(28)).padding(.top, 8)
+            Text("Connect to Navidrome").font(.display(28)).padding(.top, 8)
 
             VStack(spacing: 14) {
                 LoginField(label: "Server", icon: "globe", prompt: "https://music.example.com", text: $server)
@@ -105,29 +112,13 @@ struct LoginView: View {
                     .padding(.top, 14)
             }
 
-            Button(action: connect) {
-                let active = canSubmit || busy
-                HStack(spacing: 8) {
-                    if busy { ProgressView().controlSize(.small).tint(.black) }
-                    Text(busy ? "SIGNING IN" : "SIGN IN").font(.kicker(12)).tracking(1.4)
-                    if !busy { Image(systemName: "arrow.right").font(.system(size: 12, weight: .bold)) }
-                }
-                .foregroundStyle(active ? Color.black : Color.white.opacity(0.45))
-                .frame(maxWidth: .infinity)
-                .frame(height: 46)
-                .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.1)))
-                .overlay(Capsule().strokeBorder(.white.opacity(active ? 0 : 0.15)))
-                .contentShape(Capsule())
-                .animation(.easeOut(duration: 0.2), value: active)
-            }
-            .buttonStyle(.plain)
-            .disabled(!canSubmit)
-            .keyboardShortcut(.defaultAction)
-            .padding(.top, 24)
+            PrimaryPill(title: busy ? "Connecting" : "Connect", busy: busy, enabled: canSubmit, action: connect)
+                .keyboardShortcut(.defaultAction)
+                .padding(.top, 24)
 
             if fromDevice {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("On a device that's already set up, open Settings → Sync between devices → Add a device, then enter the code it shows. Both need to be on the same network.")
+                    Text("On a device that's already set up, open Settings → Devices → Add another device, then enter the code it shows. Both need to be on the same network.")
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.6))
                         .fixedSize(horizontal: false, vertical: true)
@@ -147,7 +138,7 @@ struct LoginView: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             } else {
                 Button { withAnimation(.snappy) { fromDevice = true } } label: {
-                    Label("Use a setup code from another device", systemImage: "laptopcomputer.and.iphone")
+                    Label("Set up with a code from another device", systemImage: "laptopcomputer.and.iphone")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.white.opacity(0.7))
                         .frame(maxWidth: .infinity)
@@ -158,13 +149,7 @@ struct LoginView: View {
             }
         }
         .padding(32)
-        .background {
-            RoundedRectangle(cornerRadius: 24)
-                .fill(.ultraThinMaterial)
-                .overlay(RoundedRectangle(cornerRadius: 24).fill(.black.opacity(0.25)))
-                .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(.white.opacity(0.12)))
-                .shadow(color: .black.opacity(0.35), radius: 40, y: 20)
-        }
+        .glassCard()
         .onSubmit { if canSubmit { connect() } }
     }
 
@@ -190,6 +175,51 @@ struct LoginView: View {
             catch { withAnimation { self.error = error.localizedDescription } }
             busy = false
         }
+    }
+}
+
+extension View {
+    /// The frosted card sign-in and setup sit on.
+    func glassCard() -> some View {
+        background {
+            RoundedRectangle(cornerRadius: 24)
+                .fill(.ultraThinMaterial)
+                .overlay(RoundedRectangle(cornerRadius: 24).fill(.black.opacity(0.25)))
+                .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(.white.opacity(0.12)))
+                .shadow(color: .black.opacity(0.35), radius: 40, y: 20)
+        }
+    }
+}
+
+/// The white pill primary button of sign-in and setup.
+struct PrimaryPill: View {
+    let title: String
+    var busy = false
+    var enabled = true
+    var arrow = true
+    /// Fixed width; fills the available width when nil.
+    var width: CGFloat?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            let active = enabled || busy
+            HStack(spacing: 8) {
+                if busy { ProgressView().controlSize(.small).tint(.black) }
+                Text(title.uppercased()).font(.kicker(12)).tracking(1.4).lineLimit(1).fixedSize()
+                if !busy && arrow { Image(systemName: "arrow.right").font(.system(size: 12, weight: .bold)) }
+            }
+            .foregroundStyle(active ? Color.black : Color.white.opacity(0.45))
+            .padding(.horizontal, 22)
+            .frame(minWidth: width, maxWidth: width ?? .infinity)
+            .frame(height: 46)
+            .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.1)))
+            .overlay(Capsule().strokeBorder(.white.opacity(active ? 0 : 0.15)))
+            .contentShape(Capsule())
+            .animation(.easeOut(duration: 0.2), value: active)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled || busy)
     }
 }
 
@@ -236,7 +266,7 @@ private struct LoginField: View {
 }
 
 /// Slowly drifting mesh gradient in deep, warm tones.
-private struct AuroraBackground: View {
+struct AuroraBackground: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { context in
             let t = Float(context.date.timeIntervalSince(animationClockStart))

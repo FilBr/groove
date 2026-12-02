@@ -91,6 +91,16 @@ final class AppModel {
     /// Bumped when the skipped versions or how album pages show them change.
     private(set) var variantRevision = 0
     private(set) var sync: SyncState?
+    /// This device finished or skipped the setup shown after signing in.
+    private(set) var setupDone = true
+    /// Bumped when a connection is saved or removed, so views reading core settings that aren't flows refresh.
+    private(set) var connectionRevision = 0
+    func connectionsChanged() { connectionRevision += 1 }
+    /// Reads core settings that aren't flows, again whenever a connection or synced setting changes.
+    func connections<T>(_ read: (GrooveCore) -> T) -> T {
+        _ = (connectionRevision, syncRevision)
+        return read(core)
+    }
     /// Bumps when another device changed a synced setting, so settings pages reload.
     private(set) var syncRevision = 0
     var playlists: [Playlist] = []
@@ -244,6 +254,7 @@ final class AppModel {
             watch(core.sidecarConnected) { [unowned self] (b: KotlinBoolean?) in sidecarConnected = b?.boolValue ?? false },
             watch(core.cast.haUsingLocal) { [unowned self] (v: KotlinBoolean?) in haUsingLocal = v?.boolValue ?? false },
             watch(core.sync.state) { [unowned self] (s: SyncState?) in sync = s },
+            watch(core.setupDone) { [unowned self] (b: KotlinBoolean?) in setupDone = b?.boolValue ?? true },
             watch(core.syncRevision) { [unowned self] (r: KotlinInt?) in
                 guard let r, r.intValue != syncRevision else { return }
                 syncRevision = r.intValue
