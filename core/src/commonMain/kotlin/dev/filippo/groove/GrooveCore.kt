@@ -1,5 +1,6 @@
 package dev.filippo.groove
 
+import dev.filippo.groove.setup.SetupStep
 import dev.filippo.groove.subsonic.redact
 import kotlin.time.Clock
 import dev.filippo.groove.subsonic.ScrobbleQueue
@@ -110,6 +111,7 @@ class GrooveCore(
         this(store, engine, platform, defaultDeviceName, MainScope(), cache)
 
     private val store = SyncedStore(store)
+    private val scrobbles = ScrobbleQueue(this.store)
 
     val http = HttpClient {
         install(WebSockets) { pingIntervalMillis = 20.seconds.inWholeMilliseconds }
@@ -118,6 +120,32 @@ class GrooveCore(
 
     private val _credentials = MutableStateFlow(loadCredentials())
     val credentials: StateFlow<Credentials?> = _credentials.asStateFlow()
+
+    private val _setupDone = MutableStateFlow(
+        // "1" done, "0" pending; installs signed in before setup existed skip it.
+        (store.read("setupDone") ?: (if (_credentials.value != null) "1" else "0").also { store.write("setupDone", it) }) == "1",
+    )
+    /** Whether this device has finished (or skipped) the setup shown after signing in. Per device. */
+    val setupDone: StateFlow<Boolean> = _setupDone.asStateFlow()
+
+    fun finishSetup() {
+        store.write("setupDone", "1")
+        _setupDone.value = true
+    }
+
+    /** Shows setup again on this device; signing out does this too. */
+    fun restartSetup() {
+        store.write("setupDone", "0")
+        _setupDone.value = false
+    }
+
+    /** Whether a setup step already has something set up, e.g. after joining with a code. */
+    fun isSetUp(step: SetupStep): Boolean = when (step) {
+        SetupStep.HOME -> homeWifi.value.isNotEmpty() || localServer.value.isNotBlank()
+        SetupStep.SPEAKERS -> cast.homeAssistant.configured
+        SetupStep.DISCOVER -> soulSyncSettings.configured || spotifyConfigured || youTubeConfigured
+        SetupStep.DEVICES -> sync.state.value.paired
+    }
 
     private var lastClient: SubsonicClient? = null
 
@@ -243,12 +271,13 @@ class GrooveCore(
         }
     }
 
+    /** Checks a local address with the saved login, or throws why it failed. */
     @Throws(Exception::class)
     suspend fun testLocalServer(url: String): String {
-        val c = _credentials.value ?: return "Sign in first"
+        val c = _credentials.value ?: throw Exception("Sign in first")
         val base = url.trim().trimEnd('/').let { if ("://" in it) it else "http://$it" }
         return runCatching { withTimeout(4_000) { SubsonicClient(http, c, null, base).ping() }; "Reachable" }
-            .getOrElse { "Not reachable: ${redact(it.message) ?: it::class.simpleName}" }
+            .getOrElse { throw Exception("Not reachable: ${redact(it.message) ?: it::class.simpleName}") }
     }
 
     fun saveLocalServer(url: String) {
@@ -418,13 +447,13 @@ class GrooveCore(
         recheckSoulSync()
     }
 
-    /** Checks a local address with the saved key. */
+    /** Checks a local address with the saved key, or throws why it failed. */
     @Throws(Exception::class)
     suspend fun testSoulSyncLocal(url: String): String {
-        val settings = soulSyncSettings.takeIf { it.configured } ?: return "Set up SoulSync first"
+        val settings = soulSyncSettings.takeIf { it.configured } ?: throw Exception("Connect SoulSync first")
         val base = url.trim().let { if ("://" in it) it else "http://$it" }
         return runCatching { withTimeout(4_000) { SoulSyncClient(http, settings.copy(url = base)).check() }; "SoulSync answers here" }
-            .getOrElse { "Not reachable from here: ${redact(it.message) ?: it::class.simpleName}" }
+            .getOrElse { throw Exception("Not reachable from here: ${redact(it.message) ?: it::class.simpleName}") }
     }
 
     /** Uses a SoulSync instance for this run only, without saving it (screenshot testing). */
@@ -853,6 +882,7 @@ class GrooveCore(
         }
         LOGIN_KEYS.forEach { store.write(it, null) }
         _credentials.value = null
+        restartSetup()
         restartContinuity()
     }
 
@@ -980,7 +1010,6 @@ class GrooveCore(
     }
 
 
-    private val scrobbles = ScrobbleQueue(store)
 
     private fun watchScrobbles() = scope.launch {
         // Back online: send what was played meanwhile.

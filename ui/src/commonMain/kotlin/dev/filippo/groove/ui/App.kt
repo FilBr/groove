@@ -96,6 +96,9 @@ fun App(app: AppState) {
                 if (c == null) {
                     AmbientBackground(Palette.Fallback)
                     LoginScreen(app)
+                } else if (!app.setupDone) {
+                    AmbientBackground(Palette.Fallback)
+                    SetupScreen(app)
                 } else {
                     CompositionLocalProvider(LocalClient provides c) {
                         val nowPalette = rememberCoverPalette(now.current?.coverArt)

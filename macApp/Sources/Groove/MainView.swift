@@ -29,8 +29,9 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let client = model.client {
-            MainView(client: client)
+        // Launching with `-GrooveShowLogin YES` shows sign-in without signing out, for screenshots.
+        if let client = model.client, !UserDefaults.standard.bool(forKey: "GrooveShowLogin") {
+            if model.setupDone { MainView(client: client) } else { SetupView() }
         } else {
             LoginView()
         }
