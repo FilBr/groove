@@ -99,7 +99,6 @@ import dev.filippo.groove.NowPlaying
 import dev.filippo.groove.cast.CastTarget
 import dev.filippo.groove.player.RepeatMode
 import dev.filippo.groove.subsonic.Song
-import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
 
 /** Playback position that keeps advancing between state updates while playing. */
@@ -107,12 +106,13 @@ import kotlinx.coroutines.delay
 fun rememberPosition(now: NowPlaying, tickMs: Long = 500): Long {
     var position by remember { mutableLongStateOf(now.positionMs) }
     val visible = LocalApp.current.visible
-    val since = remember(now) { TimeSource.Monotonic.markNow() }
+    val player = LocalApp.current.core.player
     LaunchedEffect(now, visible) {
         val remote = now.remote
         fun current(): Long {
             if (!now.playing) return now.positionMs
-            val p = remote?.positionNow() ?: (now.positionMs + since.elapsedNow().inWholeMilliseconds)
+            // The player's own clock holds still while buffering, e.g. while a speaker is starting.
+            val p = remote?.positionNow() ?: player.positionNow()
             return p.coerceAtMost(now.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
         }
         position = current()

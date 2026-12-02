@@ -481,6 +481,9 @@ class SettingsSync internal constructor(
         selector = sel
         udp = runCatching {
             aSocket(sel).udp().bind(InetSocketAddress("0.0.0.0", port)) { broadcast = true; reuseAddress = true; reusePort = true }
+        }.recoverCatching {
+            // Android has no SO_REUSEPORT.
+            aSocket(sel).udp().bind(InetSocketAddress("0.0.0.0", port)) { broadcast = true; reuseAddress = true }
         }.onFailure { println("GrooveSync UDP: ${it.message}") }.getOrNull()
         tcp = runCatching { aSocket(sel).tcp().bind("0.0.0.0", port) }
             .recoverCatching { aSocket(sel).tcp().bind("0.0.0.0", 0) }
@@ -540,12 +543,13 @@ class SettingsSync internal constructor(
         }
     }
 
-    private suspend fun <T> talk(host: String, port: Int, block: suspend (ByteReadChannel, ByteWriteChannel) -> T): T {
+    // Android refuses socket work on the main thread.
+    private suspend fun <T> talk(host: String, port: Int, block: suspend (ByteReadChannel, ByteWriteChannel) -> T): T = withContext(Dispatchers.Default) {
         val sel = SelectorManager(Dispatchers.Default)
         try {
             val socket = withTimeout(5_000) { aSocket(sel).tcp().connect(host, port) }
             try {
-                return block(socket.openReadChannel(), socket.openWriteChannel(autoFlush = true))
+                block(socket.openReadChannel(), socket.openWriteChannel(autoFlush = true))
             } finally {
                 socket.close()
             }

@@ -17,7 +17,18 @@ import dev.filippo.groove.hub.Sidecar
 import dev.filippo.groove.hub.Verifier
 import dev.filippo.groove.hub.sidecarModule
 import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.request.forms.FormDataContent
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.headersOf
+import java.time.Instant
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import java.security.MessageDigest
@@ -61,12 +72,42 @@ class GrooveContinuityTest {
         override fun setRepeat(mode: Int) {}
     }
 
-    private class Device(val id: String, val player: PlayerController, val engine: Engine, val continuity: GrooveContinuity)
+    /** Keeps one play queue like Navidrome does, shared by every device signed in to it. */
+    private class FakeNavidrome(songs: List<Song>) {
+        private val catalog = songs.associateBy { it.id }
+        private val json = Json { encodeDefaults = false }
+        @Volatile private var saved: String? = null
 
-    private fun device(scope: CoroutineScope, id: String, user: String, sync: SettingsSync?, server: String = "http://127.0.0.1:9", sidecar: Boolean = false): Device {
-        // No Navidrome there: server calls fail fast, so only the device-to-device paths are exercised.
+        val http = HttpClient(MockEngine { request ->
+            val form = (request.body as? FormDataContent)?.formData
+            val extra = when (request.url.encodedPath.substringAfterLast('/')) {
+                "savePlayQueue" -> {
+                    val entry = form?.getAll("id").orEmpty().mapNotNull { catalog[it] }
+                    val queue = buildJsonObject {
+                        put("entry", json.encodeToJsonElement(ListSerializer(Song.serializer()), entry))
+                        put("current", form?.get("current"))
+                        put("position", form?.get("position")?.toLong())
+                        put("changed", Instant.now().toString())
+                        put("changedBy", "groove")
+                    }
+                    saved = ""","playQueue":$queue"""
+                    ""
+                }
+                "getPlayQueue" -> saved.orEmpty()
+                else -> ""
+            }
+            respond("""{"subsonic-response":{"status":"ok","version":"1.16.1"$extra}}""", headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        })
+    }
+
+    private class Device(val id: String, val player: PlayerController, val engine: Engine, val continuity: GrooveContinuity) {
+        val song get() = player.state.value.current?.id
+    }
+
+    private fun device(scope: CoroutineScope, id: String, user: String, sync: SettingsSync?, server: String = "http://127.0.0.1:9", sidecar: Boolean = false, navidrome: FakeNavidrome? = null): Device {
+        // Without a fake Navidrome nothing answers there: server calls fail fast, so only the device-to-device paths are exercised.
         val creds = Credentials.fromPassword(server, user, "pw-$user")
-        val http = HttpClient { install(WebSockets) }
+        val http = navidrome?.http ?: HttpClient { install(WebSockets) }
         val client = SubsonicClient(http, creds)
         val engine = Engine()
         val player = PlayerController(engine, { client }, scope)
@@ -164,9 +205,55 @@ class GrooveContinuityTest {
         assertTrue(a.engine.playing)
         scope.cancel()
     }
+
+    @Test
+    fun handOffAndControlOverTheHomeNetworkAlone() = runBlocking(Dispatchers.Default) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val mix = listOf(Song("s1", "One", duration = 180), Song("s2", "Two", duration = 180), Song("s3", "Three", duration = 180))
+        val album = listOf(Song("x1", "Album one", duration = 180), Song("x2", "Album two", duration = 180))
+        val navidrome = FakeNavidrome(mix + album)
+        val (sa, sb) = listOf("A", "B").map { SettingsSync(SyncedStore(Memory()), it, { it }, scope, { true }, LAN_PORT) {} }
+        sa.startPairing()
+        delay(500)
+        sb.join(sa.state.value.code!!)
+
+        val a = device(scope, "A", "filippo", sa, navidrome = navidrome)
+        val b = device(scope, "B", "filippo", sb, navidrome = navidrome)
+        listOf(a, b).forEach { it.continuity.start() }
+        try {
+            a.player.load(mix)
+            waitFor("B to see A playing") { b.continuity.activeDeviceId.value == "A" && b.continuity.remote.value?.state?.playing == true }
+
+            a.continuity.transferTo("B")
+            waitFor("B to take over, playing") { b.engine.playing && b.song == "s1" }
+            assertFalse(a.engine.playing)
+            waitFor("A to see B playing") { a.continuity.activeDeviceId.value == "B" }
+
+            a.continuity.command("B", RemoteCommand("next"))
+            waitFor("B to skip") { b.song == "s2" }
+            a.continuity.command("B", RemoteCommand("toggle"))
+            waitFor("B to pause") { !b.engine.playing }
+            a.continuity.command("B", RemoteCommand("toggle"))
+            waitFor("B to resume") { b.engine.playing }
+
+            a.continuity.command("B", RemoteCommand("load", 0, album))
+            waitFor("B to play the album") { b.engine.playing && b.song == "x1" }
+            waitFor("A to see the album playing on B") { a.continuity.remote.value?.state?.let { it.queue.getOrNull(it.index)?.id } == "x1" }
+
+            a.continuity.transferTo("A")
+            waitFor("A to pull the album back") { a.engine.playing && a.song == "x1" }
+            waitFor("B to stop") { !b.engine.playing }
+
+            b.continuity.command("A", RemoteCommand("next"))
+            waitFor("A to skip from B") { a.song == "x2" }
+        } finally {
+            scope.cancel()
+        }
+    }
 }
 
 private const val TEST_PORT = 47924
 private const val SIDECAR_PORT = 47925
+private const val LAN_PORT = 47926
 
 private fun md5Hex(text: String) = MessageDigest.getInstance("MD5").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }

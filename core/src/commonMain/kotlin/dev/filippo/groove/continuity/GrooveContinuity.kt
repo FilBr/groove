@@ -226,6 +226,7 @@ class GrooveContinuity internal constructor(
         _elsewhere.value = null
         claim = now()
         queueMemory.adopt(queue)
+        queueMemory.tookOver()
         val index = queue.index.coerceIn(queue.songs.indices)
         player.load(queue.songs, index, session.positionNow(), play = true)
     }
@@ -279,9 +280,9 @@ class GrooveContinuity internal constructor(
     private fun handOff(target: String) {
         val song = player.state.value.current ?: return
         scope.launch {
-            runCatching { queueMemory.pushNow() }.onFailure { _lastError.value = redact(it.message); return@launch }
             player.pause()
             val pos = player.positionNow()
+            runCatching { queueMemory.handOver(pos) }.onFailure { player.play(); _lastError.value = redact(it.message); return@launch }
             val s = player.state.value
             send(ServerCommand(newId(), target, "takeover", now(), pos, song.id, shuffle = s.shuffle, repeat = s.repeat))
         }
@@ -296,6 +297,7 @@ class GrooveContinuity internal constructor(
             send(ServerCommand(newId(), from.id, "release", now()))
             val saved = runCatching { client()?.playQueue() }.getOrNull()
             saved?.let(queueMemory::adopt)
+            queueMemory.tookOver()
             val queue = saved?.songs.orEmpty()
             val (songs, index) = queue.indexOfFirst { it.id == song.id }.let { if (it >= 0) queue to it else listOf(song) to 0 }
             val stopped = if (from.playing) awaitStopped(from.id) else from
@@ -471,6 +473,7 @@ class GrooveContinuity internal constructor(
                 val index = queue.indexOfFirst { it.id == command.songId }
                 if (index < 0) return@launch
                 claim = now()
+                queueMemory.tookOver()
                 val position = if (command.action == "takeover") command.value ?: 0 else 0
                 player.load(queue, index, position, play = true)
                 if (command.shuffle != null && command.repeat != null) player.adoptModes(command.shuffle, command.repeat)

@@ -13,6 +13,9 @@ kotlin {
         namespace = "dev.filippo.groove.core"
         compileSdk = 37
         minSdk = 26
+        withDeviceTestBuilder {}.configure {
+            instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        }
     }
     jvm("desktop")
 
@@ -43,6 +46,13 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.ktor.client.okhttp)
             api(libs.coroutines.android)
+        }
+        named("androidDeviceTest") {
+            dependencies {
+                implementation(libs.kotlin.test)
+                implementation(libs.androidx.test.runner)
+                implementation(libs.androidx.test.junit)
+            }
         }
         named("desktopMain") {
             dependencies {
