@@ -130,6 +130,8 @@ class GrooveContinuity internal constructor(
     private val foreground: StateFlow<Boolean>,
     private val focused: StateFlow<Boolean> = foreground,
     private val speaker: StateFlow<String?> = MutableStateFlow(null),
+    /** Relays the same messages between this user's devices away from home, when the server has one. */
+    private val sidecar: SidecarLink? = null,
 ) : Continuity {
     private val _connected = MutableStateFlow(false)
     override val connected: StateFlow<Boolean> = _connected.asStateFlow()
@@ -161,7 +163,7 @@ class GrooveContinuity internal constructor(
     private var statuses: Map<String, DeviceStatus> = emptyMap()
     private var online: Map<String, DeviceStatus> = emptyMap()
     private var outbox: List<ServerCommand> = emptyList()
-    private val executed = mutableSetOf<String>()
+    private val executed = LinkedHashSet<String>()
 
     private var remoteKey: Any? = null
     private var queueCache: Pair<String, Long>? = null
@@ -178,6 +180,8 @@ class GrooveContinuity internal constructor(
         restoreCache()
         sync?.onMessage = { from, kind, body -> if (kind == KIND) scope.launch { receive(from, body) } }
         sync?.onPeerFound = { publishRequests.tryEmit(Unit) }
+        sidecar?.onMessage = { from, kind, body -> if (kind == KIND) scope.launch { receive(from, body) } }
+        jobs += scope.launch { sidecar?.ready?.collect { publishRequests.tryEmit(Unit) } }
         queueMemory.onTakenOver = { takenOver(it) }
         jobs += scope.launch { publishLoop() }
         jobs += scope.launch { expireLoop() }
@@ -201,6 +205,7 @@ class GrooveContinuity internal constructor(
         jobs.clear()
         sync?.onMessage = null
         sync?.onPeerFound = null
+        sidecar?.onMessage = null
         queueMemory.canPush = { true }
         queueMemory.onTakenOver = null
         _connected.value = false
@@ -333,18 +338,21 @@ class GrooveContinuity internal constructor(
         // Only this user's devices count, even inside the same sync group.
         if (status.id != from || status.id == deviceId || !status.user.matches(me())) return
         val isNew: Boolean
+        val due: List<ServerCommand>
         stateLock.withLock {
+            // The same status can come both directly and through the sidecar, in any order.
+            if (!status.bye && (statuses[from]?.at ?: 0) > status.at) return
             isNew = from !in online
             statuses = if (status.bye) statuses - from else statuses + (from to status.copy(seen = now()))
             refresh()
+            due = status.cmds.filter { it.to == deviceId && it.id !in executed && now() - it.at < COMMAND_TTL_MS }
+            executed += due.map { it.id }
+            while (executed.size > MAX_EXECUTED) executed.remove(executed.first())
         }
         statusArrived.tryEmit(status)
         // Lets a device that just appeared learn about this one right away.
         if (isNew && !status.bye) publishRequests.tryEmit(Unit)
-        status.cmds.filter { it.to == deviceId && it.id !in executed && now() - it.at < COMMAND_TTL_MS }.forEach {
-            executed += it.id
-            execute(it)
-        }
+        due.forEach(::execute)
     }
 
     /** Drops devices that went quiet. */
@@ -532,7 +540,7 @@ class GrooveContinuity internal constructor(
     }
 
     private suspend fun publish(bye: Boolean = false) {
-        val link = sync ?: return
+        if (sync == null && sidecar == null) return
         val s = player.state.value
         val now = now()
         outbox = outbox.filter { now - it.at < COMMAND_TTL_MS }
@@ -554,7 +562,9 @@ class GrooveContinuity internal constructor(
             bye = bye,
             cmds = outbox,
         )
-        link.sendToPeers(KIND, json.encodeToString(DeviceStatus.serializer(), status))
+        val text = json.encodeToString(DeviceStatus.serializer(), status)
+        sidecar?.send(KIND, text)
+        sync?.sendToPeers(KIND, text)
     }
 
     /** Older builds kept a hidden "Groove · <device>" playlist per device: remove this user's. */
@@ -593,6 +603,7 @@ class GrooveContinuity internal constructor(
         const val ONLINE_MS = 75_000L
         const val EXPIRE_EVERY_MS = 15_000L
         const val COMMAND_TTL_MS = 20_000L
+        const val MAX_EXECUTED = 500
         const val PAUSED_ACTIVE_MS = 10 * 60_000L
         const val ELSEWHERE_POLL_MS = 15_000L
         const val ELSEWHERE_MS = 2 * 60_000L

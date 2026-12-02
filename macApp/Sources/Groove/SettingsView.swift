@@ -627,9 +627,14 @@ private struct DeviceSettings: View {
             } header: {
                 Text("This device")
             } footer: {
-                Text("Devices signed in to the same server can hand playback to each other and act as remotes.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Your devices at home (paired under Sync between devices) can hand playback to each other and act as remotes. Signed in elsewhere, they can continue what another one was playing.")
+                    Text(model.sidecarConnected
+                         ? "Away from home: on, through the Groove sidecar on your server."
+                         : "Away from home: remote control needs the Groove sidecar on your server (optional).")
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             }
             HStack {
                 status

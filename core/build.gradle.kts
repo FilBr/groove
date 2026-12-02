@@ -49,6 +49,12 @@ kotlin {
                 implementation(libs.ktor.client.okhttp)
             }
         }
+        named("desktopTest") {
+            dependencies {
+                implementation(project(":hub"))
+                implementation(libs.ktor.server.netty)
+            }
+        }
         macosMain.dependencies {
             implementation(libs.ktor.client.darwin)
         }

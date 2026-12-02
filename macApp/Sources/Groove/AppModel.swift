@@ -40,6 +40,7 @@ final class AppModel {
     private(set) var hiddenSpeakers: Set<String> = []
     private(set) var castTarget: CastTarget?
     private(set) var elsewhere: Elsewhere?
+    private(set) var sidecarConnected = false
     private(set) var castSearching = false
     private(set) var castError: String?
     /** The speaker's volume (0–100) while casting, once it's known. */
@@ -240,6 +241,7 @@ final class AppModel {
             watch(core.cast.hidden) { [unowned self] (h: Set<String>?) in hiddenSpeakers = h ?? [] },
             watch(core.cast.active) { [unowned self] (t: CastTarget?) in castTarget = t },
             watch(core.elsewhere) { [unowned self] (e: Elsewhere?) in elsewhere = e },
+            watch(core.sidecarConnected) { [unowned self] (b: KotlinBoolean?) in sidecarConnected = b?.boolValue ?? false },
             watch(core.cast.haUsingLocal) { [unowned self] (v: KotlinBoolean?) in haUsingLocal = v?.boolValue ?? false },
             watch(core.sync.state) { [unowned self] (s: SyncState?) in sync = s },
             watch(core.syncRevision) { [unowned self] (r: KotlinInt?) in

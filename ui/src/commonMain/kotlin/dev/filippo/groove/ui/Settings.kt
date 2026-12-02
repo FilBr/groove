@@ -698,13 +698,18 @@ private fun StorageCard() {
     }
 }
 
+private const val DEVICES_HELP = "Your devices at home (paired under Sync between devices) can hand playback to each other and act as remotes. Signed in elsewhere, they can continue what another one was playing."
+private const val AWAY_ON = "Away from home: on, through the Groove sidecar on your server."
+private const val AWAY_OFF = "Away from home: remote control needs the Groove sidecar on your server (optional)."
+
 @Composable
 private fun DevicesCard() {
     val core = LocalApp.current.core
     val hub by core.hub.collectAsState()
     val continuity by core.continuity.collectAsState()
     val name = remember(hub) { TextFieldState(hub.deviceName) }
-    SettingsCard("This device", "Devices signed in to the same server can hand playback to each other and act as remotes.") {
+    val away by core.sidecarConnected.collectAsState()
+    SettingsCard("This device", DEVICES_HELP) {
         GlassField("This device's name", name)
         AccentButton("Save", Icons.Default.Check, enabled = name.text.isNotBlank() && name.text.toString().trim() != hub.deviceName) {
             core.saveHub(hub.copy(deviceName = name.text.toString().trim()))
@@ -716,6 +721,7 @@ private fun DevicesCard() {
             val others = devices.size - 1
             StatusLine(connected, if (connected) (if (others == 0) "No other devices online" else "${plural(others, "other device")} online") else "Not connected" + (error?.let { ": $it" } ?: ""))
         }
+        Text(if (away) AWAY_ON else AWAY_OFF, style = body(13.sp, color = Ink.secondary))
     }
 }
 
