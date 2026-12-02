@@ -1,5 +1,6 @@
 package dev.filippo.groove.continuity
 
+import dev.filippo.groove.subsonic.redact
 import dev.filippo.groove.player.PlayerController
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocket
@@ -101,7 +102,7 @@ class ContinuityClient(
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _lastError.value = e.message ?: e::class.simpleName
+                _lastError.value = redact(e.message) ?: e::class.simpleName
             }
             _connected.value = false
             _devices.value = emptyList()

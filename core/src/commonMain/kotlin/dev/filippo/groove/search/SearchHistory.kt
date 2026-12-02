@@ -7,14 +7,9 @@ import dev.filippo.groove.subsonic.Playlist
 import dev.filippo.groove.subsonic.SEARCH_HISTORY_MARKER
 import dev.filippo.groove.subsonic.Song
 import dev.filippo.groove.subsonic.SubsonicClient
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.time.Clock
@@ -65,18 +60,22 @@ internal data class SearchHistoryDoc(
     }
 }
 
-/** Spotify-style recent searches, newest first, kept in step across devices through a hidden playlist on the server. */
+/** Spotify-style recent searches, newest first, kept in step with paired devices through settings sync. */
 class SearchHistory(
     private val store: KeyValueStore,
-    private val scope: CoroutineScope,
     private val client: () -> SubsonicClient?,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
-    private var doc = store.read(KEY)?.let { decode(it) } ?: SearchHistoryDoc()
-    private val _items = MutableStateFlow(doc.items)
+    private val state = MutableStateFlow(store.read(KEY)?.let { decode(it) } ?: SearchHistoryDoc())
+    private val _items = MutableStateFlow(state.value.items)
     val items: StateFlow<List<RecentSearch>> = _items
-    private val syncing = Mutex()
-    private var push: Job? = null
+    private var legacyChecked = false
+
+    /** Called after a change made on this device, so it can be shared. */
+    internal var onChange: (() -> Unit)? = null
+
+    /** Asks paired devices for their changes. */
+    internal var onRefresh: (() -> Unit)? = null
 
     fun list(): List<RecentSearch> = _items.value
 
@@ -91,43 +90,51 @@ class SearchHistory(
     fun addPlaylist(playlist: Playlist) = add(RecentSearch(RecentKind.PLAYLIST, playlist.id, playlist.name, null, playlist.coverArt))
 
     /** Moves [item] back to the top, e.g. when it's opened from the history itself. */
-    fun add(item: RecentSearch) = change(doc.merge(SearchHistoryDoc(listOf(item.copy(at = now())))))
+    fun add(item: RecentSearch) = change(SearchHistoryDoc(listOf(item.copy(at = now()))))
 
-    fun remove(item: RecentSearch) = change(doc.merge(SearchHistoryDoc(removed = mapOf(item.key to now()))))
+    fun remove(item: RecentSearch) = change(SearchHistoryDoc(removed = mapOf(item.key to now())))
 
-    fun clear() = change(doc.merge(SearchHistoryDoc(clearedAt = now())))
+    fun clear() = change(SearchHistoryDoc(clearedAt = now()))
 
-    /** Brings in changes made on other devices, and shares ours. */
+    /** Brings in changes made on other devices. */
     @Throws(Exception::class)
     suspend fun refresh() {
+        onRefresh?.invoke()
+        absorbLegacyPlaylists()
+    }
+
+    /** Older builds kept the history in a hidden playlist: merge it in once per launch and delete it. */
+    private suspend fun absorbLegacyPlaylists() {
+        if (legacyChecked) return
         val c = client() ?: return
-        syncing.withLock {
-            val playlists = runCatching { c.allPlaylists() }.getOrNull()?.filter { it.isSearchHistory } ?: return
-            val remote = playlists.mapNotNull { p -> p.comment?.removePrefix(SEARCH_HISTORY_MARKER)?.let { decode(it) } }
-                .fold(SearchHistoryDoc()) { a, b -> a.merge(b) }
-            set(doc.merge(remote))
-            val main = playlists.firstOrNull()
-            if (main != null && remote == doc && playlists.size == 1) return
-            if (main == null && doc == SearchHistoryDoc()) return
-            val id = main?.id ?: runCatching { c.createPlaylist(PLAYLIST_NAME) }.getOrNull() ?: return
-            runCatching { c.updatePlaylist(id, comment = SEARCH_HISTORY_MARKER + json.encodeToString(SearchHistoryDoc.serializer(), doc)) }
-            playlists.drop(1).forEach { runCatching { c.deletePlaylist(it.id) } }
-        }
+        val playlists = runCatching { c.allPlaylists() }.getOrNull()?.filter { it.isSearchHistory } ?: return
+        legacyChecked = true
+        if (playlists.isEmpty()) return
+        val remote = playlists.mapNotNull { p -> p.comment?.removePrefix(SEARCH_HISTORY_MARKER)?.let { decode(it) } }
+            .fold(SearchHistoryDoc()) { a, b -> a.merge(b) }
+        if (mergeIn(remote)) onChange?.invoke()
+        playlists.forEach { runCatching { c.deletePlaylist(it.id) } }
     }
 
-    private fun change(new: SearchHistoryDoc) {
-        set(new)
-        push?.cancel()
-        push = scope.launch {
-            delay(PUSH_DELAY_MS)
-            runCatching { refresh() }
-        }
+    internal fun exportDoc(): String = json.encodeToString(SearchHistoryDoc.serializer(), state.value)
+
+    /** Merges a copy from another device. */
+    internal fun importDoc(text: String) {
+        decode(text)?.let { mergeIn(it) }
     }
 
-    private fun set(new: SearchHistoryDoc) {
-        doc = new
+    private fun change(delta: SearchHistoryDoc) {
+        mergeIn(delta)
+        onChange?.invoke()
+    }
+
+    private fun mergeIn(other: SearchHistoryDoc): Boolean {
+        val old = state.getAndUpdate { it.merge(other) }
+        val new = state.value
+        if (new == old) return false
         _items.value = new.items
         store.write(KEY, json.encodeToString(SearchHistoryDoc.serializer(), new))
+        return true
     }
 
     private fun decode(text: String) = runCatching { json.decodeFromString(SearchHistoryDoc.serializer(), text) }.getOrNull()
@@ -136,7 +143,5 @@ class SearchHistory(
 
     private companion object {
         const val KEY = "searchHistory"
-        const val PLAYLIST_NAME = "Groove · Search history"
-        const val PUSH_DELAY_MS = 2_000L
     }
 }

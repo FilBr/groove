@@ -1,5 +1,6 @@
 package dev.filippo.groove.cast
 
+import dev.filippo.groove.subsonic.redact
 import dev.filippo.groove.player.EngineItem
 import dev.filippo.groove.player.EngineListener
 import dev.filippo.groove.player.EngineState
@@ -60,7 +61,7 @@ internal class DlnaEngine(
         worker = scope.launch {
             for (command in commands) runCatching { lock.withLock { command() } }
                 .onSuccess { reached = true }
-                .onFailure { onError(it.message ?: "${target.name} didn't respond") }
+                .onFailure { onError(redact(it.message) ?: "${target.name} didn't respond") }
         }
         poller = scope.launch {
             while (true) {

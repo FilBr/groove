@@ -52,6 +52,8 @@ class GrooveApplication : Application() {
         app.waveform = { waveforms.get(it) }
         watchNetwork(core)
         keepAwakeWhileCasting(core)
+        // Wi-Fi drops broadcasts without it, so other Groove devices at home couldn't find this one.
+        getSystemService(WifiManager::class.java).createMulticastLock("groove:devices").apply { setReferenceCounted(false) }.acquire()
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
     }
 

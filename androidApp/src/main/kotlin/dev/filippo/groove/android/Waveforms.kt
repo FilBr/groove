@@ -10,6 +10,7 @@ import android.util.Log
 import android.util.LruCache
 import dev.filippo.groove.GrooveCore
 import dev.filippo.groove.subsonic.Song
+import dev.filippo.groove.subsonic.redact
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -31,7 +32,7 @@ class Waveforms(context: Context, private val core: GrooveCore) {
         return lock.withLock {
             memory.get(song.id) ?: withContext(Dispatchers.IO) {
                 read(song.id) ?: runCatching { decode(song) }
-                    .onFailure { Log.w("GrooveWave", "${song.id}: ${it.message}") }
+                    .onFailure { Log.w("GrooveWave", "${song.id}: ${redact(it.message)}") }
                     .getOrNull()?.also { write(song.id, it) }
             }?.also { memory.put(song.id, it) }
         }

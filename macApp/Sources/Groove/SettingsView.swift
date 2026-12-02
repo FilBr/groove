@@ -116,6 +116,38 @@ private struct AccountRow: View {
     }
 }
 
+/// Signed in with an API key, or a field to switch to one.
+private struct ApiKeyRows: View {
+    @Environment(AppModel.self) private var model
+    let usesKey: Bool
+    @State private var key = ""
+    @State private var status: String?
+    @State private var busy = false
+
+    var body: some View {
+        if usesKey {
+            LabeledContent("Signed in with", value: "API key")
+        } else {
+            LabeledContent("Signed in with", value: "Password token")
+            HStack {
+                SecureField("API key", text: $key, prompt: Text(Credentials.companion.API_KEY_PREFIX + "…"))
+                Button("Use Key") {
+                    busy = true
+                    status = nil
+                    Task {
+                        do { try await model.core.useApiKey(key: key) } catch { status = error.localizedDescription }
+                        busy = false
+                    }
+                }
+                .disabled(key.isEmpty || busy)
+            }
+            Text(status ?? "A Navidrome API key (Navidrome → Players → this device) can be revoked on its own and has nothing to do with your password.")
+                .font(.footnote)
+                .foregroundStyle(status == nil ? Color.secondary : Color.red)
+        }
+    }
+}
+
 /// Signing in, Navidrome's local address and the home Wi-Fi networks.
 private struct AccountSettings: View {
     @Environment(AppModel.self) private var model
@@ -126,6 +158,7 @@ private struct AccountSettings: View {
                 if let c = model.client?.credentials {
                     LabeledContent("Server", value: c.serverUrl)
                     LabeledContent("Username", value: c.username)
+                    ApiKeyRows(usesKey: c.usesApiKey)
                     LocalAddressRows(
                         prompt: "http://192.168.1.10:4533",
                         saved: { model.localServer },
