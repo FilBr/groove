@@ -177,7 +177,7 @@ struct MainView: View {
         .padding(.horizontal, 8)
         .overlay(alignment: .trailing) {
             if showQueue {
-                QueueView()
+                QueueView().environment(\.router, router)
                     .frame(width: 320)
                     .glassCard()
                     .padding(.top, 8)

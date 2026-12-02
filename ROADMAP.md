@@ -334,6 +334,8 @@ Compose wide layout (≥840dp: Windows, also Android tablets) rebuilt to mirror 
 - [x] Android Now Playing: album name opens the album
 - [x] Several credited artists: tapping the artist (Android Now Playing, "Go to artists" in the song menu) asks which one; the Mac player bar's artist opens a small chooser. Mac track lists already link each artist separately
 - [ ] **Check:** Android Now Playing lyrics card, waveform (also on mobile data and with a downloaded song), album tap, a song with several artists; Mac player bar with several artists
+- [x] Go to artist from any song (0.1.5): Mac song, queue and Discover menus get "Go to Album" and "Go to Artist" (a submenu to pick one when several are credited); Windows song rows open their menu on right-click. On Mac and Windows each artist name (and the album) under a song's title is its own link
+- [ ] Bug: an artist credited only on other artists' tracks (e.g. a featured artist) opens an empty page ("0 releases · 0 songs"); show the songs they appear on
 
 - [ ] Windows build on the PC (`gradlew.bat :desktopApp:packageMsi`)
 - [x] Refresh library button on the home page (small icon next to Shuffle all; Mac also ⌘R)

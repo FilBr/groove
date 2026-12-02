@@ -1,5 +1,8 @@
 package dev.filippo.groove.ui
 
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.ui.composed
@@ -158,6 +161,19 @@ fun Modifier.dialogCard(): Modifier {
         .clip(shape)
         .background(Color(0xFF1B1A21))
         .border(1.dp, Ink.stroke, shape)
+}
+
+/** Runs [action] on a right-click (mouse or trackpad); touch screens use long-press instead. */
+fun Modifier.onRightClick(action: () -> Unit): Modifier = pointerInput(action) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent()
+            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                event.changes.forEach { it.consume() }
+                action()
+            }
+        }
+    }
 }
 
 /** Clickable without the Material ripple; the design uses its own pressed states. */

@@ -1,5 +1,11 @@
 package dev.filippo.groove.ui
 
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.BorderStroke
@@ -268,6 +274,7 @@ fun TrackRow(
             .alpha(if (unavailable) 0.38f else 1f)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) accent.copy(alpha = 0.18f) else Color.Transparent)
+            .onRightClick { if (!selecting) menu = true }
             .combinedClickable(
                 onLongClick = { if (selecting) app.toggleSelected(song) else menu = true },
                 onClick = { if (selecting) app.toggleSelected(song) else onClick() },
@@ -304,7 +311,13 @@ fun TrackRow(
             if (sub.isNotEmpty() || download != null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (download != null) SongDownloadBadge(download, accent)
-                    if (sub.isNotEmpty()) Text(sub, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (sub.isNotEmpty()) {
+                        if (LocalWide.current) {
+                            SongLinks(song, showArtist, style == RowStyle.Artwork)
+                        } else {
+                            Text(sub, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
             }
         }
@@ -314,6 +327,34 @@ fun TrackRow(
         Box { TrackMenu(song, accent, menu, onPlay = onClick, onRemove = onRemove) { menu = false } }
     }
     }
+}
+
+/** The line under a track's title with each artist and the album clickable, for mouse layouts. */
+@Composable
+private fun SongLinks(song: Song, showArtist: Boolean, showAlbum: Boolean) {
+    val app = LocalApp.current
+    val links = TextLinkStyles(hoveredStyle = SpanStyle(color = Ink.primary, textDecoration = TextDecoration.Underline))
+    val text = buildAnnotatedString {
+        fun link(label: String, screen: Screen) =
+            withLink(LinkAnnotation.Clickable(label, links) { app.navigate(screen) }) { append(label) }
+        if (showArtist) {
+            val refs = song.artists.distinctBy { it.id }
+            when {
+                refs.isNotEmpty() -> refs.forEachIndexed { i, ref ->
+                    if (i > 0) append(", ")
+                    link(ref.name, Screen.Artist(ref.id))
+                }
+                song.artistId != null && song.artist != null -> link(song.artist!!, Screen.Artist(song.artistId!!))
+                else -> append(song.artist.orEmpty())
+            }
+        }
+        val album = song.album?.takeIf { showAlbum && it.isNotEmpty() }
+        if (album != null) {
+            if (length > 0) append(" · ")
+            song.albumId?.let { link(album, Screen.Album(it)) } ?: append(album)
+        }
+    }
+    Text(text, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 /** Long-press menu of a track: rating, favourite and where it comes from. */

@@ -357,6 +357,7 @@ private struct DiscoverTrackRow: View {
                 Button("Play Next") { model.playNext([song]) }
                 Button("Add to Queue") { model.addToQueue([song]) }
                 AddToPlaylistMenu(songs: [song])
+                GoToMenu(song: song)
                 ShareMenu(item: ShareItem(song))
             } else {
                 OpenInYouTubeMusic(item: ShareItem(title: track.title, artist: track.artist))
