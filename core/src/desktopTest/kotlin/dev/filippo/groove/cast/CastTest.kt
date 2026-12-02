@@ -85,6 +85,93 @@ class CastTest {
         assertTrue("media_player/volume_set {\"volume_level\":0.5}" in calls, calls.toString())
     }
 
+    /** A Music Assistant speaker: `add` loads without playing, seek restarts the stream there, a new stream drops the mute. */
+    private class FakeSpeaker(val seekNeedsPlaying: Boolean) {
+        val calls = mutableListOf<String>()
+        var playing = false
+        var muted = false
+        var loaded = false
+        var elapsed = 0
+        val http = HttpClient(MockEngine { request ->
+            val path = request.url.encodedPath
+            val json = when (path) {
+                "/api/states/media_player.living_room" ->
+                    """{"state":"${if (playing) "playing" else "idle"}","attributes":{"supported_features":8,"is_volume_muted":$muted,"media_duration":200,"mass_player_type":"player"}}"""
+                "/api/services/music_assistant/get_queue" ->
+                    """{"service_response":{"media_player.living_room":{"current_index":0,"elapsed_time":$elapsed}}}"""
+                else -> {
+                    val body = Json.parseToJsonElement((request.body as TextContent).text).jsonObject
+                    val name = path.removePrefix("/api/services/")
+                    synchronized(calls) { calls += "$name ${JsonObject(body.filterKeys { it == "is_volume_muted" || it == "enqueue" })}" }
+                    when (name) {
+                        "media_player/clear_playlist" -> { playing = false; loaded = false; elapsed = 0 }
+                        "music_assistant/play_media" -> {
+                            loaded = true
+                            if (body["enqueue"]?.jsonPrimitive?.content == "replace") { playing = true; elapsed = 0; muted = false }
+                        }
+                        "media_player/media_seek" -> {
+                            if (!loaded || (seekNeedsPlaying && !playing)) return@MockEngine respond("""{"message":"not playing"}""", HttpStatusCode.InternalServerError)
+                            elapsed = body["seek_position"]!!.jsonPrimitive.content.toInt()
+                            playing = true
+                            muted = false
+                        }
+                        "media_player/volume_mute" -> muted = body["is_volume_muted"]!!.jsonPrimitive.content.toBoolean()
+                    }
+                    "[]"
+                }
+            }
+            respond(json, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        })
+
+        /** Starts at 1:30 and returns the positions Groove showed. */
+        fun startMidSong(): List<Long> = runBlocking {
+            val api = HomeAssistantApi(http, HomeAssistantSettings("https://ha.example.com/", "t"))
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val engine = HomeAssistantEngine(api, CastTarget("media_player.living_room", "Living Room", CastTarget.KIND_HOME_ASSISTANT, ""), "opensubsonic", scope) {}
+            val positions = mutableListOf<Long>()
+            engine.setListener(object : EngineListener { override fun onStateChanged(state: EngineState) { synchronized(positions) { positions += state.positionMs } } })
+            engine.setQueue(listOf(EngineItem("a", "u", "A", null, null, null, 200_000), EngineItem("b", "u", "B", null, null, null, 200_000)), 0, 90_000, true)
+            delay(6_000)
+            scope.cancel()
+            positions
+        }
+    }
+
+    @Test
+    fun homeAssistantStartsMidSongByLoadingThenSeeking() {
+        val speaker = FakeSpeaker(seekNeedsPlaying = false)
+        val positions = speaker.startMidSong()
+        assertEquals(
+            listOf(
+                "media_player/clear_playlist {}",
+                "music_assistant/play_media {\"enqueue\":\"add\"}",
+                "media_player/media_seek {}",
+            ),
+            speaker.calls.filter { "shuffle_set" !in it },
+        )
+        assertTrue(positions.isNotEmpty() && positions.all { it >= 90_000 }, positions.toString())
+    }
+
+    @Test
+    fun homeAssistantFallsBackToAMutedStartWhenSeekNeedsPlayback() {
+        val speaker = FakeSpeaker(seekNeedsPlaying = true)
+        val positions = speaker.startMidSong()
+        assertEquals(
+            listOf(
+                "media_player/clear_playlist {}",
+                "music_assistant/play_media {\"enqueue\":\"add\"}",
+                "media_player/media_seek {}",
+                "media_player/volume_mute {\"is_volume_muted\":true}",
+                "music_assistant/play_media {\"enqueue\":\"replace\"}",
+                "media_player/volume_mute {\"is_volume_muted\":true}",
+                "media_player/media_seek {}",
+                "media_player/volume_mute {\"is_volume_muted\":false}",
+            ),
+            speaker.calls.filter { "shuffle_set" !in it },
+        )
+        assertTrue(positions.isNotEmpty() && positions.all { it >= 90_000 }, positions.toString())
+    }
+
     @Test
     fun upnpHelpers() {
         assertEquals("1:02:03", upnpTime(3_723_400))

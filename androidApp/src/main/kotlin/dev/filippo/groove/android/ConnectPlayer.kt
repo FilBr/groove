@@ -83,11 +83,14 @@ class ConnectPlayer(
             if (steps != null) builder.setDeviceVolume(steps)
         }
         if (n.queue.isEmpty() || n.index !in n.queue.indices) return builder.setPlaybackState(STATE_IDLE).build()
+        // n.positionMs is from the last emission, which can be a heartbeat (30 s) old.
+        val position = n.remote?.positionNow() ?: core.player.positionNow()
         return builder
             .setPlaylist(playlist(n))
             .setCurrentMediaItemIndex(n.index)
             .setContentPositionMs(
-                if (n.playing) PositionSupplier.getExtrapolating(n.positionMs, 1f) else PositionSupplier.getConstant(n.positionMs),
+                if (n.playing && (n.remote != null || !core.player.state.value.buffering)) PositionSupplier.getExtrapolating(position, 1f)
+                else PositionSupplier.getConstant(position),
             )
             .setPlayWhenReady(n.playing, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackState(STATE_READY)

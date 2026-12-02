@@ -92,13 +92,30 @@ internal class QueueMemory(
         if (c != null && canPush()) withTimeoutOrNull(2_000) { runCatching { push(c, s, current.id) } }
     }
 
-    /** Saves the current queue to the server right away, e.g. before handing playback to another device. */
-    suspend fun pushNow() {
-        val s = player.state.value
+    /** Saves the paused queue at [positionMs] for another device to continue, then stops saving until playback resumes here. */
+    suspend fun handOver(positionMs: Long) {
+        val s = player.state.value.copy(positionMs = positionMs)
         val current = s.current ?: return
         val c = client() ?: return
         saveLocal(s, now())
-        push(c, s, current.id)
+        pushLock.withLock {
+            val start = (s.index - 100).coerceAtLeast(0)
+            val ids = s.queue.subList(start, minOf(s.queue.size, start + 300)).map { it.id }
+            c.savePlayQueue(ids, current.id, positionMs)
+            store.write(PUSHED, "${current.id}@$positionMs")
+            if (ids != pushedIds) {
+                pushedIds = ids
+                _queueRev.value = now()
+            }
+            yielded = true
+            playingAtLastPush = false
+        }
+    }
+
+    /** This device just took the session over deliberately, so its next save mustn't read as someone else's. */
+    fun tookOver() {
+        yielded = false
+        playingAtLastPush = false
     }
 
     private fun saveBoth() {
