@@ -31,6 +31,10 @@ class SettingsSyncTest {
         val hostApplied = mutableListOf<Set<String>>()
         val host = SettingsSync(a, "A", { "Mac" }, scope, { true }, TEST_PORT) { hostApplied += it }
         val joiner = SettingsSync(b, "B", { "Phone" }, scope, { true }, TEST_PORT) {}
+        var hostDoc = "mac-search"
+        var joinerDoc = ""
+        host.share("doc", { hostDoc }, { hostDoc = maxOf(hostDoc, it) })
+        joiner.share("doc", { joinerDoc }, { joinerDoc = maxOf(joinerDoc, it) })
         host.startPairing()
         delay(500)
         val code = host.state.value.code!!
@@ -41,6 +45,7 @@ class SettingsSyncTest {
         val login = joiner.join(fresh)
         assertEquals("https://music.example", login["server"])
         assertEquals("yt-key", b.read("youtubeApiKey"))
+        assertEquals("mac-search", joinerDoc)
         assertEquals(listOf("Mac"), joiner.state.value.peers.map { it.name })
         delay(300)
         assertEquals(listOf("Phone"), host.state.value.peers.map { it.name })
@@ -52,6 +57,11 @@ class SettingsSyncTest {
         while (a.read("castHidden") == null && waited < 8000) { delay(100); waited += 100 }
         assertEquals("uuid\tKitchen", a.read("castHidden"))
         assertTrue(hostApplied.any { "castHidden" in it })
+        joinerDoc = "phone-search"
+        joiner.syncNow()
+        waited = 0
+        while (hostDoc != "phone-search" && waited < 8000) { delay(100); waited += 100 }
+        assertEquals("phone-search", hostDoc)
         scope.cancel()
     } }
 }

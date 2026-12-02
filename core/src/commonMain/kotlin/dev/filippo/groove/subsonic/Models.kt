@@ -26,7 +26,11 @@ internal class Response(
     val artistInfo2: ArtistInfo? = null,
     val topSongs: Songs? = null,
     val song: Song? = null,
+    val tokenInfo: TokenInfo? = null,
 )
+
+@Serializable
+internal class TokenInfo(val username: String? = null)
 
 @Serializable
 internal class PlayQueue(
@@ -34,6 +38,7 @@ internal class PlayQueue(
     val current: String? = null,
     val position: Long = 0,
     val changed: String? = null,
+    val changedBy: String? = null,
 )
 
 @Serializable
@@ -173,8 +178,9 @@ data class Playlist(
     val songCount: Int = 0,
     val coverArt: String? = null,
     val comment: String? = null,
+    val owner: String? = null,
 ) {
-    /** Hidden playlists Groove uses as a per-device mailbox for Continuity. */
+    /** Per-device mailboxes older Groove builds used for Continuity. */
     val isContinuity: Boolean get() = comment?.startsWith(CONTINUITY_MARKER) == true
 
     /** The hidden playlist that carries the search history between devices. */

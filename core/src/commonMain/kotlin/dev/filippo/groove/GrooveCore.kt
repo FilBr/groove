@@ -1,12 +1,15 @@
 package dev.filippo.groove
 
+import dev.filippo.groove.subsonic.redact
 import kotlin.time.Clock
 import dev.filippo.groove.subsonic.ScrobbleQueue
 import dev.filippo.groove.cast.CastManager
 import dev.filippo.groove.cast.SwitchingEngine
 import dev.filippo.groove.continuity.Continuity
 import dev.filippo.groove.continuity.ContinuityClient
-import dev.filippo.groove.continuity.ServerContinuity
+import dev.filippo.groove.continuity.Elsewhere
+import dev.filippo.groove.continuity.GrooveContinuity
+import dev.filippo.groove.continuity.Identity
 import dev.filippo.groove.continuity.RemoteCommand
 import dev.filippo.groove.continuity.RemoteSession
 import dev.filippo.groove.discover.DiscoverTrack
@@ -244,7 +247,7 @@ class GrooveCore(
         val c = _credentials.value ?: return "Sign in first"
         val base = url.trim().trimEnd('/').let { if ("://" in it) it else "http://$it" }
         return runCatching { withTimeout(4_000) { SubsonicClient(http, c, null, base).ping() }; "Reachable" }
-            .getOrElse { "Not reachable: ${it.message ?: it::class.simpleName}" }
+            .getOrElse { "Not reachable: ${redact(it.message) ?: it::class.simpleName}" }
     }
 
     fun saveLocalServer(url: String) {
@@ -270,8 +273,8 @@ class GrooveCore(
     /** Albums and playlists saved for offline listening; the app calls `downloads.enable(folder)` to turn it on. */
     val downloads = Downloads(http, scope) { client.value }
 
-    /** Recent searches, shown when the search field is empty; shared with the other devices through the server. */
-    val searchHistory = SearchHistory(store, scope) { client.value }
+    /** Recent searches, shown when the search field is empty; shared with paired devices through settings sync. */
+    val searchHistory = SearchHistory(store) { client.value }
 
     init {
         scope.launch { client.collect { if (it != null) runCatching { searchHistory.refresh() } } }
@@ -420,7 +423,7 @@ class GrooveCore(
         val settings = soulSyncSettings.takeIf { it.configured } ?: return "Set up SoulSync first"
         val base = url.trim().let { if ("://" in it) it else "http://$it" }
         return runCatching { withTimeout(4_000) { SoulSyncClient(http, settings.copy(url = base)).check() }; "SoulSync answers here" }
-            .getOrElse { "Not reachable from here: ${it.message ?: it::class.simpleName}" }
+            .getOrElse { "Not reachable from here: ${redact(it.message) ?: it::class.simpleName}" }
     }
 
     /** Uses a SoulSync instance for this run only, without saving it (screenshot testing). */
@@ -576,7 +579,11 @@ class GrooveCore(
     val hub: StateFlow<HubSettings> = _hub.asStateFlow()
 
     /** Shares sign-in, integrations, hidden speakers and version settings with this user's other devices. */
-    val sync = SettingsSync(this.store, deviceId, { _hub.value.deviceName }, scope, { foregroundFlow.value }) { applySynced(it) }
+    val sync = SettingsSync(this.store, deviceId, { _hub.value.deviceName }, scope, { foregroundFlow.value }) { applySynced(it) }.also { sync ->
+        sync.share("searchHistory", searchHistory::exportDoc, searchHistory::importDoc)
+        searchHistory.onChange = sync::changed
+        searchHistory.onRefresh = sync::syncNow
+    }
 
     private val _syncRevision = MutableStateFlow(0)
     /** Bumps whenever another device changed a synced setting here, so open settings screens can reload. */
@@ -664,6 +671,15 @@ class GrooveCore(
 
     private val castingTo: StateFlow<String?> = cast.active.map { it?.name }.stateIn(scope, SharingStarted.Eagerly, null)
 
+    /** A session on a device this one can't reach directly (another network, or another app), offered as "Continue here". */
+    val elsewhere: StateFlow<Elsewhere?> = _continuity.flatMapLatest { it?.elsewhere ?: flowOf(null) }
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** Picks up [elsewhere] here; the other device pauses once it notices. */
+    fun continueHere() {
+        _continuity.value?.continueHere()
+    }
+
     private val remoteInfo = _continuity.flatMapLatest { c ->
         if (c == null) flowOf(null)
         else combine(c.activeDeviceId, c.devices, c.remote) { active, devices, remote ->
@@ -730,23 +746,53 @@ class GrooveCore(
     val savedServer: SavedServer?
         get() = store.read("lastServer")?.let { SavedServer(it, store.read("lastUsername").orEmpty(), store.read("lastHeaders").orEmpty()) }
 
+    /** Signs in with a password, or with a Navidrome API key typed in the password field (the username is then optional). */
     @Throws(Exception::class)
     suspend fun login(serverUrl: String, username: String, password: String, headers: Map<String, String>) {
         val url = serverUrl.trim().let { if ("://" in it) it else "https://$it" }
-        val creds = Credentials.fromPassword(url, username.trim(), password, headers)
-        SubsonicClient(http, creds).ping()
+        val creds = if (password.trim().startsWith(Credentials.API_KEY_PREFIX)) {
+            keyCredentials(url, password, headers)
+        } else {
+            Credentials.fromPassword(url, username.trim(), password, headers).also { SubsonicClient(http, it).ping() }
+        }
         store.write("lastServer", creds.serverUrl)
         store.write("lastUsername", creds.username)
         store.write("lastHeaders", headers.entries.joinToString("\n") { "${it.key}: ${it.value}" }.ifEmpty { null })
-        store.write("server", creds.serverUrl)
-        store.write("username", creds.username)
-        store.write("token", creds.token)
-        store.write("salt", creds.salt)
-        store.write("headers", headers.entries.joinToString("\n") { "${it.key}: ${it.value}" }.ifEmpty { null })
+        saveCredentials(creds)
         _credentials.value = creds
         client.first { it?.credentials == creds }
         restartContinuity()
         if (resuming) queueMemory.restore()
+    }
+
+    /** Whether this device signs in with an API key rather than a password token. */
+    val usesApiKey: Boolean get() = _credentials.value?.usesApiKey == true
+
+    /** Switches the signed-in account to a Navidrome API key, keeping the server and its headers. */
+    @Throws(Exception::class)
+    suspend fun useApiKey(key: String) {
+        val current = _credentials.value ?: throw IllegalStateException("Sign in first")
+        if (!key.trim().startsWith(Credentials.API_KEY_PREFIX)) throw IllegalArgumentException("Navidrome API keys start with ${Credentials.API_KEY_PREFIX}")
+        val creds = keyCredentials(current.serverUrl, key, current.headers)
+        saveCredentials(creds)
+        store.write("lastUsername", creds.username)
+        _credentials.value = creds
+        client.first { it?.credentials == creds }
+        restartContinuity()
+    }
+
+    private suspend fun keyCredentials(url: String, key: String, headers: Map<String, String>): Credentials {
+        val probe = Credentials.fromApiKey(url, "", key, headers)
+        return probe.copy(username = SubsonicClient(http, probe).tokenUsername())
+    }
+
+    private fun saveCredentials(creds: Credentials) {
+        store.write("server", creds.serverUrl)
+        store.write("username", creds.username)
+        store.write("token", creds.token.ifEmpty { null })
+        store.write("salt", creds.salt.ifEmpty { null })
+        store.write("apiKey", creds.apiKey.ifEmpty { null })
+        store.write("headers", creds.headers.entries.joinToString("\n") { "${it.key}: ${it.value}" }.ifEmpty { null })
     }
 
     /** Reloads the last queue (paused, at its saved position) and keeps saving it from now on. */
@@ -758,13 +804,19 @@ class GrooveCore(
     @Throws(Exception::class)
     suspend fun saveSession() {
         queueMemory.saveNow()
-        (_continuity.value as? ServerContinuity)?.leave()
+        (_continuity.value as? GrooveContinuity)?.leave()
     }
 
     fun logout() {
         queueMemory.stop()
         player.pause()
-        listOf("server", "username", "token", "salt", "headers").forEach { store.write(it, null) }
+        val leaving = _continuity.value as? GrooveContinuity
+        // Paired devices belong to one Navidrome user; signing out leaves the group (after saying goodbye).
+        scope.launch {
+            leaving?.leave()
+            sync.leave()
+        }
+        LOGIN_KEYS.forEach { store.write(it, null) }
         _credentials.value = null
         restartContinuity()
     }
@@ -861,13 +913,22 @@ class GrooveCore(
         _continuity.value?.transferTo(targetDeviceId)
     }
 
+    /** Who this device is signed in as, so Continuity only pairs up with the same user's devices. */
+    private fun identity(): Identity {
+        val creds = _credentials.value ?: return Identity()
+        return Identity.of(creds.username, creds.serverUrl, _localServer.value)
+    }
+
     private fun restartContinuity() {
         _continuity.value?.stop()
         _continuity.value = null
         val hub = _hub.value
         if (_credentials.value == null) return
         if (hub.url.isBlank() || hub.token.isBlank()) {
-            _continuity.value = ServerContinuity(scope, player, queueMemory, { client.value }, store, deviceId, hub.deviceName, platform, continuityForeground, continuityFocus, castingTo)
+            _continuity.value = GrooveContinuity(
+                scope, player, queueMemory, { client.value }, store, sync, ::identity,
+                deviceId, hub.deviceName, platform, continuityForeground, continuityFocus, castingTo,
+            )
                 .also { it.start() }
             return
         }
@@ -924,9 +985,11 @@ class GrooveCore(
             val i = line.indexOf(':')
             if (i <= 0) null else line.substring(0, i).trim() to line.substring(i + 1).trim()
         }.toMap()
+        val username = store.read("username") ?: return null
+        store.read("apiKey")?.takeIf { it.isNotEmpty() }?.let { return Credentials.fromApiKey(server, username, it, headers) }
         return Credentials(
             serverUrl = server,
-            username = store.read("username") ?: return null,
+            username = username,
             token = store.read("token") ?: return null,
             salt = store.read("salt") ?: return null,
             headers = headers,

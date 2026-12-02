@@ -169,7 +169,7 @@ class PlayerController(
         title = song.title,
         artist = song.artist,
         album = song.album,
-        artworkUrl = c.coverUrl(song.coverArt, 600),
+        coverArt = song.coverArt,
         durationMs = song.duration * 1000L,
         suffix = song.suffix,
     )

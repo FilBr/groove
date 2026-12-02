@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -17,7 +19,7 @@ import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
 @Serializable
-internal data class SavedQueue(val songs: List<Song>, val index: Int, val positionMs: Long, val savedAtMs: Long)
+internal data class SavedQueue(val songs: List<Song>, val index: Int, val positionMs: Long, val savedAtMs: Long, val changedBy: String? = null)
 
 /** Keeps the queue and position on disk and on the server so playback can resume after a restart. */
 @OptIn(ExperimentalTime::class)
@@ -40,6 +42,11 @@ internal class QueueMemory(
     /** Whether this device may overwrite the server queue (false while another device holds the session). */
     var canPush: () -> Boolean = { true }
 
+    /** Set to check, while playing, that nobody else saved the queue meanwhile; called instead of saving when someone did. */
+    var onTakenOver: ((SavedQueue) -> Unit)? = null
+    private var playingAtLastPush = false
+    private var yielded = false
+
     private val _queueRev = MutableStateFlow(0L)
     /** Time of the last server save whose song list differed from the one before. */
     val queueRev: StateFlow<Long> = _queueRev.asStateFlow()
@@ -55,7 +62,10 @@ internal class QueueMemory(
             val s = player.state.value
             val untouched = !s.playing && s.current?.id == local?.let { it.songs.getOrNull(it.index)?.id }
             // The server copy only wins when another client saved it after our last local save.
-            if (remote != null && untouched && !isOurs(remote) && remote.savedAtMs > (local?.savedAtMs ?: 0)) apply(remote)
+            if (remote != null && untouched && !isOurs(remote) && remote.savedAtMs > (local?.savedAtMs ?: 0)) {
+                apply(remote)
+                adopt(remote)
+            }
             active = true
             if (watchJob == null) watchJob = scope.launch {
                 launch { player.state.collect { record(it) } }
@@ -132,7 +142,30 @@ internal class QueueMemory(
         scope.launch { runCatching { push(c, s, current.id) } }
     }
 
-    private suspend fun push(c: SubsonicClient, s: PlaybackState, currentId: String) {
+    /** Marks a copy loaded from the server as the one this device now continues from. */
+    fun adopt(remote: SavedQueue) {
+        store.write(PUSHED, signature(remote))
+    }
+
+    private val pushLock = Mutex()
+
+    private suspend fun push(c: SubsonicClient, s: PlaybackState, currentId: String) = pushLock.withLock {
+        if (yielded) {
+            if (!s.playing) return@withLock
+            yielded = false
+            playingAtLastPush = false
+        }
+        val check = onTakenOver
+        if (check != null && playingAtLastPush && s.playing) {
+            val remote = runCatching { c.playQueue() }.getOrNull()
+            if (remote != null && store.read(PUSHED) != null && !isOurs(remote)) {
+                yielded = true
+                playingAtLastPush = false
+                check(remote)
+                return@withLock
+            }
+        }
+        playingAtLastPush = s.playing
         // Keeps the request URL short for very long queues.
         val start = (s.index - 100).coerceAtLeast(0)
         val ids = s.queue.subList(start, minOf(s.queue.size, start + 300)).map { it.id }
@@ -144,8 +177,10 @@ internal class QueueMemory(
         }
     }
 
-    private fun isOurs(remote: SavedQueue): Boolean =
-        store.read(PUSHED) == "${remote.songs.getOrNull(remote.index)?.id}@${remote.positionMs}"
+    /** Whether [remote] is the last copy this device saved. */
+    fun isOurs(remote: SavedQueue): Boolean = store.read(PUSHED) == signature(remote)
+
+    private fun signature(q: SavedQueue) = "${q.songs.getOrNull(q.index)?.id}@${q.positionMs}"
 
     private fun readLocal(): SavedQueue? =
         store.read(KEY)?.let { runCatching { json.decodeFromString(SavedQueue.serializer(), it) }.getOrNull() }

@@ -1,5 +1,6 @@
 package dev.filippo.groove.cast
 
+import dev.filippo.groove.subsonic.redact
 import dev.filippo.groove.platform.KeyValueStore
 import dev.filippo.groove.player.PlayerController
 import dev.filippo.groove.subsonic.SubsonicClient
@@ -93,9 +94,11 @@ class CastManager internal constructor(
     /** DLNA renderers by target id; a speaker also known to Music Assistant is listed once, under its MA id. */
     private val renderers = mutableMapOf<String, DlnaRenderer>()
 
-    private val relay = StreamRelay(http, scope) { id, offset ->
-        client()?.let { (if (offset != null) it.streamUrlFrom(id, offset) else it.streamUrl(id)) to it.credentials.headers }
-    }
+    private val relay = StreamRelay(
+        http, scope,
+        upstream = { id, offset -> client()?.let { (if (offset != null) it.streamUrlFrom(id, offset) else it.streamUrl(id)) to it.credentials.headers } },
+        coverUpstream = { coverArt -> client()?.let { c -> c.coverUrl(coverArt, 600)?.let { it to c.credentials.headers } } },
+    )
 
     /** DLNA needs a plain-http stream the renderer can fetch itself: Navidrome's local address, at home. */
     private fun dlnaUsable() = client()?.streamUrl("x")?.startsWith("http://") == true
@@ -159,7 +162,7 @@ class CastManager internal constructor(
             val players = api.players()
             "$version · " + if (players.isEmpty()) "no Music Assistant speakers — add the Music Assistant integration" else "${players.size} Music Assistant speakers"
         }
-    }.getOrElse { "Not reachable: ${it.message ?: it::class.simpleName}" }
+    }.getOrElse { "Not reachable: ${redact(it.message) ?: it::class.simpleName}" }
 
     /** Checks a local address with the saved token. */
     @Throws(Exception::class)
@@ -167,7 +170,7 @@ class CastManager internal constructor(
         val token = homeAssistant.token.ifBlank { return "Set up Home Assistant under Speakers first" }
         val base = url.trim().let { if ("://" in it) it else "http://$it" }
         return runCatching { withTimeout(4_000) { HomeAssistantApi(http, token) { base }.version() } + " answers here" }
-            .getOrElse { "Not reachable from here: ${it.message ?: it::class.simpleName}" }
+            .getOrElse { "Not reachable from here: ${redact(it.message) ?: it::class.simpleName}" }
     }
 
     /** Looks for speakers again: DLNA renderers on the LAN, and Music Assistant players through Home Assistant. */
@@ -197,7 +200,7 @@ class CastManager internal constructor(
                 println("GrooveCast found ${maPlayers.size} MA, ${found.size} DLNA (${found.map { it.name }})")
                 if (reattachPending) {
                     reattachPending = false
-                    runCatching { reattach() }.onFailure { println("GrooveCast reattach failed: ${it.message}") }
+                    runCatching { reattach() }.onFailure { println("GrooveCast reattach failed: ${redact(it.message)}") }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -221,7 +224,7 @@ class CastManager internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                fail(e.message ?: "Couldn't play on ${target.name}")
+                fail(redact(e.message) ?: "Couldn't play on ${target.name}")
             }
         }
     }
@@ -231,6 +234,7 @@ class CastManager internal constructor(
         if (renderer != null && dlnaUsable()) {
             println("GrooveCast ${target.name} via DLNA")
             val host = Regex("://([^:/]+)").find(renderer.avTransport)?.groupValues?.get(1).orEmpty()
+            relay.allow(host)
             lateinit var engine: DlnaEngine
             engine = DlnaEngine(DlnaControl(http, renderer), { item, offset -> relay.urlFor(item.id, item.suffix, host, offset) }, target, scope) { dlnaFailed(target, engine, it) }
             return engine

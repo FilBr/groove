@@ -95,6 +95,9 @@ class CastTest {
         assertEquals("abc", songIdOf("http://192.168.0.149:47870/song/abc.flac"))
         val meta = didl(EngineItem("1", "http://nd/rest/stream?id=1&u=me", "R&B <Live>", "A", null, null, 61_000, "flac"))
         assertTrue("R&amp;B &lt;Live&gt;" in meta && "audio/flac:DLNA.ORG_OP=01" in meta && "id=1&amp;u=me" in meta && "0:01:01.000" in meta)
+        assertTrue("albumArtURI" !in meta)
+        val relayed = didl(EngineItem("1", "unused", "T", null, null, "al-9_x", 1_000), "http://192.168.0.5:47870/song/1.flac")
+        assertTrue("<upnp:albumArtURI>http://192.168.0.5:47870/cover/al-9_x.jpg</upnp:albumArtURI>" in relayed, relayed)
     }
 
     @Test
@@ -138,7 +141,10 @@ class CastTest {
                 HttpHeaders.ContentType to listOf("audio/flac"), HttpHeaders.ContentRange to listOf("bytes $from-999/1000"), HttpHeaders.ContentLength to listOf("${1000 - from}")))
         })
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val relay = StreamRelay(navidrome, scope, upstream = { id, _ -> "http://nd/rest/stream?id=$id" to emptyMap() }, port = 0)
+        val relay = StreamRelay(navidrome, scope, upstream = { id, _ -> "http://nd/rest/stream?id=$id" to emptyMap() }, coverUpstream = { null }, port = 0)
+        val strangerUrl = relay.urlFor("song-1", "flac", "10.9.9.9")
+        val stranger = java.net.URI(strangerUrl.replace(Regex("://[^:]+:"), "://127.0.0.1:")).toURL().openConnection() as java.net.HttpURLConnection
+        assertEquals(404, stranger.responseCode)
         val url = relay.urlFor("song-1", "flac", "127.0.0.1")
         assertTrue(url.endsWith("/song/song-1.flac"), url)
         val conn = java.net.URI(url.replace(Regex("://[^:]+:"), "://127.0.0.1:")).toURL().openConnection() as java.net.HttpURLConnection

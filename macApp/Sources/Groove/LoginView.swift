@@ -1,4 +1,5 @@
 import SwiftUI
+import GrooveCore
 
 struct LoginView: View {
     @Environment(AppModel.self) private var model
@@ -12,7 +13,8 @@ struct LoginView: View {
     @State private var fromDevice = false
     @State private var code = ""
 
-    private var canSubmit: Bool { !busy && !server.isEmpty && !username.isEmpty && !password.isEmpty }
+    private var usingKey: Bool { password.trimmingCharacters(in: .whitespaces).hasPrefix(Credentials.companion.API_KEY_PREFIX) }
+    private var canSubmit: Bool { !busy && !server.isEmpty && (!username.isEmpty || usingKey) && !password.isEmpty }
 
     var body: some View {
         ZStack {
@@ -69,7 +71,11 @@ struct LoginView: View {
             VStack(spacing: 14) {
                 LoginField(label: "Server", icon: "globe", prompt: "https://music.example.com", text: $server)
                 LoginField(label: "Username", icon: "person", prompt: "you", text: $username)
-                LoginField(label: "Password", icon: "lock", prompt: "••••••••", text: $password, secure: true)
+                LoginField(label: "Password or API key", icon: "lock", prompt: "••••••••", text: $password, secure: true)
+                Text("A Navidrome API key (Navidrome → Players → this device) is safer than your password; with one, the username can stay empty.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.top, 26)
 

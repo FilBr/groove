@@ -1,5 +1,6 @@
 package dev.filippo.groove.cast
 
+import dev.filippo.groove.subsonic.redact
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
@@ -30,7 +31,13 @@ internal class StreamRelay(
     private val port: Int = PORT,
     /** Navidrome's URL and headers for a song, starting at the given second if not null. */
     private val upstream: (songId: String, offsetSeconds: Int?) -> Pair<String, Map<String, String>>?,
+    /** Navidrome's URL and headers for a cover. */
+    private val coverUpstream: (coverArt: String) -> Pair<String, Map<String, String>>?,
 ) {
+    /** Speakers handed a link; nothing else on the network may use the relay. */
+    private var allowed = setOf<String>()
+    private var allowAny = false
+
     private var server: ServerSocket? = null
     private var selector: SelectorManager? = null
     private val lock = Mutex()
@@ -43,6 +50,7 @@ internal class StreamRelay(
     suspend fun urlFor(songId: String, suffix: String?, rendererHost: String, offsetSeconds: Int = 0): String {
         val port = lock.withLock { (server ?: start()).localAddress.let { (it as InetSocketAddress).port } }
         val ip = localAddressToward(rendererHost) ?: error("No network route to the speaker")
+        allow(rendererHost)
         val ext = if (offsetSeconds > 0) "mp3" else suffix?.filter { it.isLetterOrDigit() }?.ifEmpty { null } ?: "mp3"
         val from = if (offsetSeconds > 0) "?t=$offsetSeconds" else ""
         return "http://$ip:$port/song/${songId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }}.$ext$from"
@@ -61,7 +69,7 @@ internal class StreamRelay(
         scope.launch {
             while (true) {
                 val client = runCatching { socket.accept() }.getOrElse { break }
-                launch { runCatching { serve(client) }.onFailure { println("GrooveCast relay: ${it.message}") }; client.close() }
+                launch { runCatching { serve(client) }.onFailure { println("GrooveCast relay: ${redact(it.message)}") }; client.close() }
             }
         }
         return socket
@@ -82,8 +90,9 @@ internal class StreamRelay(
         val (method, path) = requestLine.split(' ').let { it.getOrNull(0) to it.getOrNull(1).orEmpty() }
         val range = headers["range"]
         val songId = Regex("^/song/([^./?]+)").find(path)?.groupValues?.get(1)
+        val coverArt = Regex("^/cover/([^./?]+)").find(path)?.groupValues?.get(1)
         val offset = Regex("[?&]t=(\\d+)").find(path)?.groupValues?.get(1)?.toIntOrNull()
-        val target = songId?.let { upstream(it, offset) }
+        val target = if (!fromSpeaker(socket)) null else songId?.let { upstream(it, offset) } ?: coverArt?.let(coverUpstream)
         if (target == null || (method != "GET" && method != "HEAD")) {
             output.writeStringUtf8("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             output.flush()
@@ -109,6 +118,18 @@ internal class StreamRelay(
         }
     }
 
+    /** Lets the speaker at [host] fetch from the relay, e.g. one still playing from the last run. */
+    fun allow(host: String) {
+        if (ipv4(host) != null) allowed = allowed + host else allowAny = true
+    }
+
+    private fun fromSpeaker(socket: Socket): Boolean {
+        if (allowAny) return true
+        val bytes = (socket.remoteAddress as? InetSocketAddress)?.resolveAddress() ?: return false
+        if (bytes.size != 4) return false
+        return bytes.joinToString(".") { (it.toInt() and 0xff).toString() } in allowed
+    }
+
     fun stop() {
         server?.close()
         selector?.close()
@@ -118,6 +139,13 @@ internal class StreamRelay(
 
     companion object {
         const val PORT = 47870
+
+        /** The relay's link for a cover, on the same host as the relay's [songUrl]; null for any other link. */
+        fun coverUrlBeside(songUrl: String, coverArt: String?): String? {
+            val id = coverArt?.filter { it.isLetterOrDigit() || it == '-' || it == '_' }?.ifEmpty { null } ?: return null
+            val base = Regex("^(http://[^/]+)/song/").find(songUrl)?.groupValues?.get(1) ?: return null
+            return "$base/cover/$id.jpg"
+        }
     }
 }
 

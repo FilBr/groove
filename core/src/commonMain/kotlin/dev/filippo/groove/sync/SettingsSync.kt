@@ -30,6 +30,7 @@ import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,7 +57,7 @@ internal val SYNCED_KEYS = listOf(
 )
 
 /** The Navidrome sign-in, handed over once when a new device is set up, never synced afterwards. */
-internal val LOGIN_KEYS = listOf("server", "username", "token", "salt", "headers")
+internal val LOGIN_KEYS = listOf("server", "username", "token", "salt", "apiKey", "headers")
 
 @Serializable
 internal data class Entry(val v: String? = null, val t: Long = 0)
@@ -117,13 +118,15 @@ private data class Wire(
     val g: String? = null,
     val p: Int? = null,
     val err: String? = null,
+    /** On a hello: settings changed, sync right away. */
+    val s: Boolean? = null,
 )
 
 @Serializable
-private data class Snapshot(val d: String, val n: String, val entries: Map<String, Entry>)
+private data class Snapshot(val d: String, val n: String, val entries: Map<String, Entry>, val docs: Map<String, String> = emptyMap())
 
 @Serializable
-private data class Setup(val group: String, val d: String, val n: String, val entries: Map<String, Entry>, val login: Map<String, String> = emptyMap())
+private data class Setup(val group: String, val d: String, val n: String, val entries: Map<String, Entry>, val login: Map<String, String> = emptyMap(), val docs: Map<String, String> = emptyMap())
 
 @Serializable
 private data class StoredPeer(val id: String, val name: String, val last: Long)
@@ -158,12 +161,79 @@ class SettingsSync internal constructor(
 
     private class Hosting(val code: String, val expires: Long)
 
+    private val addresses = mutableMapOf<String, Pair<String, Int>>()
+    private val lastSynced = mutableMapOf<String, Long>()
+
+    /** A message from a paired device: sender id, kind, body. Called off the main thread. */
+    internal var onMessage: ((String, String, String) -> Unit)? = null
+
+    /** A paired device showed up at a new address. */
+    internal var onPeerFound: ((String) -> Unit)? = null
+
+    /** Paired devices currently known on the network. */
+    internal suspend fun reachablePeers(): Set<String> = lock.withLock { addresses.keys.toSet() }
+
+    /** Tells paired devices on the network this one is here, without a full settings exchange. */
+    internal fun announce() {
+        if (_state.value.paired) scope.launch { hello(full = false) }
+    }
+
+    /** Sends an encrypted message to every paired device known on the network; unreachable ones are forgotten until they say hello again. */
+    internal suspend fun sendToPeers(kind: String, body: String) {
+        val group = store.read(GROUP)?.unb64() ?: return
+        val targets = lock.withLock { addresses.toMap() }
+        if (targets.isEmpty()) return
+        ensureSockets()
+        val wire = Wire("msg", g = Crypto.groupId(group), d = deviceId, p = tcpPort, box = Crypto.seal(group, "$kind\n$body".encodeToByteArray()).b64())
+        coroutineScope {
+            targets.forEach { (id, address) ->
+                launch {
+                    val ok = runCatching {
+                        withTimeout(4_000) { talk(address.first, address.second) { input, output -> output.send(wire); input.receive(3_000) } }
+                    }.isSuccess
+                    if (!ok) lock.withLock { if (addresses[id] == address) addresses.remove(id) }
+                }
+            }
+        }
+    }
+
+    private suspend fun learn(id: String?, host: String, port: Int?) {
+        if (id == null || id == deviceId) return
+        val address = host to (port ?: this.port)
+        val fresh = lock.withLock { (addresses.put(id, address) != address) }
+        if (fresh) onPeerFound?.invoke(id)
+    }
+
+    private suspend fun answerMessage(first: Wire, from: String, output: ByteWriteChannel) {
+        val group = store.read(GROUP)?.unb64() ?: return
+        if (first.g != Crypto.groupId(group) || first.d == null) return
+        val text = Crypto.open(group, first.box!!.unb64()).decodeToString()
+        output.send(Wire("ok"))
+        learn(first.d, from, first.p)
+        val cut = text.indexOf('\n').takeIf { it > 0 } ?: return
+        onMessage?.invoke(first.d, text.substring(0, cut), text.substring(cut + 1))
+    }
+
+    private class Doc(val export: () -> String, val import: (String) -> Unit)
+    private val docs = mutableMapOf<String, Doc>()
+
+    /** Shares a document that merges itself (e.g. the search history) alongside the settings; call [changed] when it changes here. */
+    internal fun share(name: String, export: () -> String, import: (String) -> Unit) {
+        docs[name] = Doc(export, import)
+    }
+
+    private fun exportDocs() = docs.mapValues { it.value.export() }
+
+    private fun importDocs(theirs: Map<String, String>) {
+        theirs.forEach { (name, text) -> docs[name]?.let { runCatching { it.import(text) } } }
+    }
+
     init {
         store.onChange = { changed() }
         scope.launch {
             delay(2_000)
             while (true) {
-                if (_state.value.paired && foreground()) hello()
+                if (_state.value.paired && foreground()) hello(full = true)
                 delay(HELLO_EVERY_MS)
             }
         }
@@ -197,19 +267,20 @@ class SettingsSync internal constructor(
     fun leave() {
         store.write(GROUP, null)
         store.write(PEERS, null)
+        scope.launch { lock.withLock { addresses.clear(); lastSynced.clear() } }
         _state.value = SyncState(false, emptyList(), null, null)
         closeSockets()
     }
 
     /** Looks for paired devices on the network right away. */
     fun syncNow() {
-        if (_state.value.paired) scope.launch { hello() }
+        if (_state.value.paired) scope.launch { hello(full = true) }
     }
 
     internal fun changed() {
         if (!_state.value.paired) return
         pushJob?.cancel()
-        pushJob = scope.launch { delay(2_000); hello() }
+        pushJob = scope.launch { delay(2_000); hello(full = true) }
     }
 
     /** Joins using the code shown on another device; returns the sign-in it handed over, if any. */
@@ -235,7 +306,8 @@ class SettingsSync internal constructor(
     private suspend fun pairWith(host: String, port: Int, code: String): Map<String, String> = talk(host, port) { input, output ->
         val keys = Crypto.keyPair()
         val mine = Crypto.publicBytes(keys)
-        output.send(Wire("pair", pub = mine.b64(), d = deviceId, n = deviceName()))
+        ensureSockets()
+        output.send(Wire("pair", pub = mine.b64(), d = deviceId, n = deviceName(), p = tcpPort))
         val reply = input.receive(10_000)
         reply.err?.let { error(it) }
         val theirs = reply.pub?.unb64() ?: error("The other device didn't answer")
@@ -247,14 +319,16 @@ class SettingsSync internal constructor(
         val setup = json.decodeFromString(Setup.serializer(), Crypto.open(key, answer.box!!.unb64()).decodeToString())
         store.write(GROUP, setup.group)
         val changed = store.merge(setup.entries, preferRemote = true)
+        importDocs(setup.docs)
         remember(setup.d, setup.n)
         _state.value = _state.value.copy(paired = true)
         ensureSockets()
+        learn(setup.d, host, port)
         applied(changed)
         setup.login
     }
 
-    private suspend fun hostPair(first: Wire, input: ByteReadChannel, output: ByteWriteChannel) {
+    private suspend fun hostPair(first: Wire, from: String?, input: ByteReadChannel, output: ByteWriteChannel) {
         val pairing = hosting?.takeIf { it.expires > now() } ?: return output.send(Wire(err = "The code has expired"))
         val theirs = first.pub?.unb64() ?: return
         val keys = Crypto.keyPair()
@@ -274,10 +348,11 @@ class SettingsSync internal constructor(
         }
         val group = store.read(GROUP) ?: Crypto.random(32).b64().also { store.write(GROUP, it) }
         val login = LOGIN_KEYS.mapNotNull { k -> store.read(k)?.let { k to it } }.toMap()
-        val setup = Setup(group, deviceId, deviceName(), store.entries(), login)
+        val setup = Setup(group, deviceId, deviceName(), store.entries(), login, exportDocs())
         output.send(Wire(box = Crypto.seal(key, json.encodeToString(Setup.serializer(), setup).encodeToByteArray()).b64()))
         val name = first.n ?: "Device"
         remember(first.d ?: return, name)
+        if (from != null) learn(first.d, from, first.p)
         hosting = null
         _state.value = _state.value.copy(paired = true, code = null, message = "$name is set up")
     }
@@ -285,12 +360,14 @@ class SettingsSync internal constructor(
     private suspend fun syncWith(host: String, port: Int) {
         val group = store.read(GROUP)?.unb64() ?: return
         if (!lock.withLock { syncing.add(host) }) return
+        lock.withLock { lastSynced[host] = now() }
         try {
             talk(host, port) { input, output ->
-                output.send(Wire("sync", g = Crypto.groupId(group), box = sealSnapshot(group)))
+                output.send(Wire("sync", g = Crypto.groupId(group), d = deviceId, p = tcpPort, box = sealSnapshot(group)))
                 val reply = input.receive(10_000)
                 val theirs = json.decodeFromString(Snapshot.serializer(), Crypto.open(group, reply.box!!.unb64()).decodeToString())
                 adopt(theirs)
+                learn(theirs.d, host, port)
             }
         } catch (e: Exception) {
             println("GrooveSync with $host failed: ${e.message}")
@@ -299,27 +376,30 @@ class SettingsSync internal constructor(
         }
     }
 
-    private suspend fun answerSync(first: Wire, output: ByteWriteChannel) {
+    private suspend fun answerSync(first: Wire, from: String?, output: ByteWriteChannel) {
         val group = store.read(GROUP)?.unb64() ?: return
         if (first.g != Crypto.groupId(group)) return
         val theirs = json.decodeFromString(Snapshot.serializer(), Crypto.open(group, first.box!!.unb64()).decodeToString())
         adopt(theirs)
         output.send(Wire(box = sealSnapshot(group)))
+        if (from != null && first.p != null) learn(theirs.d, from, first.p)
     }
 
     private suspend fun sealSnapshot(group: ByteArray): String =
-        Crypto.seal(group, json.encodeToString(Snapshot.serializer(), Snapshot(deviceId, deviceName(), store.entries())).encodeToByteArray()).b64()
+        Crypto.seal(group, json.encodeToString(Snapshot.serializer(), Snapshot(deviceId, deviceName(), store.entries(), exportDocs())).encodeToByteArray()).b64()
 
     private fun adopt(theirs: Snapshot) {
         val changed = store.merge(theirs.entries)
+        importDocs(theirs.docs)
         remember(theirs.d, theirs.n)
         if (changed.isNotEmpty()) applied(changed)
     }
 
-    private suspend fun hello() {
+    /** [full]: peers also swap settings (they do anyway every couple of minutes). */
+    private suspend fun hello(full: Boolean) {
         val group = store.read(GROUP)?.unb64() ?: return
         ensureSockets()
-        val message = Wire("hello", g = Crypto.groupId(group), d = deviceId, p = tcpPort)
+        val message = Wire("hello", g = Crypto.groupId(group), d = deviceId, p = tcpPort, s = full.takeIf { it })
         if (udp != null) return broadcast(message)
         // Another app holds the port: say hello from a spare one; peers answer over TCP anyway.
         val sel = SelectorManager(Dispatchers.Default)
@@ -422,7 +502,13 @@ class SettingsSync internal constructor(
                 }
                 "hello" -> {
                     val group = store.read(GROUP)?.unb64() ?: continue
-                    if (wire.d != deviceId && wire.g == Crypto.groupId(group)) scope.launch { syncWith(from.ip(), wire.p ?: port) }
+                    if (wire.d == deviceId || wire.g != Crypto.groupId(group)) continue
+                    val host = from.ip()
+                    scope.launch {
+                        learn(wire.d, host, wire.p)
+                        val due = lock.withLock { now() - (lastSynced[host] ?: 0) > HELLO_EVERY_MS }
+                        if (wire.s == true || due) syncWith(host, wire.p ?: port)
+                    }
                 }
             }
         }
@@ -432,9 +518,11 @@ class SettingsSync internal constructor(
         val input = socket.openReadChannel()
         val output = socket.openWriteChannel(autoFlush = true)
         val first = input.receive(10_000)
+        val from = (socket.remoteAddress as? InetSocketAddress)?.ip()
         when (first.t) {
-            "pair" -> hostPair(first, input, output)
-            "sync" -> answerSync(first, output)
+            "pair" -> hostPair(first, from, input, output)
+            "sync" -> answerSync(first, from, output)
+            "msg" -> from?.let { answerMessage(first, it, output) }
         }
     }
 

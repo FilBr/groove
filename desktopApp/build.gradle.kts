@@ -15,6 +15,7 @@ dependencies {
     implementation(compose.desktop.currentOs)
     implementation(libs.coroutines.swing)
     implementation(libs.jna)
+    implementation(libs.jna.platform)
     testImplementation(libs.kotlin.test)
 }
 
@@ -30,7 +31,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi)
             packageName = "Groove"
-            packageVersion = "0.1.4"
+            packageVersion = "0.2.0"
             // The Windows workflow drops libmpv-2.dll into build/mpv/windows before packaging
             appResourcesRootDir.set(layout.buildDirectory.dir("mpv"))
             modules("java.naming", "java.net.http", "jdk.unsupported", "jdk.crypto.ec")

@@ -180,7 +180,7 @@ internal fun didl(item: EngineItem, url: String = item.url): String = buildStrin
     append("<dc:title>${escapeXml(item.title)}</dc:title>")
     item.artist?.let { append("<upnp:artist>${escapeXml(it)}</upnp:artist><dc:creator>${escapeXml(it)}</dc:creator>") }
     item.album?.let { append("<upnp:album>${escapeXml(it)}</upnp:album>") }
-    item.artworkUrl?.takeIf { it.startsWith("http://") }?.let { append("<upnp:albumArtURI>${escapeXml(it)}</upnp:albumArtURI>") }
+    StreamRelay.coverUrlBeside(url, item.coverArt)?.let { append("<upnp:albumArtURI>${escapeXml(it)}</upnp:albumArtURI>") }
     append("<upnp:class>object.item.audioItem.musicTrack</upnp:class>")
     val duration = item.durationMs.takeIf { it > 0 }?.let { " duration=\"${upnpTime(it)}.000\"" }.orEmpty()
     append("<res protocolInfo=\"${protocolInfo(item.suffix)}\"$duration>${escapeXml(url)}</res>")

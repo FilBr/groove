@@ -178,8 +178,17 @@ struct HomeView: View {
                 .padding(.horizontal, Metrics.pagePadding)
 
                 if model.now.remote != nil, let song = model.current {
-                    ContinueCard(song: song, device: model.now.remoteDeviceName ?? "another device", playing: model.now.playing)
-                        .padding(.horizontal, Metrics.pagePadding)
+                    let device = model.now.remoteDeviceName ?? "another device"
+                    ContinueCard(song: song, label: model.now.playing ? "Playing on \(device)" : "Paused on \(device)", action: "Play on this Mac") {
+                        if let me = model.devices.first(where: { $0.id == model.deviceId }) { model.playOn(me) }
+                    }
+                    .padding(.horizontal, Metrics.pagePadding)
+                } else if let e = model.elsewhere {
+                    let place = e.app.map { "in \($0)" } ?? "on another device"
+                    ContinueCard(song: e.song, label: e.playing ? "Playing \(place)" : "Paused \(place)", action: "Continue here") {
+                        model.core.continueHere()
+                    }
+                    .padding(.horizontal, Metrics.pagePadding)
                 }
 
                 if model.offline {
@@ -257,8 +266,9 @@ private struct FeaturedSkeleton: View {
 private struct ContinueCard: View {
     @Environment(AppModel.self) private var model
     let song: Song
-    let device: String
-    let playing: Bool
+    let label: String
+    let action: String
+    let onAction: () -> Void
     @State private var palette: Palette?
 
     var body: some View {
@@ -267,14 +277,12 @@ private struct ContinueCard: View {
             CoverView(coverArt: song.coverArt, size: 160, corner: 8)
                 .frame(width: 60)
             VStack(alignment: .leading, spacing: 4) {
-                Kicker(text: playing ? "Playing on \(device)" : "Paused on \(device)").foregroundStyle(p.accentColor)
+                Kicker(text: label).foregroundStyle(p.accentColor)
                 Text(song.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
                 Text(song.artist ?? "").font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 12)
-            AccentButton(title: "Play on this Mac", icon: "laptopcomputer", palette: p) {
-                if let me = model.devices.first(where: { $0.id == model.deviceId }) { model.playOn(me) }
-            }
+            AccentButton(title: action, icon: "laptopcomputer", palette: p, action: onAction)
         }
         .padding(14)
         .background(LinearGradient(colors: [p.accentColor.opacity(0.22), .clear], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 22))

@@ -61,6 +61,7 @@ fun HomeScreen() {
     val pad = LocalPagePadding.current
     val nowState = app.core.nowPlaying.collectAsState()
     val remote by remember { derivedStateOf { nowState.value.let { n -> n.current?.takeIf { n.remote != null }?.let { Triple(it, n.remoteDeviceName.orEmpty(), n.playing) } } } }
+    val elsewhere by app.core.elsewhere.collectAsState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(34.dp)) {
         item {
             PageHeader(todayLabel(), greeting(), Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) {
@@ -72,7 +73,14 @@ fun HomeScreen() {
             }
         }
         remote?.let { (song, device, playing) ->
-            item(key = "continue") { ContinueCard(song, device, playing, Modifier.padding(horizontal = Metrics.page)) }
+            item(key = "continue") {
+                ContinueCard(song, if (playing) "Playing on $device" else "Paused on $device", "Play here", Modifier.padding(horizontal = Metrics.page)) { app.core.playOn(app.core.deviceId) }
+            }
+        } ?: elsewhere?.let { e ->
+            item(key = "continue") {
+                val where = e.app?.let { "in $it" } ?: "on another device"
+                ContinueCard(e.song, if (e.playing) "Playing $where" else "Paused $where", "Continue here", Modifier.padding(horizontal = Metrics.page)) { app.core.continueHere() }
+            }
         }
         if (app.offline) {
             offlineShelves(
@@ -133,7 +141,7 @@ private fun LazyListScope.offlineShelves(saved: List<DownloadedCollection>, rece
 
 /** Another device is playing: shows what, with a button to continue here (like Spotify's "Listening on"). */
 @Composable
-private fun ContinueCard(song: Song, device: String, playing: Boolean, modifier: Modifier = Modifier) {
+private fun ContinueCard(song: Song, label: String, action: String, modifier: Modifier = Modifier, onAction: () -> Unit) {
     val app = LocalApp.current
     val p = rememberCoverPalette(song.coverArt) ?: Palette.Fallback
     Row(
@@ -148,11 +156,11 @@ private fun ContinueCard(song: Song, device: String, playing: Boolean, modifier:
     ) {
         Cover(song.coverArt, Modifier.size(56.dp), size = 160, corner = 8.dp)
         Column(Modifier.weight(1f)) {
-            Kicker(if (playing) "Playing on $device" else "Paused on $device", color = p.accent)
+            Kicker(label, color = p.accent)
             Text(song.title, Modifier.padding(top = 4.dp), style = body(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(song.artist.orEmpty(), style = body(13.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        PillButton("Play here", filled = true) { app.core.playOn(app.core.deviceId) }
+        PillButton(action, filled = true, onClick = onAction)
     }
 }
 

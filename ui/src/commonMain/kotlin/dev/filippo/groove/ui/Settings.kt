@@ -1,5 +1,7 @@
 package dev.filippo.groove.ui
 
+import dev.filippo.groove.subsonic.Credentials
+import dev.filippo.groove.subsonic.redact
 import androidx.compose.foundation.horizontalScroll
 import kotlin.math.roundToInt
 import androidx.compose.runtime.mutableFloatStateOf
@@ -163,7 +165,8 @@ fun LoginScreen(app: AppState) {
             } else Column(Modifier.glassCard(radius = 22.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 GlassField("Server", server, placeholder = "https://music.example.com", keyboard = KeyboardType.Uri)
                 GlassField("Username", user, contentType = ContentType.Username)
-                GlassField("Password", password, secret = true, contentType = ContentType.Password)
+                GlassField("Password or API key", password, secret = true, contentType = ContentType.Password)
+                Text("A Navidrome API key (Navidrome → Players → this device) is safer than your password; with one, the username can stay empty.", style = body(12.sp, color = Ink.secondary))
                 var advanced by remember { mutableStateOf(false) }
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).tap { advanced = !advanced }.padding(horizontal = 4.dp, vertical = 4.dp),
@@ -177,7 +180,7 @@ fun LoginScreen(app: AppState) {
             if (!fromDevice) error?.let { Text(it, style = body(13.sp, color = Color(0xFFFF8A80))) }
             if (!fromDevice) AccentButton(
                 if (busy) "Connecting…" else "Connect", null, Modifier.fillMaxWidth(),
-                enabled = !busy && server.text.isNotBlank() && user.text.isNotBlank(),
+                enabled = !busy && server.text.isNotBlank() && (user.text.isNotBlank() || password.text.trim().startsWith(Credentials.API_KEY_PREFIX)),
             ) {
                 busy = true
                 error = null
@@ -372,11 +375,34 @@ private fun ServerCard() {
             OutlineButton("Refresh library", Icons.Default.Refresh) { app.refresh() }
             OutlineButton("Sign out", Icons.AutoMirrored.Filled.Logout) { app.logout() }
         }
+        ApiKeyRow(creds?.usesApiKey == true)
         LocalAddress(
             "Streams straight from Navidrome at home instead of through the public address.", "http://192.168.1.10:4533", usingLocal,
             { core.localServer.value }, { core.saveLocalServer(it) }, { core.testLocalServer(it) },
         )
     }
+}
+
+/** Signed in with an API key, or a field to switch to one. */
+@Composable
+private fun ApiKeyRow(usesKey: Boolean) {
+    val core = LocalApp.current.core
+    val scope = rememberCoroutineScope()
+    val field = rememberTextFieldState()
+    var status by remember { mutableStateOf<String?>(null) }
+    if (usesKey) {
+        StatusLine(true, "Signed in with an API key")
+        return
+    }
+    GlassField("API key", field, placeholder = Credentials.API_KEY_PREFIX + "…", secret = true)
+    Text("Signed in with a password token. A Navidrome API key (Navidrome → Players → this device) can be revoked on its own and has nothing to do with your password.", style = body(12.sp, color = Ink.secondary))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlineButton("Use key", Icons.Default.Check, enabled = field.text.isNotBlank() && status != "Checking…") {
+            status = "Checking…"
+            scope.launch { status = runCatching { core.useApiKey(field.text.toString()); null }.getOrElse { it.message ?: "Failed" } }
+        }
+    }
+    status?.let { StatusLine(false, it) }
 }
 
 @Composable
@@ -766,7 +792,7 @@ internal fun JoinWithCode(cancel: Boolean = true, onDone: () -> Unit) {
                     core.setUpFromDevice(code.text.toString())
                     onDone()
                 } catch (e: Exception) {
-                    println("GrooveSync join failed: $e")
+                    println("GrooveSync join failed: ${redact(e.message)}")
                     e.printStackTrace()
                     status = e.message ?: "Couldn't join (${e::class.simpleName})"
                 } finally {

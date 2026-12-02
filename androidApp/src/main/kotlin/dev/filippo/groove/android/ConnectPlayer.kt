@@ -1,6 +1,5 @@
 package dev.filippo.groove.android
 
-import android.net.Uri
 import android.os.Looper
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaItem
@@ -108,7 +107,6 @@ class ConnectPlayer(
         val key = n.queue to device
         if (key != itemsKey) {
             itemsKey = key
-            val client = core.client.value
             items = n.queue.mapIndexed { i, song ->
                 val artist = listOfNotNull(song.artist, device?.let { "On $it" }).joinToString(" · ")
                 val item = MediaItem.Builder()
@@ -118,7 +116,7 @@ class ConnectPlayer(
                             .setTitle(song.title)
                             .setArtist(artist)
                             .setAlbumTitle(song.album)
-                            .setArtworkUri(client?.coverUrl(song.coverArt, 600)?.let(Uri::parse))
+                            .setArtworkUri(SessionCover.uri(song.coverArt))
                             .build(),
                     )
                     .build()

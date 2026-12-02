@@ -4,6 +4,7 @@ import MediaPlayer
 import Network
 import GrooveCore
 import Observation
+import Security
 
 private final class Observer: NSObject, StateObserver {
     let block: (Any?) -> Void
@@ -38,6 +39,7 @@ final class AppModel {
     private(set) var allSpeakers: [CastTarget] = []
     private(set) var hiddenSpeakers: Set<String> = []
     private(set) var castTarget: CastTarget?
+    private(set) var elsewhere: Elsewhere?
     private(set) var castSearching = false
     private(set) var castError: String?
     /** The speaker's volume (0–100) while casting, once it's known. */
@@ -237,6 +239,7 @@ final class AppModel {
             watch(core.cast.allTargets) { [unowned self] (t: [CastTarget]?) in allSpeakers = t ?? [] },
             watch(core.cast.hidden) { [unowned self] (h: Set<String>?) in hiddenSpeakers = h ?? [] },
             watch(core.cast.active) { [unowned self] (t: CastTarget?) in castTarget = t },
+            watch(core.elsewhere) { [unowned self] (e: Elsewhere?) in elsewhere = e },
             watch(core.cast.haUsingLocal) { [unowned self] (v: KotlinBoolean?) in haUsingLocal = v?.boolValue ?? false },
             watch(core.sync.state) { [unowned self] (s: SyncState?) in sync = s },
             watch(core.syncRevision) { [unowned self] (r: KotlinInt?) in
@@ -523,12 +526,72 @@ final class AppModel {
     }
 }
 
+/// Settings in UserDefaults; credentials go to the Keychain instead.
 final class DefaultsStore: NSObject, KeyValueStore {
     private let defaults = UserDefaults.standard
-    func read(key: String) -> String? { defaults.string(forKey: key) }
-    func write(key: String, value: String?) {
-        if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+    private let keychain = Keychain(service: Bundle.main.bundleIdentifier ?? "dev.filippo.groove")
+    private var secrets: [String: String?] = [:]
+    private let lock = NSLock()
+
+    func read(key: String) -> String? {
+        guard SecretKeys.shared.isSecret(key: key) else { return defaults.string(forKey: key) }
+        lock.lock(); defer { lock.unlock() }
+        if let cached = secrets[key] { return cached }
+        var value = keychain.read(key)
+        if value == nil, let legacy = defaults.string(forKey: key) {
+            value = legacy
+            if keychain.write(key, legacy) { defaults.removeObject(forKey: key) }
+        }
+        secrets[key] = .some(value)
+        return value
     }
+
+    func write(key: String, value: String?) {
+        guard SecretKeys.shared.isSecret(key: key) else {
+            if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            return
+        }
+        lock.lock(); defer { lock.unlock() }
+        if let value, !keychain.write(key, value) {
+            defaults.set(value, forKey: key)
+        } else {
+            if value == nil { keychain.delete(key) }
+            defaults.removeObject(forKey: key)
+        }
+        secrets[key] = .some(value)
+    }
+}
+
+/// Generic-password items of one service in the login Keychain.
+struct Keychain {
+    let service: String
+
+    private func query(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    }
+
+    func read(_ account: String) -> String? {
+        var q = query(account)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    @discardableResult
+    func write(_ account: String, _ value: String) -> Bool {
+        let data = Data(value.utf8)
+        let status = SecItemUpdate(query(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
+        var q = query(account)
+        q[kSecValueData as String] = data
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+    }
+
+    func delete(_ account: String) { SecItemDelete(query(account) as CFDictionary) }
 }
 
 /// Stores API responses as files under ~/Library/Caches/<bundle id>/api.
