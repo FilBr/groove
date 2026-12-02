@@ -132,6 +132,8 @@ class GrooveContinuity internal constructor(
     private val speaker: StateFlow<String?> = MutableStateFlow(null),
     /** Relays the same messages between this user's devices away from home, when the server has one. */
     private val sidecar: SidecarLink? = null,
+    /** Stops playback here for another device; a casting device also lets go of its speaker. */
+    private val stopHere: suspend () -> Unit = { player.pause() },
 ) : Continuity {
     private val _connected = MutableStateFlow(false)
     override val connected: StateFlow<Boolean> = _connected.asStateFlow()
@@ -280,7 +282,7 @@ class GrooveContinuity internal constructor(
     private fun handOff(target: String) {
         val song = player.state.value.current ?: return
         scope.launch {
-            player.pause()
+            stopHere()
             val pos = player.positionNow()
             runCatching { queueMemory.handOver(pos) }.onFailure { player.play(); _lastError.value = redact(it.message); return@launch }
             val s = player.state.value
@@ -442,7 +444,8 @@ class GrooveContinuity internal constructor(
     private fun execute(command: ServerCommand) {
         when (command.action) {
             "play" -> player.play()
-            "pause", "release" -> player.pause()
+            "pause" -> player.pause()
+            "release" -> scope.launch { stopHere() }
             "toggle" -> player.toggle()
             "next" -> player.next()
             "previous" -> player.previous()
@@ -484,7 +487,7 @@ class GrooveContinuity internal constructor(
 
     /** Another client saved the play queue while this device was playing: it took the session, so stop here. */
     private fun takenOver(remote: SavedQueue) {
-        player.pause()
+        scope.launch { stopHere() }
         serverQueue = remote
         _elsewhere.value = remote.toElsewhere()
     }

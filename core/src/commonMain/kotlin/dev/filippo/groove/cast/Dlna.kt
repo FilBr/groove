@@ -96,6 +96,7 @@ internal class DlnaControl(private val http: HttpClient, val renderer: DlnaRende
             args.forEach { (k, v) -> append("<$k>${escapeXml(v)}</$k>") }
             append("</u:$action></s:Body></s:Envelope>")
         }
+        if (!action.startsWith("Get")) println("GrooveCast DLNA ${kotlin.time.Clock.System.now().toString().substring(11, 19)} → $action ${args.filter { it.first != "CurrentURIMetaData" && it.first != "NextURIMetaData" }.joinToString { "${it.first}=${it.second.take(60)}" }}")
         val response = withTimeout(5_000) {
             http.post(url) {
                 header("SOAPACTION", "\"$type#$action\"")

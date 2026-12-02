@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import dev.filippo.groove.cast.CastTarget
+import dev.filippo.groove.cast.LeavingHome
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -354,7 +355,7 @@ fun SettingsPageScreen(section: SettingsSection) {
             SettingsSection.Appearance -> listOf({ AccentCard() }, { TextCard() })
             SettingsSection.NowPlaying -> listOf({ NowPlayingCard() })
             SettingsSection.Layout -> listOf({ TabsCard() }, { HomeSectionsCard() }, { LibraryDefaultsCard() })
-            SettingsSection.Speakers -> listOf({ SpeakersFoundCard() })
+            SettingsSection.Speakers -> listOf({ SpeakersFoundCard() }, { LeavingHomeCard() })
             SettingsSection.Devices -> listOf({ DevicesCard() })
             SettingsSection.Integrations -> listOf({ SoulSyncCard() }, { HomeAssistantCard() }, { SpotifyCard() }, { YouTubeCard() })
             SettingsSection.Sync -> listOf({ SyncCard() })
@@ -567,6 +568,22 @@ private fun YouTubeCard() {
         status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
     }
     if (help) KeyHelp("YouTube API key", YOUTUBE_STEPS, "Open Google Cloud", YOUTUBE_CONSOLE) { help = false }
+}
+
+@Composable
+private fun LeavingHomeCard() {
+    val cast = LocalApp.current.core.cast
+    var choice by remember { mutableStateOf(cast.leavingHome) }
+    SettingsCard("Leaving home", "When this device leaves your home Wi-Fi while playing on a DLNA speaker. Keep playing uses Music Assistant; speakers without it pause either way.") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LeavingHome.entries.forEach { c ->
+                FilterChip(c.label, c == choice) {
+                    cast.leavingHome = c
+                    choice = c
+                }
+            }
+        }
+    }
 }
 
 @Composable

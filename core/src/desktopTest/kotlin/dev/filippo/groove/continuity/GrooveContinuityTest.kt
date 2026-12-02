@@ -104,7 +104,7 @@ class GrooveContinuityTest {
         val song get() = player.state.value.current?.id
     }
 
-    private fun device(scope: CoroutineScope, id: String, user: String, sync: SettingsSync?, server: String = "http://127.0.0.1:9", sidecar: Boolean = false, navidrome: FakeNavidrome? = null): Device {
+    private fun device(scope: CoroutineScope, id: String, user: String, sync: SettingsSync?, server: String = "http://127.0.0.1:9", sidecar: Boolean = false, navidrome: FakeNavidrome? = null, stops: MutableList<String>? = null): Device {
         // Without a fake Navidrome nothing answers there: server calls fail fast, so only the device-to-device paths are exercised.
         val creds = Credentials.fromPassword(server, user, "pw-$user")
         val http = navidrome?.http ?: HttpClient { install(WebSockets) }
@@ -116,6 +116,7 @@ class GrooveContinuityTest {
         val continuity = GrooveContinuity(
             scope, player, QueueMemory(store, player, { client }, scope), { client }, store, sync,
             { Identity.of(user, server) }, id, id, "test", MutableStateFlow(true), sidecar = link,
+            stopHere = { synchronized(stops ?: this) { stops?.add(id) }; player.pause() },
         )
         return Device(id, player, engine, continuity)
     }
@@ -217,8 +218,10 @@ class GrooveContinuityTest {
         delay(500)
         sb.join(sa.state.value.code!!)
 
-        val a = device(scope, "A", "filippo", sa, navidrome = navidrome)
-        val b = device(scope, "B", "filippo", sb, navidrome = navidrome)
+        // A casting device lets go of its speaker through stopHere, so hand-offs and pulls must go through it.
+        val stops = mutableListOf<String>()
+        val a = device(scope, "A", "filippo", sa, navidrome = navidrome, stops = stops)
+        val b = device(scope, "B", "filippo", sb, navidrome = navidrome, stops = stops)
         listOf(a, b).forEach { it.continuity.start() }
         try {
             a.player.load(mix)
@@ -227,6 +230,7 @@ class GrooveContinuityTest {
             a.continuity.transferTo("B")
             waitFor("B to take over, playing") { b.engine.playing && b.song == "s1" }
             assertFalse(a.engine.playing)
+            assertEquals(listOf("A"), synchronized(stops) { stops.toList() })
             waitFor("A to see B playing") { a.continuity.activeDeviceId.value == "B" }
 
             a.continuity.command("B", RemoteCommand("next"))
@@ -243,6 +247,7 @@ class GrooveContinuityTest {
             a.continuity.transferTo("A")
             waitFor("A to pull the album back") { a.engine.playing && a.song == "x1" }
             waitFor("B to stop") { !b.engine.playing }
+            assertEquals(listOf("A", "B"), synchronized(stops) { stops.toList() })
 
             b.continuity.command("A", RemoteCommand("next"))
             waitFor("A to skip from B") { a.song == "x2" }

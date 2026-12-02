@@ -112,6 +112,10 @@ class CastManager internal constructor(
     val homeAssistant: HomeAssistantSettings
         get() = HomeAssistantSettings(store.read("haUrl").orEmpty(), store.read("haToken").orEmpty(), store.read("haLocalUrl").orEmpty())
 
+    var leavingHome: LeavingHome
+        get() = LeavingHome.entries.firstOrNull { it.name == store.read("castLeavingHome") } ?: LeavingHome.PAUSE_HERE
+        set(value) { store.write("castLeavingHome", value.name.takeIf { value != LeavingHome.PAUSE_HERE }) }
+
     init {
         listOf("maUrl", "maToken", "maProvider").forEach { if (store.read(it) != null) store.write(it, null) }
         scope.launch { combine(discovered, _hidden, _active) { _, _, _ -> }.collect { publishTargets() } }
@@ -243,10 +247,10 @@ class CastManager internal constructor(
         return musicAssistantEngine(target)
     }
 
-    private fun musicAssistantEngine(target: CastTarget): CastEngine {
+    private fun musicAssistantEngine(target: CastTarget, takeSpeaker: Boolean = false): CastEngine {
         println("GrooveCast ${target.name} via Music Assistant")
         // Music Assistant resolves the provider domain to its Navidrome provider.
-        return HomeAssistantEngine(homeAssistantApi(), target, "opensubsonic", scope, ::fail)
+        return HomeAssistantEngine(homeAssistantApi(), target, "opensubsonic", scope, takeSpeaker, ::fail)
     }
 
     /** DLNA can fail where Music Assistant still works (e.g. a VPN with no route to the speaker), so such speakers move over. */
@@ -258,6 +262,28 @@ class CastManager internal constructor(
         val fallback = musicAssistantEngine(target)
         engines.switchTo(fallback, s.index, player.positionNow(), s.playing)
         activate(target, fallback)
+    }
+
+    /** The home network is gone, so a DLNA speaker can't reach this device's stream: per [leavingHome], playback comes back here paused or moves to Music Assistant. */
+    internal fun leftHome(): Boolean {
+        val target = _active.value ?: return false
+        if (current !is DlnaEngine) return false
+        val musicAssistant = target.kind == CastTarget.KIND_HOME_ASSISTANT
+        if (!musicAssistant || leavingHome == LeavingHome.PAUSE_HERE) {
+            println("GrooveCast left home, pausing ${target.name} and coming back here")
+            // Out of DLNA's reach now, so Home Assistant ends the buffered stream by moving the speaker off that input.
+            if (musicAssistant) scope.launch { homeAssistantApi().moveSpeakerToAirPlay(target.id) }
+            stopCasting(resume = false) { player.refreshUrls(restartCurrent = false) }
+            fail(if (musicAssistant) "Left the home network, so ${target.name} paused and playback came back here" else "${target.name} is only reachable on the home network")
+            return true
+        }
+        println("GrooveCast left home, moving ${target.name} to Music Assistant")
+        val s = player.state.value
+        // The speaker is still playing what it buffered of the DLNA stream, so its input has to move first.
+        val fallback = musicAssistantEngine(target, takeSpeaker = true)
+        engines.switchTo(fallback, s.index, player.positionNow(), s.playing, freshItems = player.freshItems())
+        activate(target, fallback)
+        return true
     }
 
     private fun activate(target: CastTarget, engine: CastEngine) {
@@ -306,12 +332,12 @@ class CastManager internal constructor(
         println("GrooveCast reattached to ${target.name}")
     }
 
-    /** Pauses the speaker, then resumes on this device where the speaker actually stopped; [then] runs once it has. */
-    fun stopCasting(then: () -> Unit = {}) {
+    /** Pauses the speaker, then continues on this device where the speaker actually stopped (paused unless [resume]); [then] runs once it has. */
+    fun stopCasting(resume: Boolean = true, then: () -> Unit = {}) {
         connecting?.cancel()
         if (_active.value == null) return then()
         val engine = engines.cast
-        val wasPlaying = player.state.value.playing
+        val wasPlaying = resume && player.state.value.playing
         _active.value = null
         store.write("castActive", null)
         store.write("castRoute", null)

@@ -429,7 +429,7 @@ final class AppModel {
 
     func playOn(_ device: DeviceInfo) { core.playOn(targetDeviceId: device.id) }
     func castTo(_ target: CastTarget) { core.cast.castTo(target: target) }
-    func stopCasting() { core.cast.stopCasting(then: {}) }
+    func stopCasting() { core.cast.stopCasting(resume: true, then: {}) }
     func findSpeakers() {
         lastSpeakerSearch = .now
         core.cast.refresh()

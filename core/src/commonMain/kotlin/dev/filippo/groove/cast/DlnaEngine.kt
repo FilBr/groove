@@ -170,7 +170,7 @@ internal class DlnaEngine(
             send { load(startIndex, startPositionMs) }
         } else {
             pending = startIndex to startPositionMs
-            send { runCatching { control.pause() } }
+            send { runCatching { pauseIfPlaying() } }
         }
     }
 
@@ -193,13 +193,18 @@ internal class DlnaEngine(
     override fun pause() {
         report(state.copy(playing = false))
         if (pending != null) return
-        send { control.pause() }
+        send { pauseIfPlaying() }
+    }
+
+    /** The Yamaha treats Pause on a paused stream as resume, so only a playing renderer is paused. */
+    private suspend fun pauseIfPlaying() {
+        if (control.transportState() in setOf("PLAYING", "TRANSITIONING")) control.pause()
     }
 
     override fun seekTo(positionMs: Long) {
         report(state.copy(positionMs = positionMs))
         pending?.let { pending = it.first to positionMs; return }
-        if (!state.playing) { pending = current to positionMs; send { runCatching { control.pause() } }; return }
+        if (!state.playing) { pending = current to positionMs; send { runCatching { pauseIfPlaying() } }; return }
         send { load(current, positionMs) }
     }
 
@@ -242,7 +247,7 @@ internal class DlnaEngine(
         send {
             try {
                 if (pending != null) stoppedAt.complete(pending?.second)
-                control.pause()
+                pauseIfPlaying()
                 stoppedAt.complete(control.position().positionMs?.let { it + streamStartMs })
             } finally {
                 stoppedAt.complete(null)
