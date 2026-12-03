@@ -57,6 +57,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var page: SettingsPage? = .account
+    /// The Discover service page pushed over the Discover list, if any.
+    @State private var service: DiscoverService?
 
     var body: some View {
         NavigationSplitView {
@@ -97,15 +99,18 @@ struct SettingsView: View {
                 case .layout: LayoutSettings()
                 case .home: HomeNetworkSettings()
                 case .speakers: SpeakerSettings()
-                case .discover: DiscoverSettings()
+                case .discover: DiscoverSettings(service: $service)
                 case .devices: DeviceSettings()
                 case .about: AboutSettings()
                 }
             }
             .id(model.syncRevision)
-            .navigationTitle((page ?? .account).title)
+            .navigationTitle(service?.name ?? (page ?? .account).title)
+            .toolbar { BackItem(service: $service) }
+            .onChange(of: page) { service = nil }
         }
         .frame(width: 780, height: 560)
+        .background(UnifiedToolbar())
     }
 }
 
@@ -544,37 +549,47 @@ private struct SpeakerSettings: View {
     }
 }
 
+/// The Discover sources as rows, each opening its own page.
 private struct DiscoverSettings: View {
     @Environment(AppModel.self) private var model
+    @Binding var service: DiscoverService?
 
     var body: some View {
-        @Bindable var model = model
-        Form {
-            Section {
-                SoulSyncConnection()
-                Toggle("Show missing music", isOn: $model.showMissing)
-                    .disabled(model.soulSync == nil)
-            } header: {
-                Text("SoulSync")
-            } footer: {
-                Footer("Shows releases you don't own yet on artist, album and search pages and lets you request them.")
+        if let service {
+            Form {
+                Section {
+                    DiscoverServiceRows(service: service)
+                } footer: {
+                    Footer(service.footer)
+                }
             }
-            Section {
-                SpotifyConnection()
-            } header: {
-                Text("Spotify")
-            } footer: {
-                Footer("Share and open songs and albums as their own Spotify page instead of a Spotify search.")
+            .formStyle(.grouped)
+            .id(service)
+            .transition(.move(edge: .trailing))
+        } else {
+            Form {
+                Section {
+                    ForEach(DiscoverService.allCases) { s in
+                        Button { withAnimation(.snappy) { service = s } } label: {
+                            HStack {
+                                Text(s.name)
+                                Spacer()
+                                StatusLine(status: s.status(model))
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } footer: {
+                    Footer("All optional. Each page's ⓘ button shows where to get its key.")
+                }
             }
-            Section {
-                YouTubeConnection()
-            } header: {
-                Text("YouTube Music")
-            } footer: {
-                Footer("Share and open songs and albums as their own YouTube Music page instead of a search.")
-            }
+            .formStyle(.grouped)
+            .transition(.move(edge: .leading))
         }
-        .formStyle(.grouped)
     }
 }
 
@@ -670,6 +685,7 @@ private struct JoinCodeRow: View {
 private struct AboutSettings: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @State private var serverVersion: String?
 
     var body: some View {
         let info = Bundle.main.infoDictionary
@@ -678,10 +694,19 @@ private struct AboutSettings: View {
                 LabeledContent("Version", value: info?["CFBundleShortVersionString"] as? String ?? "–")
                 LabeledContent("Build", value: info?["CFBundleVersion"] as? String ?? "–")
                 if let c = model.client?.credentials {
-                    LabeledContent("Navidrome server", value: serverHost(c.serverUrl))
+                    let host = serverHost(c.serverUrl)
+                    LabeledContent("Navidrome server", value: serverVersion.map { "\(host) · \($0)" } ?? host)
                 }
                 Link(destination: URL(string: "https://github.com/FilBr/groove")!) {
                     LabeledContent("Source code") { Image(systemName: "arrow.up.right.square") }
+                }
+                Link(destination: URL(string: "https://github.com/FilBr/groove/blob/main/LICENSE")!) {
+                    LabeledContent("Licence") {
+                        HStack(spacing: 6) {
+                            Text("GNU GPL v3.0")
+                            Image(systemName: "arrow.up.right.square")
+                        }
+                    }
                 }
             } header: {
                 Text("Groove")
@@ -701,5 +726,40 @@ private struct AboutSettings: View {
             }
         }
         .formStyle(.grouped)
+        .task { serverVersion = try? await model.core.serverVersion() }
+    }
+}
+
+/// Gives the Settings window the unified toolbar, so the Discover back button sits beside the title as in System Settings.
+private struct UnifiedToolbar: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async { view.window?.toolbarStyle = .unified }
+    }
+}
+
+/// The Discover back button; always present but invisible on other pages so the toolbar height never changes.
+private struct BackItem: ToolbarContent {
+    @Binding var service: DiscoverService?
+
+    var body: some ToolbarContent {
+        if #available(macOS 26, *) {
+            item.sharedBackgroundVisibility(service == nil ? .hidden : .automatic)
+        } else {
+            item
+        }
+    }
+
+    private var item: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button { withAnimation(.snappy) { service = nil } } label: {
+                Image(systemName: "chevron.left")
+            }
+            .help("Back to Discover")
+            .keyboardShortcut("[", modifiers: .command)
+            .opacity(service == nil ? 0 : 1)
+            .disabled(service == nil)
+        }
     }
 }

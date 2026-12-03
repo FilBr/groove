@@ -271,6 +271,10 @@ class GrooveCore(
         }
     }
 
+    /** The signed-in server's name and version for About, e.g. "Navidrome 0.65.0"; null if unknown or unreachable. */
+    @Throws(Exception::class)
+    suspend fun serverVersion(): String? = runCatching { client.value?.serverVersion() }.getOrNull()
+
     /** Checks a local address with the saved login, or throws why it failed. */
     @Throws(Exception::class)
     suspend fun testLocalServer(url: String): String {

@@ -60,3 +60,7 @@ GROOVE_IT_SERVER=http://localhost:4533 ./gradlew :core:desktopTest --tests '*Ser
 ## Status
 
 This is a personal project: it isn't distributed, signed or published to any store. See `ROADMAP.md` for what's done and what's next.
+
+## Licence
+
+Groove is free software under the [GNU General Public License v3.0](LICENSE): you can use, study, share and change it, and anything you distribute based on it must stay under the same licence. The Windows build bundles libmpv, which is GPL/LGPL.

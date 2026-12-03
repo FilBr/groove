@@ -152,15 +152,15 @@ private fun SpeakersStep(app: AppState) {
 private fun DiscoverStep(app: AppState) {
     val core = app.core
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Expandable("SoulSync", "Releases you don't own yet, ready to request", core.soulSyncSettings.configured) { SoulSyncGroup(title = null) }
-        Expandable("Spotify", "Open songs on their own Spotify page", core.spotifyConfigured) { SpotifyGroup(title = null) }
-        Expandable("YouTube Music", "Open songs on their own YouTube Music page", core.youTubeConfigured) { YouTubeGroup(title = null) }
+        DiscoverService.entries.forEach { service ->
+            Expandable(service.title, service.pitch, app.connectionStatus(service.connection(core))) { DiscoverServiceGroup(service) }
+        }
     }
 }
 
 /** A collapsed row that opens into a service's connection group. */
 @Composable
-private fun Expandable(title: String, summary: String, connected: Boolean, content: @Composable () -> Unit) {
+private fun Expandable(title: String, summary: String, status: ConnectionStatus, content: @Composable () -> Unit) {
     var open by remember { mutableStateOf(false) }
     val angle by animateFloatAsState(if (open) 90f else 0f, label = "expand")
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -171,8 +171,8 @@ private fun Expandable(title: String, summary: String, connected: Boolean, conte
         ) {
             Column(Modifier.weight(1f)) {
                 Text(title, style = body(16.sp, FontWeight.SemiBold))
-                if (connected) StatusLine(Tone.Ok, "Connected", Modifier.padding(top = 4.dp))
-                else Text(summary, Modifier.padding(top = 2.dp), style = body(13.sp, color = Ink.secondary))
+                if (status == ConnectionStatus.NotSetUp) Text(summary, Modifier.padding(top = 2.dp), style = body(13.sp, color = Ink.secondary))
+                else StatusLine(status.tone, status.text, Modifier.padding(top = 4.dp))
             }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, if (open) "Close" else "Open", Modifier.size(22.dp).rotate(angle), tint = Ink.secondary)
         }
