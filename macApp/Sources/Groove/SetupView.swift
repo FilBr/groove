@@ -246,26 +246,11 @@ private struct SpeakersStep: View {
 }
 
 private struct DiscoverStep: View {
-    @Environment(AppModel.self) private var model
-
     var body: some View {
-        @Bindable var model = model
-        let (soulSync, spotify, youTube) = model.connections { ($0.soulSyncSettings.configured, $0.spotifyConfigured, $0.youTubeConfigured) }
+        Section { ServiceDisclosure(service: .soulSync) }
+        Section { ServiceDisclosure(service: .spotify) }
         Section {
-            ServiceDisclosure(name: "SoulSync", detail: "Find and request music you don't own yet", configured: soulSync) {
-                SoulSyncConnection()
-                Toggle("Show missing music", isOn: $model.showMissing).disabled(model.soulSync == nil)
-            }
-        }
-        Section {
-            ServiceDisclosure(name: "Spotify", detail: "Share songs and albums as Spotify links", configured: spotify) {
-                SpotifyConnection()
-            }
-        }
-        Section {
-            ServiceDisclosure(name: "YouTube Music", detail: "Share songs and albums as YouTube Music links", configured: youTube) {
-                YouTubeConnection()
-            }
+            ServiceDisclosure(service: .youTube)
         } footer: {
             Footer("All optional. The ⓘ button shows where to get each key.")
         }
@@ -273,11 +258,9 @@ private struct DiscoverStep: View {
 }
 
 /// A collapsed service whose header row expands its connection rows into the same section.
-private struct ServiceDisclosure<Content: View>: View {
-    let name: String
-    let detail: String
-    let configured: Bool
-    @ViewBuilder let content: Content
+private struct ServiceDisclosure: View {
+    let service: DiscoverService
+    @Environment(AppModel.self) private var model
     @State private var expanded = false
 
     var body: some View {
@@ -287,29 +270,16 @@ private struct ServiceDisclosure<Content: View>: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
-                ServiceLabel(name: name, detail: detail, configured: configured, showStatus: !expanded)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(service.name)
+                    Text(service.summary).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !expanded { StatusLine(status: service.status(model)) }
             }
             .contentShape(Rectangle())
             .onTapGesture { withAnimation(.snappy) { expanded.toggle() } }
-            if expanded { content }
-        }
-    }
-}
-
-private struct ServiceLabel: View {
-    let name: String
-    let detail: String
-    let configured: Bool
-    var showStatus = true
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if showStatus { StatusLine(status: configured ? .connected("") : .notSetUp) }
+            if expanded { DiscoverServiceRows(service: service) }
         }
     }
 }

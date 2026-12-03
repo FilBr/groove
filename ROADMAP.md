@@ -239,8 +239,10 @@ Compose wide layout (≥840dp: Windows, also Android tablets) rebuilt to mirror 
 - [x] Connection tests in core throw on failure instead of returning a "Not reachable…" string the UIs had to parse
 - [x] Fixed a startup crash risk: `watchScrobbles()` ran in `init` before `scrobbles` was assigned (flaky core tests)
 - [x] About (all three apps): version and build, server, "Run setup again", source code link
-- [ ] About: Navidrome server version (core doesn't expose it yet); licence line once the repo has a licence
-- [ ] Setup polish: on Android/Windows the ⓘ of a folded Discover group sits on its own row
+- [x] About shows the server version from the OpenSubsonic ping (`serverVersion()`, e.g. "Navidrome 0.65.0"; `ServerVersionTest`) and the licence
+- [x] Licensed GPL-3.0 (`LICENSE`, README section; the Windows installer shows it). Matches Navidrome and the bundled libmpv
+- [x] Settings → Discover lists SoulSync, Spotify and YouTube Music with their status; each opens its own page (no folding). One service definition shared with setup's folded Discover step
+- [x] Mac Discover service pages checked: back chevron and ⌘[ return to the list, changing panes resets it; the hidden back button keeps the Settings window at one height (612 pt)
 - [ ] Check the new sign-in and setup on Windows itself (only seen via the desktop app on the Mac)
 - [x] Remove the remaining Last.fm / external metadata link from the Mac artist About card (`ArtistInfo.lastFmUrl` dropped; Compose already showed none)
 

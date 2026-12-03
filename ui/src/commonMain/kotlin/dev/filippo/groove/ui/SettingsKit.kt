@@ -41,7 +41,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,9 +150,12 @@ internal fun <T> ChoiceRow(label: String, options: List<T>, selected: T, title: 
 }
 
 @Composable
-internal fun NavigationRow(label: String, value: String? = null, onClick: () -> Unit) {
+internal fun NavigationRow(label: String, value: String? = null, status: ConnectionStatus? = null, onClick: () -> Unit) {
     RowShell(onClick) {
-        Text(label, Modifier.weight(1f), style = body(15.sp, FontWeight.Medium))
+        Column(Modifier.weight(1f)) {
+            Text(label, style = body(15.sp, FontWeight.Medium))
+            status?.let { StatusLine(it.tone, it.text, Modifier.padding(top = 4.dp)) }
+        }
         value?.let { Text(it, style = body(14.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = Ink.tertiary)
     }
@@ -161,9 +163,10 @@ internal fun NavigationRow(label: String, value: String? = null, onClick: () -> 
 
 /** A tappable action; [destructive] ones are red and should confirm. */
 @Composable
-internal fun ButtonRow(label: String, destructive: Boolean = false, enabled: Boolean = true, external: Boolean = false, onClick: () -> Unit) {
+internal fun ButtonRow(label: String, value: String? = null, destructive: Boolean = false, enabled: Boolean = true, external: Boolean = false, onClick: () -> Unit) {
     RowShell(onClick, enabled) {
         Text(label, Modifier.weight(1f), style = body(15.sp, FontWeight.SemiBold, if (destructive) ErrorRed else Color.White))
+        value?.let { Text(it, style = body(14.sp, color = Ink.secondary), maxLines = 1) }
         if (external) Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp), tint = Ink.tertiary)
     }
 }
@@ -255,14 +258,14 @@ sealed interface ConnectionStatus {
     data class Failed(val message: String) : ConnectionStatus
 }
 
-private val ConnectionStatus.tone: Tone
+internal val ConnectionStatus.tone: Tone
     get() = when (this) {
         is ConnectionStatus.Connected -> Tone.Ok
         is ConnectionStatus.Failed -> Tone.Error
         else -> Tone.Neutral
     }
 
-private val ConnectionStatus.text: String
+internal val ConnectionStatus.text: String
     get() = when (this) {
         ConnectionStatus.NotSetUp -> "Not set up"
         ConnectionStatus.Checking -> "Checking…"
@@ -297,10 +300,11 @@ class Connection(
 /** Fields, status line, and Connect (checks, then saves only if it passes) / Remove… for a [Connection]. */
 @Composable
 internal fun ConnectionRows(c: Connection, onChange: () -> Unit = {}) {
-    val scope = rememberCoroutineScope()
     val fields = remember(c.name) { c.fields.map { TextFieldState(it.read()) } }
     var saved by remember(c.name) { mutableStateOf(c.saved()) }
-    var status by remember(c.name) { mutableStateOf(if (saved) ConnectionStatus.Connected(c.detail()) else ConnectionStatus.NotSetUp) }
+    val app = LocalApp.current
+    val status = app.connectionStatus(c)
+    fun setStatus(value: ConnectionStatus) { app.connectionStatuses[c.name] = value }
     var confirmRemove by remember { mutableStateOf(false) }
     GroupContent {
         c.fields.forEachIndexed { i, f -> GlassField(f.label, fields[i], placeholder = f.placeholder, secret = f.secret, keyboard = f.keyboard) }
@@ -309,9 +313,10 @@ internal fun ConnectionRows(c: Connection, onChange: () -> Unit = {}) {
             val checking = status == ConnectionStatus.Checking
             AccentButton(c.action, Icons.Default.Check, enabled = !checking && fields.all { it.text.isNotBlank() }) {
                 val values = fields.map { it.text.toString().trim() }
-                status = ConnectionStatus.Checking
-                scope.launch {
-                    status = runCatching { c.test(values) }.fold(
+                setStatus(ConnectionStatus.Checking)
+                // App scope: leaving the page doesn't cancel the check, and the result still lands in the summary.
+                app.core.scope.launch {
+                    setStatus(runCatching { c.test(values) }.fold(
                         onSuccess = { detail ->
                             c.save(values)
                             saved = true
@@ -319,7 +324,7 @@ internal fun ConnectionRows(c: Connection, onChange: () -> Unit = {}) {
                             ConnectionStatus.Connected(detail)
                         },
                         onFailure = { ConnectionStatus.Failed(it.message ?: "Couldn't connect") },
-                    )
+                    ))
                 }
             }
             if (saved) OutlineButton("Remove…", null, enabled = !checking) { confirmRemove = true }
@@ -329,7 +334,7 @@ internal fun ConnectionRows(c: Connection, onChange: () -> Unit = {}) {
         c.remove()
         fields.forEach { it.clearText() }
         saved = false
-        status = ConnectionStatus.NotSetUp
+        setStatus(ConnectionStatus.NotSetUp)
         onChange()
     }
 }

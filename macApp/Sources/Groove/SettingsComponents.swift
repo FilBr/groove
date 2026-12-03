@@ -329,6 +329,70 @@ struct YouTubeConnection: View {
     }
 }
 
+/// A Discover source, defined once for setup and Settings.
+enum DiscoverService: CaseIterable, Hashable, Identifiable {
+    case soulSync, spotify, youTube
+
+    var id: Self { self }
+
+    var name: String {
+        switch self {
+        case .soulSync: "SoulSync"
+        case .spotify: "Spotify"
+        case .youTube: "YouTube Music"
+        }
+    }
+
+    /// One line under the name in setup.
+    var summary: String {
+        switch self {
+        case .soulSync: "Find and request music you don't own yet"
+        case .spotify: "Share songs and albums as Spotify links"
+        case .youTube: "Share songs and albums as YouTube Music links"
+        }
+    }
+
+    /// Help below the service's section in Settings.
+    var footer: String {
+        switch self {
+        case .soulSync: "Shows releases you don't own yet on artist, album and search pages and lets you request them."
+        case .spotify: "Share and open songs and albums as their own Spotify page instead of a Spotify search."
+        case .youTube: "Share and open songs and albums as their own YouTube Music page instead of a search."
+        }
+    }
+
+    @MainActor func status(_ model: AppModel) -> ConnectionStatus {
+        switch self {
+        case .soulSync:
+            guard model.connections({ $0.soulSyncSettings.configured }) else { return .notSetUp }
+            return model.soulSyncUnavailable ? .failed("Not reachable") : .connected("")
+        case .spotify:
+            return model.connections { $0.spotifyConfigured } ? .connected("") : .notSetUp
+        case .youTube:
+            return model.connections { $0.youTubeConfigured } ? .connected("") : .notSetUp
+        }
+    }
+}
+
+/// A Discover service's connection rows, for a Form section.
+struct DiscoverServiceRows: View {
+    let service: DiscoverService
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        switch service {
+        case .soulSync:
+            SoulSyncConnection()
+            Toggle("Show missing music", isOn: $model.showMissing).disabled(model.soulSync == nil)
+        case .spotify:
+            SpotifyConnection()
+        case .youTube:
+            YouTubeConnection()
+        }
+    }
+}
+
 /// Where to create a service's keys, shown from the ⓘ button.
 struct KeyHelp {
     let title: String

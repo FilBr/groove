@@ -165,6 +165,14 @@ class SubsonicClient(
     @Throws(Exception::class)
     suspend fun ping() { call("ping") }
 
+    /** Server name and version from an OpenSubsonic ping, e.g. "Navidrome 0.65.0"; null when not reported. */
+    suspend fun serverVersion(): String? {
+        val r = call("ping")
+        val version = r.serverVersion?.substringBefore(" (")?.takeIf { it.isNotBlank() } ?: return null
+        val name = r.type?.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() }
+        return listOfNotNull(name, version).joinToString(" ")
+    }
+
     /** The user an API key belongs to. */
     @Throws(Exception::class)
     suspend fun tokenUsername(): String =

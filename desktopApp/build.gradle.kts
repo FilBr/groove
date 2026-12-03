@@ -35,6 +35,7 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi)
             packageName = "Groove"
             packageVersion = appVersion
+            licenseFile.set(rootProject.file("LICENSE"))
             // The Windows workflow drops libmpv-2.dll into build/mpv/windows before packaging
             appResourcesRootDir.set(layout.buildDirectory.dir("mpv"))
             modules("java.naming", "java.net.http", "jdk.unsupported", "jdk.crypto.ec")

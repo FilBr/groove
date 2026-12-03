@@ -54,6 +54,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.filippo.groove.GrooveCore
 import dev.filippo.groove.cast.LeavingHome
 import dev.filippo.groove.subsonic.Credentials
 import dev.filippo.groove.subsonic.redact
@@ -199,7 +200,7 @@ fun SettingsPageScreen(section: SettingsSection) {
         SettingsSection.Layout -> listOf({ TabsGroup() }, { HomeSectionsGroup() }, { LibraryDefaultsGroup() }, { LayoutReset() })
         SettingsSection.HomeNetwork -> listOf({ LocalServerGroup() }, { HomeWifiGroup() })
         SettingsSection.Speakers -> listOf({ HomeAssistantGroup() }, { SpeakerListGroup() }, { LeavingHomeGroup() })
-        SettingsSection.Discover -> listOf({ SoulSyncGroup() }, { SpotifyGroup() }, { YouTubeGroup() })
+        SettingsSection.Discover -> listOf({ DiscoverServicesGroup() })
         SettingsSection.Devices -> listOf({ ThisDeviceGroup() }, { ShareSettingsGroup(full = true) })
         SettingsSection.About -> listOf({ AboutGroup() }, { AboutActionsGroup() })
     }
@@ -355,8 +356,52 @@ private fun LeavingHomeGroup() {
     }
 }
 
+/** The services Discover can use; setup's Discover step and Settings both list them from here. */
+enum class DiscoverService(val title: String, val pitch: String) {
+    SoulSync("SoulSync", "Releases you don't own yet, ready to request"),
+    Spotify("Spotify", "Open songs on their own Spotify page"),
+    YouTube("YouTube Music", "Open songs on their own YouTube Music page");
+
+    fun connection(core: GrooveCore): Connection = when (this) {
+        SoulSync -> soulSyncConnection(core)
+        Spotify -> spotifyConnection(core)
+        YouTube -> youTubeConnection(core)
+    }
+}
+
+/** A service's connection group, with [title] above it (its page or fold already names the service). */
 @Composable
-internal fun SoulSyncGroup(title: String? = "SoulSync") {
+internal fun DiscoverServiceGroup(service: DiscoverService, title: String? = "Connection") = when (service) {
+    DiscoverService.SoulSync -> SoulSyncGroup(title)
+    DiscoverService.Spotify -> SpotifyGroup(title)
+    DiscoverService.YouTube -> YouTubeGroup(title)
+}
+
+@Composable
+private fun DiscoverServicesGroup() {
+    val app = LocalApp.current
+    SettingsGroup(footer = "Each service is optional. Groove works without them.") {
+        DiscoverService.entries.forEachIndexed { i, service ->
+            if (i > 0) RowDivider()
+            NavigationRow(service.title, status = app.connectionStatus(service.connection(app.core))) {
+                app.navigate(Screen.DiscoverServicePage(service))
+            }
+        }
+    }
+}
+
+/** One Discover service's own page, pushed from Settings → Discover. */
+@Composable
+fun DiscoverServiceScreen(service: DiscoverService) {
+    val pad = LocalPagePadding.current
+    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        item { PageHeader(SettingsSection.Discover.title, service.title, Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) }
+        item { Box(Modifier.padding(horizontal = Metrics.page)) { DiscoverServiceGroup(service) } }
+    }
+}
+
+@Composable
+private fun SoulSyncGroup(title: String?) {
     val app = LocalApp.current
     val core = app.core
     ConnectionGroup(soulSyncConnection(core), title, footer = "Shows releases you don't own yet and lets you request them.") {
@@ -368,11 +413,11 @@ internal fun SoulSyncGroup(title: String? = "SoulSync") {
 }
 
 @Composable
-internal fun SpotifyGroup(title: String? = "Spotify") =
+private fun SpotifyGroup(title: String?) =
     ConnectionGroup(spotifyConnection(LocalApp.current.core), title, footer = "Share and open songs and albums as their own Spotify page instead of a Spotify search.")
 
 @Composable
-internal fun YouTubeGroup(title: String? = "YouTube Music") =
+private fun YouTubeGroup(title: String?) =
     ConnectionGroup(youTubeConnection(LocalApp.current.core), title, footer = "Share and open songs and albums as their own YouTube Music page instead of a search.")
 
 internal const val GROOVE_CONNECT_HELP = "Groove Connect moves playback between your devices and lets one act as a remote for another."
@@ -516,14 +561,20 @@ private fun ago(ms: Long): String {
 }
 
 private const val SOURCE_CODE = "https://github.com/FilBr/groove"
+private const val LICENSE = "$SOURCE_CODE/blob/main/LICENSE"
 
 @Composable
 private fun AboutGroup() {
     val app = LocalApp.current
     val creds by app.core.credentials.collectAsState()
+    var serverVersion by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(creds) { serverVersion = app.core.serverVersion() }
     SettingsGroup {
         ValueRow("Version", app.version)
-        creds?.let { ValueRow("Navidrome server", host(it.serverUrl)) }
+        creds?.let {
+            RowDivider()
+            ValueRow("Server", listOfNotNull(serverVersion, host(it.serverUrl)).joinToString("\n"))
+        }
     }
 }
 
@@ -535,5 +586,7 @@ private fun AboutActionsGroup() {
         ButtonRow("Run setup again") { core.restartSetup() }
         RowDivider()
         ButtonRow("Source code", external = true) { runCatching { uri.openUri(SOURCE_CODE) } }
+        RowDivider()
+        ButtonRow("Licence", value = "GNU GPL v3.0", external = true) { runCatching { uri.openUri(LICENSE) } }
     }
 }

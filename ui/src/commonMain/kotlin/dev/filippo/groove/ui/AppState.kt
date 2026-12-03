@@ -35,6 +35,7 @@ sealed interface Screen {
     data class Playlist(val id: String) : Screen
     data class Shelf(val type: String, val title: String) : Screen
     data class SettingsPage(val section: SettingsSection) : Screen
+    data class DiscoverServicePage(val service: DiscoverService) : Screen
     data class RemoteAlbum(val album: dev.filippo.groove.discover.RemoteAlbum) : Screen
     data class RemoteArtist(val artist: dev.filippo.groove.discover.RemoteArtist) : Screen
     data class DiscoverMix(val key: String) : Screen
@@ -43,6 +44,11 @@ sealed interface Screen {
 
 /** Compose-side navigation and UI state around the shared core. */
 class AppState(val core: GrooveCore, /** App version (and build), shown under About. */ val version: String) {
+    /** Each connection's latest check this run, by name; unchecked ones fall back to what's saved. */
+    val connectionStatuses = mutableStateMapOf<String, ConnectionStatus>()
+    fun connectionStatus(c: Connection): ConnectionStatus =
+        connectionStatuses[c.name] ?: if (c.saved()) ConnectionStatus.Connected(c.detail()) else ConnectionStatus.NotSetUp
+
     /** Mirrors core.setupDone as Compose state. */
     var setupDone by mutableStateOf(core.setupDone.value)
         private set
