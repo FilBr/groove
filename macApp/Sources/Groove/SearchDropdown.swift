@@ -1,4 +1,4 @@
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 /// Rows of the search dropdown and the one picked with the arrow keys, shared with the search field.

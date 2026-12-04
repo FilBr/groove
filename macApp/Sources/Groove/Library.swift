@@ -1,4 +1,4 @@
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 let albumGrid = [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 24, alignment: .top)]

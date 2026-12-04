@@ -1,5 +1,5 @@
 import SwiftUI
-import GrooveCore
+import GrooveKit
 
 struct LoginView: View {
     private enum AuthMode: String, CaseIterable {

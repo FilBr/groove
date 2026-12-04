@@ -1,4 +1,4 @@
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 enum TrackStyle {

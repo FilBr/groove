@@ -1,9 +1,10 @@
 import CoreLocation
 import CoreWLAN
+import GrooveKit
 
 /// Reads the current Wi-Fi name; macOS only reveals it to apps with Location access.
 @MainActor
-final class WifiName: NSObject, CLLocationManagerDelegate {
+final class WifiName: NSObject, CLLocationManagerDelegate, WifiProvider {
     private let location = CLLocationManager()
     var onAuthorizationChange: (() -> Void)?
 

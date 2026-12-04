@@ -1,5 +1,5 @@
 import AppKit
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 /// What a collection header can save for offline listening.

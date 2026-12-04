@@ -1,5 +1,5 @@
 import AppKit
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 /// Floating glass navigation panel that collapses to a rail of icons and covers.

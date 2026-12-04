@@ -1,9 +1,10 @@
 {
   "version": 1,
-  "platforms": ["macos", "android", "windows", "linux"],
+  "platforms": ["macos", "ios", "android", "windows", "linux"],
   "internalUiState": {
     "compose": ["sidebarCompact", "playlistsExpanded", "albumSort"],
-    "macos": ["ui.albumSort"]
+    "macos": ["ui.albumSort"],
+    "ios": ["ui.albumSort"]
   },
   "cutKeys": [
     "coverSize",
@@ -21,48 +22,55 @@
       "title": "Account",
       "group": null,
       "macCase": "account",
+      "iosCase": "account",
       "composeCase": "Account",
       "controls": [
         {
           "id": "serverInfo",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "activeServerUrl|serverUrl",
+          "iosPattern": "serverUrl",
           "composePattern": "activeServerUrl|serverUrl"
         },
         {
           "id": "apiKeyUpgrade",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "ApiKeySheet|useApiKey",
+          "iosPattern": "IOSApiKeySheet|useApiKey",
           "composePattern": "ApiKeyDialog|useApiKey"
         },
         {
           "id": "signOut",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "Sign out",
+          "iosPattern": "Sign out",
           "composePattern": "Sign out"
         },
         {
           "id": "musicSources",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "MusicSourcesSection|addServer",
+          "iosPattern": "IOSMusicSourcesSection|addServer",
           "composePattern": "MusicSourcesGroup|addServer"
         },
         {
           "id": "aboutApp",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "About Groove",
+          "iosPattern": "About Groove",
           "composePattern": "About Groove"
         },
         {
           "id": "runSetup",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "Run setup again",
+          "iosPattern": "Run setup again",
           "composePattern": "Run setup again"
         }
       ]
@@ -72,35 +80,40 @@
       "title": "Playback",
       "group": "Listening",
       "macCase": "playback",
+      "iosCase": "playback",
       "composeCase": "Playback",
       "controls": [
         {
           "id": "songActivateAction",
-          "prefKey": { "macos": "ui.doubleClick", "compose": "tapPlaysOnlySong" },
-          "platforms": ["macos", "android", "windows", "linux"],
+          "prefKey": { "macos": "ui.doubleClick", "ios": "ui.doubleClick", "compose": "tapPlaysOnlySong" },
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "UIKey\\.doubleClick",
+          "iosPattern": "UIKey\\.doubleClick",
           "composePattern": "tapPlaysOnlySong"
         },
         {
           "id": "autoplay",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "Autoplay similar songs",
+          "iosPattern": "Autoplay similar songs",
           "composePattern": "Autoplay similar songs"
         },
         {
           "id": "scrobbling",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "Scrobble plays",
+          "iosPattern": "Scrobble plays",
           "composePattern": "Scrobble plays"
         },
         {
           "id": "mobileQuality",
-          "platforms": ["android"],
+          "platforms": ["ios", "android"],
           "phoneOnly": true,
           "synced": false,
+          "iosPattern": "mobileQuality",
           "composePattern": "mobileQuality"
         },
         {
@@ -111,32 +124,36 @@
         },
         {
           "id": "swipeLeft",
-          "prefKey": { "compose": "swipeLeft" },
-          "platforms": ["android"],
+          "prefKey": { "ios": "ui.swipeLeft", "compose": "swipeLeft" },
+          "platforms": ["ios", "android"],
           "phoneOnly": true,
           "synced": false,
+          "iosPattern": "UIKey\\.swipeLeft",
           "composePattern": "swipeLeft"
         },
         {
           "id": "swipeRight",
-          "prefKey": { "compose": "swipeRight" },
-          "platforms": ["android"],
+          "prefKey": { "ios": "ui.swipeRight", "compose": "swipeRight" },
+          "platforms": ["ios", "android"],
           "phoneOnly": true,
           "synced": false,
+          "iosPattern": "UIKey\\.swipeRight",
           "composePattern": "swipeRight"
         },
         {
           "id": "skippedVariants",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "skippedVariants",
+          "iosPattern": "skippedVariants",
           "composePattern": "skippedVariants"
         },
         {
           "id": "variantDisplay",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "variantDisplay",
+          "iosPattern": "variantDisplay",
           "composePattern": "variantDisplay"
         }
       ]
@@ -146,34 +163,39 @@
       "title": "Downloads & Storage",
       "group": "Listening",
       "macCase": "storage",
+      "iosCase": "storage",
       "composeCase": "Storage",
       "controls": [
         {
           "id": "offlineOnly",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "offlineOnly",
+          "iosPattern": "offlineOnly",
           "composePattern": "offlineOnly"
         },
         {
           "id": "downloadsWifiOnly",
-          "platforms": ["android"],
+          "platforms": ["ios", "android"],
           "phoneOnly": true,
           "synced": false,
+          "iosPattern": "downloadsWifiOnly",
           "composePattern": "downloadsWifiOnly"
         },
         {
           "id": "downloadsSummary",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "DownloadsSettings",
+          "iosPattern": "Saved downloads",
           "composePattern": "DownloadsGroup"
         },
         {
           "id": "songCache",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "SongCacheSettings",
+          "iosPattern": "Song cache|setSongCacheLimit",
           "composePattern": "SongCacheGroup"
         }
       ]
@@ -183,61 +205,70 @@
       "title": "Appearance",
       "group": "Interface",
       "macCase": "appearance",
+      "iosCase": "appearance",
       "composeCase": "Appearance",
       "controls": [
         {
           "id": "visualStyle",
-          "prefKey": { "macos": "ui.visualStyle", "compose": "visualStyle" },
-          "platforms": ["macos", "android", "windows", "linux"],
+          "prefKey": { "macos": "ui.visualStyle", "ios": "ui.visualStyle", "compose": "visualStyle" },
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "UIKey\\.visualStyle",
+          "iosPattern": "UIKey\\.visualStyle",
           "composePattern": "visualStylePref"
         },
         {
           "id": "sectionStyles",
-          "prefKey": { "macos": "ui.sectionStyles", "compose": "sectionStyles" },
-          "platforms": ["macos", "android", "windows", "linux"],
+          "prefKey": { "macos": "ui.sectionStyles", "ios": "ui.sectionStyles", "compose": "sectionStyles" },
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "UIKey\\.sectionStyles",
+          "iosPattern": "UIKey\\.sectionStyles",
           "composePattern": "sectionStylesPref"
         },
         {
           "id": "accent",
-          "prefKey": { "macos": "ui.accent", "compose": "accent" },
-          "platforms": ["macos", "android", "windows", "linux"],
+          "prefKey": { "macos": "ui.accent", "ios": "ui.accent", "compose": "accent" },
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "UIKey\\.accent",
+          "iosPattern": "UIKey\\.accent",
           "composePattern": "accentPref"
         },
         {
           "id": "compactRows",
-          "prefKey": { "macos": "ui.compactRows", "compose": "compact" },
-          "platforms": ["macos", "android", "windows", "linux"],
+          "prefKey": { "macos": "ui.compactRows", "ios": "ui.compactRows", "compose": "compact" },
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "UIKey\\.compactRows",
+          "iosPattern": "UIKey\\.compactRows",
           "composePattern": "compactPref"
         },
         {
           "id": "lyricsPreview",
-          "prefKey": { "macos": "ui.lyricsPreview", "compose": "lyricsPreview" },
-          "platforms": ["macos", "android", "windows", "linux"],
+          "prefKey": { "macos": "ui.lyricsPreview", "ios": "ui.lyricsPreview", "compose": "lyricsPreview" },
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "UIKey\\.lyricsPreview",
+          "iosPattern": "UIKey\\.lyricsPreview",
           "composePattern": "lyricsPreviewPref"
         },
         {
           "id": "waveformSeekBar",
-          "platforms": ["android"],
+          "prefKey": { "ios": "ui.waveformSeekBar" },
+          "platforms": ["ios", "android"],
           "phoneOnly": true,
           "synced": false,
+          "iosPattern": "UIKey\\.waveformSeekBar",
           "composePattern": "waveformSeekBar"
         },
         {
           "id": "homeSections",
-          "prefKey": { "macos": "ui.homeSections", "compose": "homeSections" },
-          "platforms": ["macos", "android", "windows", "linux"],
+          "prefKey": { "macos": "ui.homeSections", "ios": "ui.homeSections", "compose": "homeSections" },
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "UIKey\\.homeSections",
+          "iosPattern": "UIKey\\.homeSections",
           "composePattern": "homeSectionsPref"
         }
       ]
@@ -247,48 +278,55 @@
       "title": "Home & Speakers",
       "group": "Connections",
       "macCase": "network",
+      "iosCase": "network",
       "composeCase": "Network",
       "controls": [
         {
           "id": "homeWifi",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "HomeWifiRows",
+          "iosPattern": "saveHomeWifi",
           "composePattern": "HomeWifiGroup"
         },
         {
           "id": "localServer",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "localServer",
+          "iosPattern": "localServer",
           "composePattern": "localServer"
         },
         {
           "id": "speakers",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "SpeakerRows|setHidden",
+          "iosPattern": "setHidden",
           "composePattern": "SpeakerListGroup|setHidden"
         },
         {
           "id": "homeAssistant",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "HomeAssistantRow|homeAssistant",
+          "iosPattern": "homeAssistant",
           "composePattern": "HomeAssistantSummaryRow|homeAssistant"
         },
         {
           "id": "castLeavingHome",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "LeavingHomePicker|leavingHome",
+          "iosPattern": "leavingHome",
           "composePattern": "LeavingHomeRow|leavingHome"
         },
         {
           "id": "castRememberVolume",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "RememberSpeakerVolumeToggle|rememberVolume",
+          "iosPattern": "rememberVolume",
           "composePattern": "RememberSpeakerVolumeRow|rememberVolume"
         }
       ]
@@ -298,34 +336,39 @@
       "title": "Services",
       "group": "Connections",
       "macCase": "services",
+      "iosCase": "services",
       "composeCase": "Services",
       "controls": [
         {
           "id": "soulsync",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "SoulSyncRow|soulSyncSettings",
+          "iosPattern": "soulSyncSettings",
           "composePattern": "SoulSyncSummaryRow|soulSyncSettings"
         },
         {
           "id": "showMissing",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "showMissing",
+          "iosPattern": "showMissing",
           "composePattern": "showMissing"
         },
         {
           "id": "spotify",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "SpotifyRow|spotifyClientId",
+          "iosPattern": "spotifyClientId",
           "composePattern": "SpotifySummaryRow|spotifyClientId"
         },
         {
           "id": "youtube",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "YouTubeRow|youTubeApiKey",
+          "iosPattern": "youTubeApiKey",
           "composePattern": "YouTubeSummaryRow|youTubeApiKey"
         }
       ]
@@ -335,27 +378,31 @@
       "title": "Devices",
       "group": "Connections",
       "macCase": "devices",
+      "iosCase": "devices",
       "composeCase": "Devices",
       "controls": [
         {
           "id": "deviceName",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "deviceName",
+          "iosPattern": "deviceName",
           "composePattern": "deviceName"
         },
         {
           "id": "grooveConnectStatus",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "Groove Connect",
+          "iosPattern": "Groove Connect",
           "composePattern": "Groove Connect"
         },
         {
           "id": "settingsSync",
-          "platforms": ["macos", "android", "windows", "linux"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,
           "macPattern": "DeviceSyncSection",
+          "iosPattern": "Settings sync|startPairing",
           "composePattern": "ShareSettingsGroup"
         }
       ]

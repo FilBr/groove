@@ -1,24 +1,49 @@
-import AppKit
 import Observation
 import SwiftUI
 
-/// UserDefaults keys of the Settings → Appearance and Playback choices.
-enum UIKey {
-    static let accent = "ui.accent"
-    static let visualStyle = "ui.visualStyle"
-    static let sectionStyles = "ui.sectionStyles"
-    static let compactRows = "ui.compactRows"
-    static let lyricsPreview = "ui.lyricsPreview"
-    static let homeSections = "ui.homeSections"
-    static let albumSort = "ui.albumSort"
-    static let doubleClick = "ui.doubleClick"
+/// UserDefaults keys of the Settings -> Appearance and Playback choices.
+public enum UIKey {
+    public static let accent = "ui.accent"
+    public static let visualStyle = "ui.visualStyle"
+    public static let sectionStyles = "ui.sectionStyles"
+    public static let compactRows = "ui.compactRows"
+    public static let lyricsPreview = "ui.lyricsPreview"
+    public static let homeSections = "ui.homeSections"
+    public static let albumSort = "ui.albumSort"
+    public static let doubleClick = "ui.doubleClick"
+    public static let swipeLeft = "ui.swipeLeft"
+    public static let swipeRight = "ui.swipeRight"
+    public static let waveformSeekBar = "ui.waveformSeekBar"
 }
 
-enum VisualStyle: String, CaseIterable, Identifiable {
-    case editorial, modern, minimal
-    var id: String { rawValue }
+public enum SwipeAction: String, CaseIterable, Identifiable, Sendable {
+    case playNext, addToQueue, star, none
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
+        switch self {
+        case .playNext: "Play next"
+        case .addToQueue: "Add to queue"
+        case .star: "Favourite"
+        case .none: "Off"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .playNext: "text.insert"
+        case .addToQueue: "text.append"
+        case .star: "heart"
+        case .none: "slash.circle"
+        }
+    }
+}
+
+public enum VisualStyle: String, CaseIterable, Identifiable, Sendable {
+    case editorial, modern, minimal
+    public var id: String { rawValue }
+
+    public var title: String {
         switch self {
         case .editorial: "Editorial"
         case .modern: "Modern"
@@ -26,7 +51,7 @@ enum VisualStyle: String, CaseIterable, Identifiable {
         }
     }
 
-    var summary: String {
+    public var summary: String {
         switch self {
         case .editorial: "Serif headlines and drifting album-art colour wash."
         case .modern: "Crisp sans headlines and static album-art wash."
@@ -35,11 +60,11 @@ enum VisualStyle: String, CaseIterable, Identifiable {
     }
 }
 
-enum ShelfStyle: String, CaseIterable, Identifiable {
+public enum ShelfStyle: String, CaseIterable, Identifiable, Sendable {
     case tiles, compact, quickGrid, cards, list
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .tiles: "Tiles"
         case .compact: "Compact"
@@ -49,7 +74,7 @@ enum ShelfStyle: String, CaseIterable, Identifiable {
         }
     }
 
-    var symbol: String {
+    public var symbol: String {
         switch self {
         case .tiles: "square.grid.2x2"
         case .compact: "square.grid.3x3"
@@ -60,11 +85,11 @@ enum ShelfStyle: String, CaseIterable, Identifiable {
     }
 }
 
-enum FeaturedStyle: String, CaseIterable, Identifiable {
+public enum FeaturedStyle: String, CaseIterable, Identifiable, Sendable {
     case banner, compact, poster
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .banner: "Banner"
         case .compact: "Compact"
@@ -72,7 +97,7 @@ enum FeaturedStyle: String, CaseIterable, Identifiable {
         }
     }
 
-    var symbol: String {
+    public var symbol: String {
         switch self {
         case .banner: "rectangle.inset.filled"
         case .compact: "rectangle.compress.vertical"
@@ -81,11 +106,11 @@ enum FeaturedStyle: String, CaseIterable, Identifiable {
     }
 }
 
-enum LibrarySectionKind: String, CaseIterable, Identifiable {
+public enum LibrarySectionKind: String, CaseIterable, Identifiable, Sendable {
     case albums, artists, playlists
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .albums: "Albums"
         case .artists: "Artists"
@@ -94,11 +119,11 @@ enum LibrarySectionKind: String, CaseIterable, Identifiable {
     }
 }
 
-enum LibraryLayout: String, CaseIterable, Identifiable {
+public enum LibraryLayout: String, CaseIterable, Identifiable, Sendable {
     case grid, compact, list
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .grid: "Grid"
         case .compact: "Compact"
@@ -106,7 +131,7 @@ enum LibraryLayout: String, CaseIterable, Identifiable {
         }
     }
 
-    var symbol: String {
+    public var symbol: String {
         switch self {
         case .grid: "square.grid.2x2"
         case .compact: "square.grid.3x3"
@@ -116,11 +141,11 @@ enum LibraryLayout: String, CaseIterable, Identifiable {
 }
 
 /// Curated combinations of VisualStyle + per-section Home & Library styles.
-enum LayoutPreset: String, CaseIterable, Identifiable {
+public enum LayoutPreset: String, CaseIterable, Identifiable, Sendable {
     case editorial, quickAccess, collector, minimalist
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .editorial: "Editorial"
         case .quickAccess: "Quick Access"
@@ -129,7 +154,7 @@ enum LayoutPreset: String, CaseIterable, Identifiable {
         }
     }
 
-    var summary: String {
+    public var summary: String {
         switch self {
         case .editorial: "Serif headlines, drifting backdrop, classic poster shelves and grids."
         case .quickAccess: "Sans headlines, 2-row quick grids, horizontal Mix cards and compact grids."
@@ -138,7 +163,7 @@ enum LayoutPreset: String, CaseIterable, Identifiable {
         }
     }
 
-    var visualStyle: VisualStyle {
+    public var visualStyle: VisualStyle {
         switch self {
         case .editorial, .collector: .editorial
         case .quickAccess: .modern
@@ -146,7 +171,7 @@ enum LayoutPreset: String, CaseIterable, Identifiable {
         }
     }
 
-    var featuredStyle: FeaturedStyle {
+    public var featuredStyle: FeaturedStyle {
         switch self {
         case .editorial: .banner
         case .quickAccess, .minimalist: .compact
@@ -154,25 +179,22 @@ enum LayoutPreset: String, CaseIterable, Identifiable {
         }
     }
 
-    func shelfStyle(for section: HomeSection) -> ShelfStyle {
+    public func shelfStyle(for section: HomeSection) -> ShelfStyle {
         switch (self, section) {
         case (.editorial, _): .tiles
-
         case (.quickAccess, .recent), (.quickAccess, .frequent): .quickGrid
         case (.quickAccess, .made): .cards
         case (.quickAccess, .newest): .tiles
         case (.quickAccess, _): .compact
-
         case (.collector, .recent), (.collector, .releases): .list
         case (.collector, .made): .cards
         case (.collector, _): .compact
-
         case (.minimalist, .recent), (.minimalist, .releases), (.minimalist, .frequent): .list
         case (.minimalist, _): .compact
         }
     }
 
-    func libraryLayout(for kind: LibrarySectionKind) -> LibraryLayout {
+    public func libraryLayout(for kind: LibrarySectionKind) -> LibraryLayout {
         switch (self, kind) {
         case (.editorial, _): .grid
         case (.quickAccess, .playlists): .list
@@ -183,7 +205,7 @@ enum LayoutPreset: String, CaseIterable, Identifiable {
         }
     }
 
-    func matches(visualStyle: VisualStyle, styles: [String: String]) -> Bool {
+    public func matches(visualStyle: VisualStyle, styles: [String: String]) -> Bool {
         guard visualStyle == self.visualStyle else { return false }
         if (styles[HomeSection.featured.rawValue].flatMap(FeaturedStyle.init) ?? .banner) != featuredStyle { return false }
         for s in HomeSection.shelfSections {
@@ -195,7 +217,7 @@ enum LayoutPreset: String, CaseIterable, Identifiable {
         return true
     }
 
-    func encodedStyles() -> String? {
+    public func encodedStyles() -> String? {
         var pairs: [String] = []
         if featuredStyle != .banner { pairs.append("\(HomeSection.featured.rawValue)=\(featuredStyle.rawValue)") }
         for s in HomeSection.shelfSections {
@@ -212,12 +234,12 @@ enum LayoutPreset: String, CaseIterable, Identifiable {
 
 /// The appearance choices palettes and views read; reading them in a body keeps the view up to date.
 @Observable
-final class Appearance: @unchecked Sendable {
-    static let shared = Appearance()
+public final class Appearance: @unchecked Sendable {
+    public static let shared = Appearance()
 
-    private(set) var accent: NSColor?
-    private(set) var visualStyle: VisualStyle = .editorial
-    private(set) var sectionStyles: [String: String] = [:]
+    public private(set) var accent: PlatformColor?
+    public private(set) var visualStyle: VisualStyle = .editorial
+    public private(set) var sectionStyles: [String: String] = [:]
     @ObservationIgnored private var accentName: String?
     @ObservationIgnored private var rawStyles: String?
 
@@ -228,23 +250,23 @@ final class Appearance: @unchecked Sendable {
         }
     }
 
-    var activePreset: LayoutPreset? {
+    public var activePreset: LayoutPreset? {
         LayoutPreset.allCases.first { $0.matches(visualStyle: visualStyle, styles: sectionStyles) }
     }
 
-    var featuredStyle: FeaturedStyle {
+    public var featuredStyle: FeaturedStyle {
         sectionStyles[HomeSection.featured.rawValue].flatMap(FeaturedStyle.init) ?? .banner
     }
 
-    func shelfStyle(for section: HomeSection) -> ShelfStyle {
+    public func shelfStyle(for section: HomeSection) -> ShelfStyle {
         sectionStyles[section.rawValue].flatMap(ShelfStyle.init) ?? .tiles
     }
 
-    func libraryLayout(for kind: LibrarySectionKind) -> LibraryLayout {
+    public func libraryLayout(for kind: LibrarySectionKind) -> LibraryLayout {
         sectionStyles[kind.rawValue].flatMap(LibraryLayout.init) ?? .grid
     }
 
-    func setVisualStyle(_ style: VisualStyle) {
+    public func setVisualStyle(_ style: VisualStyle) {
         if style == .editorial {
             UserDefaults.standard.removeObject(forKey: UIKey.visualStyle)
         } else {
@@ -253,19 +275,19 @@ final class Appearance: @unchecked Sendable {
         read()
     }
 
-    func setFeaturedStyle(_ style: FeaturedStyle) {
+    public func setFeaturedStyle(_ style: FeaturedStyle) {
         setStyleValue(style == .banner ? nil : style.rawValue, forKey: HomeSection.featured.rawValue)
     }
 
-    func setShelfStyle(_ style: ShelfStyle, for section: HomeSection) {
+    public func setShelfStyle(_ style: ShelfStyle, for section: HomeSection) {
         setStyleValue(style == .tiles ? nil : style.rawValue, forKey: section.rawValue)
     }
 
-    func setLibraryLayout(_ layout: LibraryLayout, for kind: LibrarySectionKind) {
+    public func setLibraryLayout(_ layout: LibraryLayout, for kind: LibrarySectionKind) {
         setStyleValue(layout == .grid ? nil : layout.rawValue, forKey: kind.rawValue)
     }
 
-    func apply(preset: LayoutPreset) {
+    public func apply(preset: LayoutPreset) {
         if preset.visualStyle == .editorial {
             UserDefaults.standard.removeObject(forKey: UIKey.visualStyle)
         } else {
@@ -306,7 +328,7 @@ final class Appearance: @unchecked Sendable {
         }
     }
 
-    static func decodeStyles(_ raw: String?) -> [String: String] {
+    public static func decodeStyles(_ raw: String?) -> [String: String] {
         guard let raw, !raw.isEmpty else { return [:] }
         var map: [String: String] = [:]
         for pair in raw.split(separator: ",") {
@@ -316,37 +338,42 @@ final class Appearance: @unchecked Sendable {
         return map
     }
 
-    static func encodeStyles(_ map: [String: String]) -> String? {
+    public static func encodeStyles(_ map: [String: String]) -> String? {
         guard !map.isEmpty else { return nil }
         return map.keys.sorted().map { "\($0)=\(map[$0]!)" }.joined(separator: ",")
     }
 }
 
-struct AccentSwatch: Identifiable {
-    let name: String
-    let hex: UInt32
-    var id: String { name.lowercased() }
+public struct AccentSwatch: Identifiable, Sendable {
+    public let name: String
+    public let hex: UInt32
+    public var id: String { name.lowercased() }
 
-    var color: NSColor {
-        NSColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+    public init(name: String, hex: UInt32) {
+        self.name = name
+        self.hex = hex
     }
 
-    static let all = [
+    public var color: PlatformColor {
+        .srgb(red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255)
+    }
+
+    public static let all = [
         AccentSwatch(name: "Rose", hex: 0xFF5A7A), AccentSwatch(name: "Coral", hex: 0xFF7A45), AccentSwatch(name: "Amber", hex: 0xF5B83D),
         AccentSwatch(name: "Lime", hex: 0x9BD84A), AccentSwatch(name: "Mint", hex: 0x3DDC97), AccentSwatch(name: "Teal", hex: 0x2BC7C9),
         AccentSwatch(name: "Sky", hex: 0x4DA3FF), AccentSwatch(name: "Violet", hex: 0x9B7BFF), AccentSwatch(name: "Pink", hex: 0xF06FCF),
     ]
 
-    static func named(_ id: String?) -> AccentSwatch? { all.first { $0.id == id } }
+    public static func named(_ id: String?) -> AccentSwatch? { all.first { $0.id == id } }
 }
 
-enum HomeSection: String, CaseIterable, Identifiable {
+public enum HomeSection: String, CaseIterable, Identifiable, Sendable {
     case featured, newest, recent, made, releases, frequent, random
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    static let shelfSections: [HomeSection] = [.newest, .recent, .made, .releases, .frequent, .random]
+    public static let shelfSections: [HomeSection] = [.newest, .recent, .made, .releases, .frequent, .random]
 
-    var title: String {
+    public var title: String {
         switch self {
         case .featured: "Just Added"
         case .newest: "Recently Added"
@@ -359,12 +386,11 @@ enum HomeSection: String, CaseIterable, Identifiable {
     }
 
     /// The sections Home shows, in order; nil means all of them in the default order.
-    static func visible(_ stored: String?) -> [HomeSection] {
+    public static func visible(_ stored: String?) -> [HomeSection] {
         guard let stored else { return allCases }
         var seen = Set<HomeSection>()
         var result: [HomeSection] = []
         for token in stored.split(separator: ",").map(String.init) {
-            // Backward compatibility: older versions stored "discover" for both SoulSync Home shelves.
             if token == "discover" {
                 for s in [HomeSection.made, .releases] where seen.insert(s).inserted { result.append(s) }
             } else if let s = HomeSection(rawValue: token), seen.insert(s).inserted {
@@ -374,16 +400,16 @@ enum HomeSection: String, CaseIterable, Identifiable {
         return result
     }
 
-    static func store(_ sections: [HomeSection]) -> String? {
+    public static func store(_ sections: [HomeSection]) -> String? {
         sections == allCases ? nil : sections.map(\.rawValue).joined(separator: ",")
     }
 }
 
-enum AlbumSort: String, CaseIterable, Identifiable {
+public enum AlbumSort: String, CaseIterable, Identifiable, Sendable {
     case alphabeticalByName, alphabeticalByArtist, newest, recent, frequent
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .alphabeticalByName: "Name"
         case .alphabeticalByArtist: "Artist"
