@@ -6,6 +6,38 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 ## Now
 
+### 0.3.0 release (`release/0.3.0`)
+
+#### Linux desktop client (`feat/linux-client`)
+- [x] XDG Base Directory layout (`DesktopPaths`: config, data, cache, runtime, with legacy `~/.groove` fallback)
+- [x] Secret Service keyring storage (`org.freedesktop.secrets` via `dbus-java`) behind `SecretBackend` with fallback
+- [x] MPRIS2 D-Bus media controls (`org.mpris.MediaPlayer2.groove`) with multi-server cover caching
+- [x] Wayland/X11 system tray (`org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`) and close-to-tray
+- [x] Linux `libmpv` library search paths, ProGuard rules, `.desktop`/AppStream/Flatpak manifest, `.github/workflows/linux.yml` (`.deb` + AppImage), Linux audio-only `libmpv.so.2` build job, and `"linux"` parity in `settings-spec.json`
+- [ ] **Check (Linux):** live D-Bus MPRIS2, tray, keyring, and CI `.deb`/AppImage/Flatpak artifacts on a Linux desktop
+
+#### Android Auto & shared Car browse tree (`feat/android-auto`)
+- [x] Shared offline-aware `CarLibrary` + typed `CarNodeId` in `core` (for both Android Auto and CarPlay)
+- [x] Credential-free `CoverContentProvider` (`content://dev.filippo.groove.covers/<id>`) with multi-server canonical cover routing
+- [x] `PlaybackService` upgraded to `MediaLibraryService` + `CarBrowser` (browse tree, Google Assistant voice search/play, `isRecent` auto-resume, Repeat/Shuffle/Star actions) and `automotive_app_desc.xml`
+- [ ] **Check (Android Auto):** browse tree, artwork loading, voice commands, and Now Playing actions on DHU or a car head unit
+
+#### Multi-server unified library (`feat/multi-server-core` + provider branches)
+- [x] Provider abstraction (`MusicProvider`, `ProviderCapabilities`, `CanonicalId`, `ServerConfig`/`ServerAuth`, `ServerManager` with legacy migration) + `OpenSubsonicProvider`
+- [x] Local unified SQLite + FTS5 library database (`androidx.sqlite:sqlite-bundled:2.7.1`, `LibraryDatabase`, `LibraryRepository` with cross-server artist merging & `SourceFilter`, `LibrarySync`)
+- [x] Multi-server routing across playback (`AVEngine`, `ExoEngine`, `MpvEngine` per-item headers), downloads, `SongCache`, `ScrobbleQueue`, `AutoRadio`, casting (DLNA + Music Assistant URIs), `SettingsSync`, and `hub` (`JellyfinVerifier`, `PlexVerifier`, `CompositeVerifier`)
+- [x] Music Sources management UI under Settings and quick Source Filter chips in Compose and macOS
+- [~] Jellyfin and Emby provider (`feat/provider-jellyfin`)
+- [~] Plex provider (`feat/provider-plex`)
+- [~] Local device files, WebDAV, and Lyrion Music Server providers (`feat/provider-local-webdav-lms`)
+
+#### Native SwiftUI iOS / iPadOS client & CarPlay (`feat/ios-carplay`)
+- [~] Expand `core` KMP targets (`iosArm64`, `iosSimulatorArm64`, `appleMain`) in `GrooveCore.xcframework`
+- [~] Extract shared Apple Swift package (`GrooveKit`) from `macApp` for macOS + iOS/iPadOS
+- [~] Native SwiftUI iOS & iPadOS app (`iosApp/` via XcodeGen `project.yml`) with background audio, Now Playing, AirPlay, Keychain, and `settings-spec.json` `"ios"` parity
+- [~] Apple CarPlay scene (`CPTemplateApplicationSceneDelegate` backed by `core.carLibrary`) and SiriKit `INPlayMediaIntent`
+- [ ] **Check (iOS / CarPlay):** build/run on iOS Simulator, iPhone/iPad device, and Xcode CarPlay Simulator (physical car head unit requires Apple `com.apple.developer.carplay-audio` entitlement)
+
 ### Mac resource usage (target: Feishin + mpv ≈ 14% CPU playing, ~0% paused)
 
 - [x] Lyric preview `TimelineView` re-laid out the whole window 4×/s → replaced with `lyricLine` that changes only when the line does (paused: 55% → 0.1% in release)
