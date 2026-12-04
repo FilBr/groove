@@ -96,7 +96,16 @@ class SubsonicClient(
         }
     }
 
-    fun streamUrl(songId: String): String = url("stream", mapOf("id" to songId))
+    fun streamUrl(songId: String, maxBitRate: Int = 0, format: String? = null): String = url(
+        "stream",
+        buildMap {
+            put("id", songId)
+            if (maxBitRate > 0) {
+                put("maxBitRate", maxBitRate)
+                format?.let { put("format", it) }
+            }
+        },
+    )
 
     /** The original file, never transcoded, for offline copies. */
     fun downloadUrl(songId: String): String = url("stream", mapOf("id" to songId, "format" to "raw"))

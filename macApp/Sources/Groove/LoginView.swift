@@ -2,10 +2,17 @@ import SwiftUI
 import GrooveCore
 
 struct LoginView: View {
+    private enum AuthMode: String, CaseIterable {
+        case password = "Password"
+        case apiKey = "API key"
+    }
+
     @Environment(AppModel.self) private var model
     @State private var server = ""
+    @State private var authMode: AuthMode = .password
     @State private var username = ""
     @State private var password = ""
+    @State private var apiKey = ""
     @State private var headers = ""
     @State private var showAdvanced = false
     @State private var error: String?
@@ -13,8 +20,11 @@ struct LoginView: View {
     @State private var fromDevice = false
     @State private var code = ""
 
-    private var usingKey: Bool { password.trimmingCharacters(in: .whitespaces).hasPrefix(Credentials.companion.API_KEY_PREFIX) }
-    private var canSubmit: Bool { !busy && !blank(server) && (!blank(username) || usingKey) && !blank(password) }
+    private var usingKey: Bool { authMode == .apiKey || password.trimmingCharacters(in: .whitespaces).hasPrefix(Credentials.companion.API_KEY_PREFIX) }
+    private var canSubmit: Bool {
+        guard !busy, !blank(server) else { return false }
+        return authMode == .apiKey ? !blank(apiKey) : ((!blank(username) || usingKey) && !blank(password))
+    }
 
     private func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -77,12 +87,40 @@ struct LoginView: View {
 
             VStack(spacing: 14) {
                 LoginField(label: "Server", icon: "globe", prompt: "https://music.example.com", text: $server)
-                LoginField(label: "Username", icon: "person", prompt: "you", text: $username)
-                LoginField(label: "Password or API key", icon: "lock", prompt: "••••••••", text: $password, secure: true)
-                Text("A Navidrome API key (Navidrome → Players → this device) is safer than your password; with one, the username can stay empty.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.55))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 4) {
+                    ForEach(AuthMode.allCases, id: \.self) { mode in
+                        let selected = authMode == mode
+                        Button {
+                            withAnimation(.snappy) {
+                                authMode = mode
+                                error = nil
+                            }
+                        } label: {
+                            Text(mode.rawValue)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(selected ? .black : .white.opacity(0.75))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 30)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.white : Color.clear))
+                                .contentShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+                .background(RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.08)))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.12)))
+
+                if authMode == .password {
+                    LoginField(label: "Username", icon: "person", prompt: "you", text: $username)
+                    LoginField(label: "Password", icon: "lock", prompt: "••••••••", text: $password, secure: true)
+                } else {
+                    LoginField(label: "API key", icon: "key", prompt: Credentials.companion.API_KEY_PREFIX + "…", text: $apiKey, secure: true)
+                    Text("Create one in Navidrome → Players → this device. Safer than your password and revocable per device.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             .padding(.top, 26)
 
@@ -118,7 +156,7 @@ struct LoginView: View {
 
             if fromDevice {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("On a device that's already set up, open Settings → Devices → Add another device, then enter the code it shows. Both need to be on the same network.")
+                    Text("On a device that's already set up, open Settings → Devices → Pair a new device, then enter the code it shows. Both need to be on the same network.")
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.6))
                         .fixedSize(horizontal: false, vertical: true)
@@ -164,14 +202,21 @@ struct LoginView: View {
     }
 
     private func connect() {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespaces)
+        if authMode == .apiKey, !trimmedKey.hasPrefix(Credentials.companion.API_KEY_PREFIX) {
+            withAnimation { error = "Navidrome API keys start with \(Credentials.companion.API_KEY_PREFIX)" }
+            return
+        }
         busy = true
         error = nil
         let parsed = Dictionary(headers.split(separator: "\n").compactMap { line -> (String, String)? in
             guard let i = line.firstIndex(of: ":") else { return nil }
             return (line[..<i].trimmingCharacters(in: .whitespaces), line[line.index(after: i)...].trimmingCharacters(in: .whitespaces))
         }, uniquingKeysWith: { $1 })
+        let loginUser = authMode == .apiKey ? "" : username
+        let loginSecret = authMode == .apiKey ? trimmedKey : password
         Task {
-            do { try await model.login(server: server, username: username, password: password, headers: parsed) }
+            do { try await model.login(server: server, username: loginUser, password: loginSecret, headers: parsed) }
             catch { withAnimation { self.error = error.localizedDescription } }
             busy = false
         }

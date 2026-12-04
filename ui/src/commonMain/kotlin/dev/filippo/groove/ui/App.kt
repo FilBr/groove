@@ -89,9 +89,7 @@ fun App(app: AppState) {
         val now by app.core.nowPlaying.collectAsState()
         val c = client
         LaunchedEffect(app.tabs) { if (app.tab !in app.tabs && app.tabs.isNotEmpty()) app.select(app.tabs.first()) }
-        val density = LocalDensity.current
-        val scale = app.prefs.textSize.scale
-        CompositionLocalProvider(LocalApp provides app, LocalDensity provides Density(density.density, density.fontScale * scale)) {
+        CompositionLocalProvider(LocalApp provides app) {
             Box(Modifier.fillMaxSize().background(AppColors.background)) {
                 if (c == null) {
                     AmbientBackground(Palette.Fallback)
@@ -142,14 +140,13 @@ internal fun ScreenContent(app: AppState) {
                     Tab.Discover -> DiscoverScreen()
                     Tab.Search -> SearchScreen()
                     Tab.Library -> LibraryScreen()
-                    Tab.Settings -> SettingsScreen()
+                    Tab.Settings -> if (LocalWide.current) WideSettingsScreen() else SettingsScreen()
                 }
                 is Screen.Album -> AlbumScreen(screen.id)
                 is Screen.Artist -> ArtistScreen(screen.id)
                 is Screen.Playlist -> PlaylistScreen(screen.id)
                 is Screen.Shelf -> ShelfScreen(screen.type, screen.title)
                 is Screen.SettingsPage -> SettingsPageScreen(screen.section)
-                is Screen.DiscoverServicePage -> DiscoverServiceScreen(screen.service)
                 is Screen.RemoteAlbum -> RemoteAlbumScreen(screen.album)
                 is Screen.RemoteArtist -> RemoteArtistScreen(screen.artist)
                 is Screen.DiscoverMix -> DiscoverMixScreen(screen.key)

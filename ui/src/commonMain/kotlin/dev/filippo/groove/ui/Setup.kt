@@ -1,8 +1,6 @@
 package dev.filippo.groove.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -29,7 +27,6 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material3.Icon
@@ -39,13 +36,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -110,7 +104,7 @@ private fun StepPage(app: AppState, step: SetupStep, deviceName: TextFieldState)
         when (step) {
             SetupStep.HOME -> HomeStep(app)
             SetupStep.SPEAKERS -> SpeakersStep(app)
-            SetupStep.DISCOVER -> DiscoverStep(app)
+            SetupStep.DISCOVER -> ServicesStep()
             SetupStep.DEVICES -> DevicesStep(deviceName)
         }
     }
@@ -132,58 +126,48 @@ private fun Progress(step: SetupStep) {
 @Composable
 private fun HomeStep(app: AppState) {
     val wifiName by app.core.wifiName.collectAsState()
-    // The Wi-Fi name needs a permission on Android; ask once when the step opens.
     LaunchedEffect(Unit) { if (wifiName == null) app.requestWifiName?.invoke() }
     HomeWifiGroup()
-    LocalServerGroup()
+    SettingsGroup(
+        "Navidrome at home",
+        "At home, Groove streams straight from your server's local address: faster, and keeps working when the internet is down.",
+    ) {
+        LocalServerSummaryRow()
+    }
 }
 
 @Composable
 private fun SpeakersStep(app: AppState) {
     LaunchedEffect(Unit) { app.core.cast.refresh() }
-    SpeakerListGroup()
-    HomeAssistantGroup {
+    SpeakerListGroup(includeLeavingHome = true)
+    SettingsGroup(
+        "Home Assistant (optional)",
+        "Adds Music Assistant speakers and lets you keep playing on them away from home.",
+    ) {
+        HomeAssistantSummaryRow()
+    }
+}
+
+@Composable
+private fun ServicesStep() {
+    SettingsGroup(
+        "Optional services",
+        "All optional. Tap + to configure keys or view setup steps.",
+    ) {
+        SoulSyncSummaryRow(pitchSubtitle = true)
         RowDivider()
-        LeavingHomeRow()
-    }
-}
-
-@Composable
-private fun DiscoverStep(app: AppState) {
-    val core = app.core
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        DiscoverService.entries.forEach { service ->
-            Expandable(service.title, service.pitch, app.connectionStatus(service.connection(core))) { DiscoverServiceGroup(service) }
-        }
-    }
-}
-
-/** A collapsed row that opens into a service's connection group. */
-@Composable
-private fun Expandable(title: String, summary: String, status: ConnectionStatus, content: @Composable () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val angle by animateFloatAsState(if (open) 90f else 0f, label = "expand")
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            Modifier.fillMaxWidth().glassCard(radius = 18.dp).clip(RoundedCornerShape(18.dp)).tap { open = !open }.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = body(16.sp, FontWeight.SemiBold))
-                if (status == ConnectionStatus.NotSetUp) Text(summary, Modifier.padding(top = 2.dp), style = body(13.sp, color = Ink.secondary))
-                else StatusLine(status.tone, status.text, Modifier.padding(top = 4.dp))
-            }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, if (open) "Close" else "Open", Modifier.size(22.dp).rotate(angle), tint = Ink.secondary)
-        }
-        AnimatedVisibility(open) { content() }
+        SpotifySummaryRow(pitchSubtitle = true)
+        RowDivider()
+        YouTubeSummaryRow(pitchSubtitle = true)
     }
 }
 
 @Composable
 private fun DevicesStep(deviceName: TextFieldState) {
     SettingsGroup("This device", GROOVE_CONNECT_HELP) {
-        GroupContent { DeviceNameField(deviceName, save = false) }
+        GroupContent {
+            GlassField("This device's name", deviceName, placeholder = "My device")
+        }
     }
     ShareSettingsGroup(full = false)
 }

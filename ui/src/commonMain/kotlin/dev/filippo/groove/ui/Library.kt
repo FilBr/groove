@@ -17,6 +17,8 @@ import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
@@ -45,29 +47,63 @@ fun LibraryScreen() {
 
 /** Grid with the page header and section chips spanning the full width. */
 @Composable
-private fun LibraryGrid(content: LazyGridScope.() -> Unit) {
+private fun LibraryGrid(layout: LibraryLayout, content: LazyGridScope.() -> Unit) {
     val app = LocalApp.current
-    TileGrid(header = {
-        androidx.compose.foundation.layout.Column {
-            PageHeader("Your collection", "Library", Modifier.padding(top = 24.dp))
-            Row(Modifier.fillMaxWidth().padding(top = 20.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LibrarySection.entries.forEach { s ->
-                    FilterChip(s.label, app.librarySection == s) { app.librarySection = s }
+    var sortOpen by remember { mutableStateOf(false) }
+    var layoutOpen by remember { mutableStateOf(false) }
+    TileGrid(
+        layout = layout,
+        header = {
+            androidx.compose.foundation.layout.Column {
+                PageHeader("Your collection", "Library", Modifier.padding(top = 24.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 20.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LibrarySection.entries.forEach { s ->
+                        FilterChip(s.label, app.librarySection == s) { app.librarySection = s }
+                    }
+                    // Offline it stays on: nothing else can play.
+                    FilterChip("Downloaded", app.showDownloaded) { if (!app.offline) app.downloadedOnly = !app.downloadedOnly }
+                    FilterChip("View: ${layout.label}", false) { layoutOpen = true }
+                    if (app.librarySection == LibrarySection.Albums && !app.showDownloaded) {
+                        FilterChip("Sort: ${app.prefs.albumSort.label}", false) { sortOpen = true }
+                    }
                 }
-                // Offline it stays on: nothing else can play.
-                FilterChip("Downloaded", app.showDownloaded) { if (!app.offline) app.downloadedOnly = !app.downloadedOnly }
             }
-        }
-    }, content = content)
+        },
+        content = content,
+    )
+    if (layoutOpen) ChoiceDialog(
+        "${app.librarySection.label} layout", "", { layoutOpen = false },
+        *LibraryLayout.entries.map { l ->
+            Choice(l.label, if (l == layout) Icons.Default.Check else null, primary = l == layout) {
+                app.prefs.setLibraryLayout(app.librarySection, l)
+            }
+        }.toTypedArray(),
+    )
+    if (sortOpen) ChoiceDialog(
+        "Sort albums by", "", { sortOpen = false },
+        *AlbumSort.entries.map { s ->
+            Choice(s.label, if (s == app.prefs.albumSort) Icons.Default.Check else null, primary = s == app.prefs.albumSort) {
+                app.prefs.albumSort = s
+            }
+        }.toTypedArray(),
+    )
 }
 
 /** Adaptive tile grid inside the page insets, with a full-width header. */
 @Composable
-fun TileGrid(header: @Composable () -> Unit, content: LazyGridScope.() -> Unit) {
+fun TileGrid(header: @Composable () -> Unit, layout: LibraryLayout = LibraryLayout.Grid, content: LazyGridScope.() -> Unit) {
     val pad = LocalPagePadding.current
     val dir = LocalLayoutDirection.current
+    val listRows = layout == LibraryLayout.List
+    val tileWidth = if (layout == LibraryLayout.Compact) 124.dp else Metrics.tile
+    val hSpace = if (layout == LibraryLayout.Compact) 12.dp else 16.dp
+    val vSpace = when (layout) {
+        LibraryLayout.List -> 6.dp
+        LibraryLayout.Compact -> 16.dp
+        LibraryLayout.Grid -> 22.dp
+    }
     LazyVerticalGrid(
-        GridCells.Adaptive(Metrics.tile),
+        if (listRows) GridCells.Fixed(1) else GridCells.Adaptive(tileWidth),
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = pad.calculateStartPadding(dir) + Metrics.page,
@@ -75,8 +111,8 @@ fun TileGrid(header: @Composable () -> Unit, content: LazyGridScope.() -> Unit) 
             top = pad.calculateTopPadding(),
             bottom = pad.calculateBottomPadding(),
         ),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
+        horizontalArrangement = Arrangement.spacedBy(hSpace),
+        verticalArrangement = Arrangement.spacedBy(vSpace),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) { header() }
         content()
@@ -86,15 +122,17 @@ fun TileGrid(header: @Composable () -> Unit, content: LazyGridScope.() -> Unit) 
 @Composable
 private fun AlbumsGrid() {
     val app = LocalApp.current
+    val layout = app.prefs.libraryLayout(LibrarySection.Albums)
+    val asList = layout == LibraryLayout.List
     if (app.showDownloaded) {
         val albums = rememberDownloaded { albums() }
-        return LibraryGrid {
+        return LibraryGrid(layout = layout) {
             if (albums.isEmpty()) noDownloads("albums")
-            items(albums, key = { it.id }) { AlbumTile(it) }
+            items(albums, key = { it.id }) { if (asList) AlbumListRow(it) else AlbumTile(it) }
         }
     }
     val albums = rememberPagedAlbums(app.prefs.albumSort.id)
-    LibraryGrid { pagedAlbumItems(albums) }
+    LibraryGrid(layout = layout) { pagedAlbumItems(albums, listRows = asList) }
 }
 
 /** Recomputed from the downloads index whenever a song is saved or removed. */
@@ -111,8 +149,11 @@ private fun LazyGridScope.noDownloads(what: String) = item(span = { GridItemSpan
 /** All albums of a home shelf (Recently Added, Most Played, ...) as a paged grid. */
 @Composable
 fun ShelfScreen(type: String, title: String) {
+    val layout = LocalApp.current.prefs.libraryLayout(LibrarySection.Albums)
     val albums = rememberPagedAlbums(type, pageSize = if (type == "random") 60 else 120, maxPages = if (type == "random") 1 else Int.MAX_VALUE)
-    TileGrid(header = { PageHeader("Home", title, Modifier.padding(top = 24.dp)) }) { pagedAlbumItems(albums) }
+    TileGrid(header = { PageHeader("Home", title, Modifier.padding(top = 24.dp)) }, layout = layout) {
+        pagedAlbumItems(albums, listRows = layout == LibraryLayout.List)
+    }
 }
 
 class PagedAlbums(val albums: List<Album>, val loadMore: () -> Unit)
@@ -151,12 +192,12 @@ fun rememberPagedAlbums(type: String, pageSize: Int = 120, maxPages: Int = Int.M
     return PagedAlbums(albums, ::loadMore)
 }
 
-fun LazyGridScope.pagedAlbumItems(paged: PagedAlbums) {
+fun LazyGridScope.pagedAlbumItems(paged: PagedAlbums, listRows: Boolean = false) {
     val albums = paged.albums
     if (albums.isEmpty()) items(8) { TileSkeleton(Modifier.shimmer()) }
     itemsIndexed(albums, key = { _, a -> a.id }) { i, album ->
         if (i >= albums.size - 30) LaunchedEffect(albums.size) { paged.loadMore() }
-        AlbumTile(album)
+        if (listRows) AlbumListRow(album) else AlbumTile(album)
     }
 }
 
@@ -164,17 +205,19 @@ fun LazyGridScope.pagedAlbumItems(paged: PagedAlbums) {
 private fun ArtistsGrid() {
     val app = LocalApp.current
     val client = LocalClient.current
+    val layout = app.prefs.libraryLayout(LibrarySection.Artists)
+    val asList = layout == LibraryLayout.List
     if (app.showDownloaded) {
         val artists = rememberDownloaded { artists() }
-        return LibraryGrid {
+        return LibraryGrid(layout = layout) {
             if (artists.isEmpty()) noDownloads("artists")
-            items(artists, key = { it.id }) { ArtistTile(it) }
+            items(artists, key = { it.id }) { if (asList) ArtistListRow(it) else ArtistTile(it) }
         }
     }
     val artists by load(client, app.libraryVersion, cached = { client.cachedArtists() }) { client.artists() }
-    LibraryGrid {
+    LibraryGrid(layout = layout) {
         when (val a = artists) {
-            is Load.Ok -> items(a.value, key = { it.id }) { ArtistTile(it) }
+            is Load.Ok -> items(a.value, key = { it.id }) { if (asList) ArtistListRow(it) else ArtistTile(it) }
             is Load.Failed -> item(span = { GridItemSpan(maxLineSpan) }) { EmptyState("Couldn't load", a.message) }
             Load.Loading -> items(8) { TileSkeleton(Modifier.shimmer()) }
         }
@@ -186,19 +229,21 @@ private fun ArtistsGrid() {
 private fun PlaylistsGrid() {
     val app = LocalApp.current
     val client = LocalClient.current
+    val layout = app.prefs.libraryLayout(LibrarySection.Playlists)
+    val asList = layout == LibraryLayout.List
     if (app.showDownloaded) {
         val playlists = rememberDownloaded { playlists() }
-        return LibraryGrid {
+        return LibraryGrid(layout = layout) {
             if (playlists.isEmpty()) noDownloads("playlists")
-            items(playlists, key = { it.id }) { PlaylistTile(it) }
+            items(playlists, key = { it.id }) { if (asList) PlaylistListRow(it) else PlaylistTile(it) }
         }
     }
     val playlists by load(client, app.libraryVersion, cached = { client.cachedPlaylists() }) { client.playlists() }
-    LibraryGrid {
+    LibraryGrid(layout = layout) {
         when (val p = playlists) {
             is Load.Ok -> {
                 if (p.value.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { EmptyState("No playlists yet", "Playlists you make in Navidrome show up here.") }
-                items(p.value, key = { it.id }) { PlaylistTile(it) }
+                items(p.value, key = { it.id }) { if (asList) PlaylistListRow(it) else PlaylistTile(it) }
             }
             is Load.Failed -> item(span = { GridItemSpan(maxLineSpan) }) { EmptyState("Couldn't load", p.message) }
             Load.Loading -> items(8) { TileSkeleton(Modifier.shimmer()) }

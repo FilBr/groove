@@ -136,7 +136,7 @@ struct SetupView: View {
         switch step {
         case .home: HomeStep()
         case .speakers: SpeakersStep()
-        case .discover: DiscoverStep()
+        case .discover: ServicesStep()
         default: DevicesStep(name: $deviceName)
         }
     }
@@ -203,11 +203,11 @@ private struct HomeStep: View {
             Footer("Groove uses local addresses only on your home Wi-Fi. macOS needs Location access to read the Wi-Fi name.")
         }
         Section {
-            LocalServerConnection()
+            LocalServerRow()
         } header: {
             Text("Navidrome at home")
         } footer: {
-            Footer("Your server's address on the home network, e.g. http://192.168.1.10:4533. Faster, and music keeps playing when the internet is down.")
+            Footer("Your server's address on the home network, e.g. http://192.168.1.10:4533.")
         }
         .onAppear {
             model.wifi.requestAccess()
@@ -223,13 +223,15 @@ private struct SpeakersStep: View {
         Section {
             SpeakerRows()
         } header: {
-            Text("Speakers on your network")
+            FormSectionHeader(title: "Speakers on your network", actionTitle: "Look again", systemImage: "arrow.clockwise", busy: model.castSearching) {
+                model.findSpeakers()
+            }
         } footer: {
             Footer("Turn a speaker off to leave it out of Play On.")
         }
         .onAppear { model.findSpeakers() }
         Section {
-            HomeAssistantConnection()
+            HomeAssistantRow()
         } header: {
             Text("Home Assistant (optional)")
         } footer: {
@@ -245,41 +247,14 @@ private struct SpeakersStep: View {
     }
 }
 
-private struct DiscoverStep: View {
+private struct ServicesStep: View {
     var body: some View {
-        Section { ServiceDisclosure(service: .soulSync) }
-        Section { ServiceDisclosure(service: .spotify) }
         Section {
-            ServiceDisclosure(service: .youTube)
+            SoulSyncRow(showSubtitle: true)
+            SpotifyRow(showSubtitle: true)
+            YouTubeRow(showSubtitle: true)
         } footer: {
-            Footer("All optional. The ⓘ button shows where to get each key.")
-        }
-    }
-}
-
-/// A collapsed service whose header row expands its connection rows into the same section.
-private struct ServiceDisclosure: View {
-    let service: DiscoverService
-    @Environment(AppModel.self) private var model
-    @State private var expanded = false
-
-    var body: some View {
-        Group {
-            HStack(spacing: 10) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(service.name)
-                    Text(service.summary).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if !expanded { StatusLine(status: service.status(model)) }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { withAnimation(.snappy) { expanded.toggle() } }
-            if expanded { DiscoverServiceRows(service: service) }
+            Footer("All optional. Click + to configure keys or view setup steps.")
         }
     }
 }
@@ -290,26 +265,33 @@ private struct DevicesStep: View {
 
     var body: some View {
         Section {
-            DeviceNameField(name: $name, showSave: false)
+            SettingsField("This Mac's name", text: $name, prompt: Host.current().localizedName ?? "Mac")
         } header: {
             Text("This device")
         } footer: {
             Footer("Groove Connect moves playback between your devices, and lets one be a remote for another.")
         }
         Section {
-            PairingRows()
-            HStack {
-                Spacer()
-                if model.sync?.code != nil {
-                    Button("Cancel") { model.core.sync.stopPairing() }
-                } else {
-                    Button("Add another device") { model.core.sync.startPairing() }
+            if let code = model.sync?.code {
+                PairingCodeView(code: code, expiresMs: model.sync?.codeExpiresMs ?? 0) {
+                    model.core.sync.stopPairing()
+                }
+            } else {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Pair another device")
+                        Text("Show a 6-digit code to copy this Mac's settings")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Button("Show code") { model.core.sync.startPairing() }
+                        .controlSize(.small)
                 }
             }
         } header: {
-            Text("Share settings with another device")
+            Text("Settings sync")
         } footer: {
-            Footer("Your other devices get the sign-in, home addresses and connections from this one, directly over the same network.")
+            Footer("Your other devices get the sign-in, home addresses and connections from this one over your local network.")
         }
     }
 }

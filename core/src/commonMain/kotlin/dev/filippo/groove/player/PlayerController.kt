@@ -33,6 +33,8 @@ class PlayerController(
     scope: CoroutineScope,
     /** A downloaded copy of the song, played instead of streaming. */
     private val localUrl: (String) -> String? = { null },
+    /** Streaming quality cap applied to remote stream URLs (e.g. cellular bitrate cap). */
+    private val streamQuality: () -> StreamQuality = { StreamQuality.ORIGINAL },
 ) {
     private val engineState = MutableStateFlow(EngineState())
     private val queue = MutableStateFlow<List<Song>>(emptyList())
@@ -163,16 +165,19 @@ class PlayerController(
         _userActions.tryEmit(Unit)
     }
 
-    private fun item(c: SubsonicClient, song: Song) = EngineItem(
-        id = song.id,
-        url = localUrl(song.id) ?: c.streamUrl(song.id),
-        title = song.title,
-        artist = song.artist,
-        album = song.album,
-        coverArt = song.coverArt,
-        durationMs = song.duration * 1000L,
-        suffix = song.suffix,
-    )
+    private fun item(c: SubsonicClient, song: Song): EngineItem {
+        val q = streamQuality()
+        return EngineItem(
+            id = song.id,
+            url = localUrl(song.id) ?: c.streamUrl(song.id, q.maxBitRate, q.format),
+            title = song.title,
+            artist = song.artist,
+            album = song.album,
+            coverArt = song.coverArt,
+            durationMs = song.duration * 1000L,
+            suffix = song.suffix,
+        )
+    }
 
     /** Switches queued songs between streaming and their downloaded copy when [changed] songs were saved or removed. */
     fun localFilesChanged(changed: Set<String>) {

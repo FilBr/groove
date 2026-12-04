@@ -66,6 +66,7 @@ final class AppModel {
     var autoplay = false {
         didSet { core.autoplay = autoplay }
     }
+    private(set) var scrobbling = true
 
     var volume: Double = UserDefaults.standard.object(forKey: "volume") as? Double ?? 1 {
         didSet {
@@ -186,6 +187,7 @@ final class AppModel {
         now = core.nowPlaying.value as! NowPlaying
         downloads = core.downloads.state.value as! DownloadsState
         autoplay = core.autoplay
+        scrobbling = (core.scrobbling.value as? KotlinBoolean)?.boolValue ?? true
         hub = core.hub.value as! HubSettings
         showMissing = core.showMissing
 
@@ -245,6 +247,7 @@ final class AppModel {
                 if now != offline { offline = now }
             },
             watch(core.offlineOnly) { [unowned self] (b: KotlinBoolean?) in offlineOnly = b?.boolValue ?? false },
+            watch(core.scrobbling) { [unowned self] (b: KotlinBoolean?) in scrobbling = b?.boolValue ?? true },
             watch(core.continuity) { [unowned self] (c: Continuity?) in bindHub(c) },
             watch(core.cast.targets) { [unowned self] (t: [CastTarget]?) in castTargets = t ?? [] },
             watch(core.cast.allTargets) { [unowned self] (t: [CastTarget]?) in allSpeakers = t ?? [] },

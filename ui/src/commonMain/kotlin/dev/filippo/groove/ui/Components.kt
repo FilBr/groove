@@ -29,13 +29,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Favorite
@@ -45,6 +53,9 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.ViewComfy
+import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -196,6 +207,223 @@ fun PlaylistTile(playlist: Playlist, modifier: Modifier = Modifier) {
         Spacer(Modifier.height(10.dp))
         Text(playlist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(plural(playlist.songCount, "song"), style = body(12.sp, color = Ink.secondary))
+    }
+}
+
+/** Compact cell used in 2-row quick-access Home shelves (ShelfStyle.QuickGrid). */
+@Composable
+fun AlbumQuickCell(album: Album, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val history = LocalSearchHistory.current
+    Row(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, Ink.stroke, RoundedCornerShape(10.dp))
+            .clickable { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Cover(album.coverArt, Modifier.size(44.dp), size = 160, corner = 6.dp)
+        Column(Modifier.weight(1f)) {
+            Text(album.name, style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!album.artist.isNullOrEmpty()) {
+                Text(album.artist!!, Modifier.padding(top = 1.dp), style = body(11.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** Horizontal card used in Home shelves under ShelfStyle.Cards. */
+@Composable
+fun AlbumShelfCard(album: Album, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val history = LocalSearchHistory.current
+    Row(
+        modifier
+            .glassCard(radius = 14.dp)
+            .tap { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Cover(album.coverArt, Modifier.size(56.dp), size = 160, corner = 8.dp)
+        Column(Modifier.weight(1f)) {
+            Text(album.name, style = display(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!album.artist.isNullOrEmpty()) {
+                Text(album.artist!!, Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** Scannable horizontal row for Albums under List style. */
+@Composable
+fun AlbumListRow(album: Album, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val history = LocalSearchHistory.current
+    val meta = listOfNotNull(album.artist, album.year?.toString()).joinToString(" · ")
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Cover(album.coverArt, Modifier.size(48.dp), size = 160, corner = 8.dp)
+        Column(Modifier.weight(1f)) {
+            Text(album.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (meta.isNotEmpty()) {
+                Text(meta, Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (album.songCount > 0) {
+            Text(plural(album.songCount, "song"), style = body(12.sp, color = Ink.tertiary))
+        }
+    }
+}
+
+/** Scannable horizontal row for Artists under LibraryLayout.List. */
+@Composable
+fun ArtistListRow(artist: Artist, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val history = LocalSearchHistory.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { history?.addArtist(artist); app.navigate(Screen.Artist(artist.id)) }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Cover(artist.coverArt, Modifier.size(48.dp), size = 160, corner = 999.dp)
+        Column(Modifier.weight(1f)) {
+            Text(artist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (artist.albumCount > 0) {
+                Text(plural(artist.albumCount, "album"), Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** Scannable horizontal row for Playlists under LibraryLayout.List. */
+@Composable
+fun PlaylistListRow(playlist: Playlist, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val history = LocalSearchHistory.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { history?.addPlaylist(playlist); app.navigate(Screen.Playlist(playlist.id)) }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Cover(playlist.coverArt, Modifier.size(48.dp), size = 160, corner = 8.dp)
+        Column(Modifier.weight(1f)) {
+            Text(playlist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(plural(playlist.songCount, "song"), Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+internal fun ShelfStyle.icon(): ImageVector = when (this) {
+    ShelfStyle.Tiles -> Icons.Default.GridView
+    ShelfStyle.Compact -> Icons.Default.ViewComfy
+    ShelfStyle.QuickGrid -> Icons.Default.ViewModule
+    ShelfStyle.Cards -> Icons.Default.ViewAgenda
+    ShelfStyle.List -> Icons.AutoMirrored.Filled.ViewList
+}
+
+internal fun FeaturedStyle.icon(): ImageVector = when (this) {
+    FeaturedStyle.Banner -> Icons.Default.ViewAgenda
+    FeaturedStyle.Compact -> Icons.AutoMirrored.Filled.ViewList
+    FeaturedStyle.Poster -> Icons.Default.GridView
+}
+
+/** Subtle inline icon button in a Home shelf header to pick that section's style. */
+@Composable
+fun ShelfStyleButton(section: HomeSection) {
+    val prefs = LocalApp.current.prefs
+    val current = prefs.shelfStyle(section)
+    var open by remember { mutableStateOf(false) }
+    CircleIconButton(current.icon(), "Section style: ${current.label}", size = 32.dp, tint = Ink.secondary) { open = true }
+    if (open) ChoiceDialog(
+        "${section.label} style", "", { open = false },
+        *ShelfStyle.entries.map { s ->
+            Choice(s.label, if (s == current) Icons.Default.Check else s.icon(), primary = s == current) {
+                prefs.setShelfStyle(section, s)
+            }
+        }.toTypedArray(),
+    )
+}
+
+/** Subtle inline icon button on Just Added to pick its banner style. */
+@Composable
+fun FeaturedStyleButton() {
+    val prefs = LocalApp.current.prefs
+    val current = prefs.featuredStyle
+    var open by remember { mutableStateOf(false) }
+    CircleIconButton(current.icon(), "Section style: ${current.label}", size = 32.dp, tint = Ink.secondary) { open = true }
+    if (open) ChoiceDialog(
+        "Just Added style", "", { open = false },
+        *FeaturedStyle.entries.map { s ->
+            Choice(s.label, if (s == current) Icons.Default.Check else s.icon(), primary = s == current) {
+                prefs.setFeaturedStyle(s)
+            }
+        }.toTypedArray(),
+    )
+}
+
+/** Horizontal 2-row quick grid shared by Home album, mix, and release shelves. */
+@Composable
+fun <T> QuickGridRow(items: List<T>, key: (T) -> Any, cell: @Composable (T, Modifier) -> Unit) {
+    val pairs = remember(items) { items.chunked(2) }
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = Metrics.page),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(pairs, key = { key(it.first()) }) { pair ->
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                cell(pair[0], Modifier.width(224.dp))
+                if (pair.size > 1) cell(pair[1], Modifier.width(224.dp))
+            }
+        }
+    }
+}
+
+/** Horizontal paged list (4 floating rows per column, YouTube Music style), snapping page-by-page on phones and flowing side-by-side on wide screens. */
+@Composable
+fun <T> PagedListRow(items: List<T>, key: (T) -> Any, pageSize: Int = 4, row: @Composable (T) -> Unit) {
+    val pages = remember(items, pageSize) { items.chunked(pageSize) }
+    val listState = rememberLazyListState()
+    val snap = rememberSnapFlingBehavior(listState)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columnWidth = if (maxWidth < 600.dp) {
+            (maxWidth - Metrics.page * 2 - if (pages.size > 1) 24.dp else 0.dp).coerceAtLeast(240.dp)
+        } else {
+            400.dp
+        }
+        LazyRow(
+            state = listState,
+            flingBehavior = snap,
+            contentPadding = PaddingValues(horizontal = Metrics.page),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            items(pages, key = { key(it.first()) }) { slice ->
+                Column(Modifier.width(columnWidth)) {
+                    slice.forEachIndexed { i, item ->
+                        if (i > 0) Box(Modifier.fillMaxWidth().padding(start = 66.dp, end = 8.dp).height(1.dp).background(Ink.hairline))
+                        row(item)
+                    }
+                }
+            }
+        }
     }
 }
 

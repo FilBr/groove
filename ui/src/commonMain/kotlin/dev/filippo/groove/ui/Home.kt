@@ -58,6 +58,10 @@ fun HomeScreen() {
     val featured by load(client, app.libraryVersion, cached = { client.cachedAlbumList("newest", 1)?.firstOrNull() }) {
         client.albumList("newest", 1).firstOrNull()
     }
+    val ss = app.soulSync.takeIf { app.discoverEnabled }
+    val discoverPage = if (ss != null) {
+        (load(ss, app.libraryVersion, cached = { ss.discovery.cachedPage }) { ss.discovery.page(false) }.value as? Load.Ok)?.value
+    } else null
     val pad = LocalPagePadding.current
     val nowState = app.core.nowPlaying.collectAsState()
     val remote by remember { derivedStateOf { nowState.value.let { n -> n.current?.takeIf { n.remote != null }?.let { Triple(it, n.remoteDeviceName.orEmpty(), n.playing) } } } }
@@ -98,8 +102,15 @@ fun HomeScreen() {
                             }
                         }
                     }
-                    HomeSection.Discover -> homeDiscoverShelves(app)
-                    else -> shelves.firstOrNull { it.first == section.id }?.let { (type, title) -> item(key = type) { AlbumShelf(type, title) } }
+                    HomeSection.Made -> discoverPage?.made?.takeIf { it.isNotEmpty() }?.let { mixes ->
+                        item(key = "discover-made") { MixShelf("Made for you", mixes, section = HomeSection.Made) { app.select(Tab.Discover) } }
+                    }
+                    HomeSection.Releases -> discoverPage?.releases?.takeIf { it.isNotEmpty() }?.let { releases ->
+                        item(key = "discover-releases") { RemoteAlbumShelf("New releases", releases, section = HomeSection.Releases, onTitle = { app.select(Tab.Discover) }) }
+                    }
+                    else -> shelves.firstOrNull { it.first == section.id }?.let { (type, title) ->
+                        item(key = type) { AlbumShelf(section, type, title) }
+                    }
                 }
             }
         }
@@ -168,58 +179,113 @@ private fun ContinueCard(song: Song, label: String, action: String, modifier: Mo
 private fun FeaturedAlbum(album: Album) {
     val app = LocalApp.current
     val p = rememberCoverPalette(album.coverArt) ?: Palette.Fallback
+    val style = app.prefs.featuredStyle
+    val coverSize = when (style) {
+        FeaturedStyle.Compact -> 60.dp
+        FeaturedStyle.Banner -> 88.dp
+        FeaturedStyle.Poster -> 112.dp
+    }
+    val titleSize = when (style) {
+        FeaturedStyle.Compact -> 17.sp
+        FeaturedStyle.Banner -> 22.sp
+        FeaturedStyle.Poster -> 26.sp
+    }
+    val radius = if (style == FeaturedStyle.Compact) 18.dp else 22.dp
+    val pad = when (style) {
+        FeaturedStyle.Compact -> 12.dp
+        FeaturedStyle.Banner -> 14.dp
+        FeaturedStyle.Poster -> 18.dp
+    }
+    val meta = listOfNotNull(
+        album.artist,
+        album.year?.toString(),
+        if (style == FeaturedStyle.Poster && album.songCount > 0) plural(album.songCount, "song") else null,
+    ).joinToString(" · ")
     Row(
         Modifier
             .fillMaxWidth()
-            .glassCard(radius = 22.dp)
-            .background(Brush.horizontalGradient(listOf(p.accent.copy(alpha = 0.25f), Color.Transparent)))
+            .glassCard(radius = radius)
+            .background(Brush.horizontalGradient(listOf(p.accent.copy(alpha = if (style == FeaturedStyle.Poster) 0.34f else 0.25f), Color.Transparent)))
             .tap { app.navigate(Screen.Album(album.id)) }
-            .padding(14.dp),
+            .padding(pad),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (style == FeaturedStyle.Compact) 12.dp else 16.dp),
     ) {
-        Cover(album.coverArt, Modifier.size(88.dp).shadow(12.dp, RoundedCornerShape(10.dp)), corner = 10.dp)
+        Cover(album.coverArt, Modifier.size(coverSize).shadow(12.dp, RoundedCornerShape(10.dp)), corner = 10.dp)
         Column(Modifier.weight(1f)) {
             Kicker("Just added", color = p.accent)
-            Text(album.name, Modifier.padding(top = 6.dp), style = display(22.sp, FontWeight.Black), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(album.name, Modifier.padding(top = if (style == FeaturedStyle.Compact) 4.dp else 6.dp), style = display(titleSize, FontWeight.Black), maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
-                listOfNotNull(album.artist, album.year?.toString()).joinToString(" · "),
+                meta,
                 Modifier.padding(top = 4.dp), style = body(13.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        PlayCircle(Icons.Default.PlayArrow, "Play", glow = p.accent) { app.playAlbum(album.id) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FeaturedStyleButton()
+            PlayCircle(Icons.Default.PlayArrow, "Play", size = if (style == FeaturedStyle.Compact) 40.dp else 44.dp, glow = p.accent) { app.playAlbum(album.id) }
+        }
     }
 }
 
 @Composable
 private fun FeaturedSkeleton() {
+    val style = LocalApp.current.prefs.featuredStyle
+    val coverSize = when (style) {
+        FeaturedStyle.Compact -> 60.dp
+        FeaturedStyle.Banner -> 88.dp
+        FeaturedStyle.Poster -> 112.dp
+    }
     Row(
-        Modifier.fillMaxWidth().glassCard(radius = 22.dp).shimmer().padding(14.dp),
+        Modifier.fillMaxWidth().glassCard(radius = if (style == FeaturedStyle.Compact) 18.dp else 22.dp).shimmer().padding(if (style == FeaturedStyle.Compact) 12.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (style == FeaturedStyle.Compact) 12.dp else 16.dp),
     ) {
-        Box(Modifier.size(88.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.08f)))
+        Box(Modifier.size(coverSize).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.08f)))
         Column(Modifier.weight(1f)) {
             SkeletonBlock(width = 70.dp, height = 9.dp)
-            SkeletonBlock(Modifier.padding(top = 10.dp), width = 170.dp, height = 22.dp, corner = 6.dp)
+            SkeletonBlock(Modifier.padding(top = if (style == FeaturedStyle.Compact) 8.dp else 10.dp), width = 170.dp, height = if (style == FeaturedStyle.Compact) 18.dp else 22.dp, corner = 6.dp)
             SkeletonBlock(Modifier.padding(top = 8.dp), width = 110.dp, height = 11.dp)
         }
     }
 }
 
 @Composable
-private fun AlbumShelf(type: String, title: String) {
+private fun AlbumShelf(section: HomeSection, type: String, title: String) {
     val app = LocalApp.current
     val client = LocalClient.current
     val albums by load(client, type, app.libraryVersion, cached = { client.cachedAlbumList(type, 24) }) { client.albumList(type, 24) }
     val list = (albums as? Load.Ok)?.value
     if (list != null && list.isEmpty()) return
+    val style = app.prefs.shelfStyle(section)
+    val tileWidth = if (style == ShelfStyle.Compact) 124.dp else Metrics.tile
+    val spacing = if (style == ShelfStyle.Tiles) 16.dp else 12.dp
     Column {
-        SectionHeader(title, Modifier.padding(horizontal = Metrics.page), size = 22.sp, onClick = { app.navigate(Screen.Shelf(type, title)) })
+        SectionHeader(title, Modifier.padding(horizontal = Metrics.page), size = 22.sp, onClick = { app.navigate(Screen.Shelf(type, title)) }) {
+            ShelfStyleButton(section)
+        }
         Spacer(Modifier.height(14.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = Metrics.page), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (list == null) items(4) { TileSkeleton(Modifier.width(Metrics.tile).shimmer()) }
-            else items(list, key = { it.id }) { AlbumTile(it, Modifier.width(Metrics.tile)) }
+        when {
+            list == null -> {
+                LazyRow(contentPadding = PaddingValues(horizontal = Metrics.page), horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                    items(4) { TileSkeleton(Modifier.width(tileWidth).shimmer()) }
+                }
+            }
+            style == ShelfStyle.List -> {
+                PagedListRow(list, key = { it.id }) { AlbumListRow(it) }
+            }
+            style == ShelfStyle.QuickGrid -> {
+                QuickGridRow(list, key = { it.id }) { album, m -> AlbumQuickCell(album, m) }
+            }
+            style == ShelfStyle.Cards -> {
+                LazyRow(contentPadding = PaddingValues(horizontal = Metrics.page), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(list, key = { it.id }) { AlbumShelfCard(it, Modifier.width(248.dp)) }
+                }
+            }
+            else -> {
+                LazyRow(contentPadding = PaddingValues(horizontal = Metrics.page), horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                    items(list, key = { it.id }) { AlbumTile(it, Modifier.width(tileWidth)) }
+                }
+            }
         }
     }
 }

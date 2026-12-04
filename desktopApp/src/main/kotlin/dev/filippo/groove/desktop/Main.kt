@@ -73,6 +73,8 @@ fun main(args: Array<String>) {
     watchWifi(core, platform)
     val app = AppState(core, System.getProperty("groove.version") ?: "dev")
     app.setVolume = engine::setVolume
+    app.setReplayGain = { engine.setReplayGain(it.mpvValue) }
+    engine.setReplayGain(core.replayGain.value.mpvValue)
     app.restoreVolume()
     val mac = platform == "macos"
     app.searchShortcut = if (mac) "⌘F" else "Ctrl+F"

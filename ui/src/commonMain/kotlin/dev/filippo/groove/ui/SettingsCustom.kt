@@ -1,11 +1,11 @@
 package dev.filippo.groove.ui
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.Spring
-import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,26 +15,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import dev.filippo.groove.player.TrackVariant
-import dev.filippo.groove.player.VariantDisplay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,14 +47,26 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import dev.filippo.groove.player.ReplayGainMode
+import dev.filippo.groove.player.StreamQuality
+import dev.filippo.groove.player.TrackVariant
+import dev.filippo.groove.player.VariantDisplay
+import kotlin.math.roundToInt
 
 /** The shown items in order, then the hidden ones; hold and drag a shown row to move it, tap the circle to show or hide. */
 @Composable
-private fun <T> OrderList(all: List<T>, shown: List<T>, label: (T) -> String, locked: (T) -> Boolean = { false }, onChange: (List<T>) -> Unit) {
+private fun <T> OrderList(
+    all: List<T>,
+    shown: List<T>,
+    label: (T) -> String,
+    locked: (T) -> Boolean = { false },
+    trailing: @Composable (T) -> Unit = {},
+    onChange: (List<T>) -> Unit,
+) {
     var dragging by remember { mutableStateOf<T?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
     var rowHeight by remember { mutableFloatStateOf(1f) }
@@ -67,7 +80,6 @@ private fun <T> OrderList(all: List<T>, shown: List<T>, label: (T) -> String, lo
             key(item) {
                 val on = index < shown.size
                 val lifted = dragging == item
-                // Rows between the lifted one and its target slide over to make room.
                 val target = when {
                     from < 0 || lifted || !on -> 0f
                     index in (from + 1)..to -> -rowHeight
@@ -121,66 +133,105 @@ private fun <T> OrderList(all: List<T>, shown: List<T>, label: (T) -> String, lo
                 ) {
                     Icon(
                         if (on) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, if (on) "Shown" else "Hidden",
-                        Modifier.size(40.dp).clip(CircleShape).tap(enabled = !locked(item)) { commit(if (on) shown - item else shown + item) }.padding(8.dp)
+                        Modifier.size(32.dp).clip(CircleShape).tap(enabled = !locked(item)) { commit(if (on) shown - item else shown + item) }.padding(6.dp)
                             .alpha(if (locked(item)) 0.4f else 1f),
                         tint = if (on) Color.White else Ink.tertiary,
                     )
-                    Text(label(item), Modifier.weight(1f).padding(start = 6.dp), style = body(15.sp, FontWeight.Medium, if (on) Ink.primary else Ink.tertiary))
-                    if (on && shown.size > 1) Icon(Icons.Default.DragHandle, "Hold and drag to move", Modifier.size(40.dp).padding(8.dp), tint = Ink.secondary)
+                    Text(label(item), Modifier.weight(1f).padding(start = 4.dp), style = body(15.sp, FontWeight.Medium, if (on) Ink.primary else Ink.tertiary))
+                    if (on) trailing(item)
+                    if (on && shown.size > 1) Icon(Icons.Default.DragHandle, "Hold and drag to move", Modifier.size(32.dp).padding(6.dp), tint = Ink.secondary)
                 }
             }
         }
     }
 }
 
+// MARK: - Playback Groups
+
 @Composable
 internal fun PlayingSongsGroup() {
     val app = LocalApp.current
-    val prefs = app.prefs
-    var autoplay by remember { mutableStateOf(app.core.autoplay) }
-    SettingsGroup("Playing songs") {
-        ToggleRow("Autoplay", "When the queue ends, keep going with similar songs from AudioMuse-AI.", autoplay) {
-            autoplay = it
-            app.core.autoplay = it
-        }
-        ChoiceRow("Tapping a song in a list", listOf(false, true), prefs.tapPlaysOnlySong, { if (it) "Plays only that song" else "Plays the list from there" }) {
-            prefs.tapPlaysOnlySong = it
-        }
-    }
-}
-
-@Composable
-internal fun SwipeGroup() {
-    val prefs = LocalApp.current.prefs
-    SettingsGroup("Swipe on a track", "Slide a song sideways in any list and let go.") {
-        ChoiceRow("Swipe left", SwipeChoice.entries, prefs.swipeLeft, { it.label }) { prefs.swipeLeft = it }
-        ChoiceRow("Swipe right", SwipeChoice.entries, prefs.swipeRight, { it.label }) { prefs.swipeRight = it }
-    }
-}
-
-@Composable
-internal fun SkippedVersionsGroup() {
-    val app = LocalApp.current
     val core = app.core
-    var skipped by remember { mutableStateOf(core.skippedVariants) }
-    SettingsGroup("Leave out of shuffle and autoplay", "Live recordings, demos, remixes and the like, recognised from the title, e.g. \"(Live)\".") {
-        TrackVariant.entries.forEach { v ->
-            ToggleRow(v.label, checked = v in skipped) {
-                core.setVariantSkipped(v, it)
-                skipped = core.skippedVariants
-                app.variantRevision++
+    val prefs = app.prefs
+    val wide = LocalWide.current
+    var autoplay by remember { mutableStateOf(core.autoplay) }
+    val scrobbling by core.scrobbling.collectAsState()
+    val metered by core.networkMetered.collectAsState()
+    val mobileQuality by core.mobileQuality.collectAsState()
+    val replayGain by core.replayGain.collectAsState()
+    SettingsGroup("Playing songs") {
+        ChoiceRow(
+            if (wide) "Double-clicking a song" else "Tapping a song",
+            listOf(false, true),
+            prefs.tapPlaysOnlySong,
+            { if (it) "Plays only that song" else "Plays the list from there" },
+        ) { prefs.tapPlaysOnlySong = it }
+        RowDivider()
+        ToggleRow("Autoplay similar songs", "Uses AudioMuse-AI when the queue ends.", autoplay) {
+            autoplay = it
+            core.autoplay = it
+        }
+        RowDivider()
+        ToggleRow("Scrobble plays", "Reports what you listen to back to Navidrome.", scrobbling) {
+            core.setScrobbling(it)
+        }
+        if (metered != null && !wide) {
+            RowDivider()
+            ChoiceRow(
+                "Mobile data quality",
+                StreamQuality.entries,
+                mobileQuality,
+                { it.label },
+                detail = "Applies on cellular and metered hotspots. Wi-Fi always streams original quality.",
+            ) { core.setMobileQuality(it) }
+        }
+        if (app.setReplayGain != null) {
+            RowDivider()
+            ChoiceRow(
+                "ReplayGain",
+                ReplayGainMode.entries,
+                replayGain,
+                { it.label },
+                detail = "Normalizes track loudness using ReplayGain tags.",
+            ) {
+                core.setReplayGain(it)
+                app.setReplayGain?.invoke(it)
             }
         }
     }
 }
 
 @Composable
-internal fun VersionsGroup() {
+internal fun SwipeGroup() {
+    if (LocalWide.current) return
+    val prefs = LocalApp.current.prefs
+    SettingsGroup("Swipe on a track", "Slide a song sideways in any list and let go.") {
+        ChoiceRow("Swipe left", SwipeChoice.entries, prefs.swipeLeft, { it.label }) { prefs.swipeLeft = it }
+        RowDivider()
+        ChoiceRow("Swipe right", SwipeChoice.entries, prefs.swipeRight, { it.label }) { prefs.swipeRight = it }
+    }
+}
+
+@Composable
+internal fun TrackVersionsGroup() {
     val app = LocalApp.current
     val core = app.core
+    var skipped by remember { mutableStateOf(core.skippedVariants) }
     var display by remember { mutableStateOf(core.variantDisplay) }
-    SettingsGroup(footer = "Albums made only of them, like live albums, always show everything.") {
-        ChoiceRow("Those versions on album pages and popular songs", VariantDisplay.entries, display, { it.label }) {
+    SettingsGroup(
+        "Track versions",
+        "Skipped in shuffle and autoplay based on track titles such as “Song (Live)” or “Song - Acoustic”. Live albums always show every track.",
+    ) {
+        TrackVariant.entries.forEachIndexed { i, v ->
+            if (i > 0) RowDivider()
+            ToggleRow(v.label, checked = v in skipped) {
+                core.setVariantSkipped(v, it)
+                skipped = core.skippedVariants
+                app.variantRevision++
+            }
+        }
+        RowDivider()
+        ChoiceRow("On album & popular pages", VariantDisplay.entries, display, { it.label }) {
             core.variantDisplay = it
             display = it
             app.variantRevision++
@@ -190,10 +241,38 @@ internal fun VersionsGroup() {
 
 @Composable
 internal fun PlaybackReset() {
-    val prefs = LocalApp.current.prefs
-    val page = listOf(prefs.tapPlaysOnlySongPref, prefs.swipeLeftPref, prefs.swipeRightPref)
-    ResetToDefaults(page.any { !it.isDefault }) { page.forEach { it.reset() } }
+    val app = LocalApp.current
+    val core = app.core
+    val prefs = app.prefs
+    val wide = LocalWide.current
+    val scrobbling by core.scrobbling.collectAsState()
+    val metered by core.networkMetered.collectAsState()
+    val mobileQuality by core.mobileQuality.collectAsState()
+    val replayGain by core.replayGain.collectAsState()
+    val prefList = if (wide) listOf(prefs.tapPlaysOnlySongPref) else listOf(prefs.tapPlaysOnlySongPref, prefs.swipeLeftPref, prefs.swipeRightPref)
+    val changed = prefList.any { !it.isDefault } ||
+        core.autoplay ||
+        !scrobbling ||
+        (metered != null && !wide && mobileQuality != StreamQuality.ORIGINAL) ||
+        (app.setReplayGain != null && replayGain != ReplayGainMode.OFF) ||
+        core.skippedVariants.isNotEmpty() ||
+        core.variantDisplay != VariantDisplay.SHOW
+    HeaderResetButton(changed) {
+        prefList.forEach { it.reset() }
+        core.autoplay = false
+        core.setScrobbling(true)
+        if (metered != null && !wide) core.setMobileQuality(StreamQuality.ORIGINAL)
+        if (app.setReplayGain != null) {
+            core.setReplayGain(ReplayGainMode.OFF)
+            app.setReplayGain?.invoke(ReplayGainMode.OFF)
+        }
+        core.skippedVariants = emptySet()
+        core.variantDisplay = VariantDisplay.SHOW
+        app.variantRevision++
+    }
 }
+
+// MARK: - Downloads & Storage Groups
 
 @Composable
 internal fun DownloadsGroup() {
@@ -204,17 +283,38 @@ internal fun DownloadsGroup() {
     val metered by core.networkMetered.collectAsState()
     val offlineOnly by core.offlineOnly.collectAsState()
     var confirm by remember { mutableStateOf(false) }
-    SettingsGroup("Downloads", "Albums and playlists you download play from this device, with or without a connection.") {
-        ValueRow("Downloaded", if (state.collections.isEmpty()) "Nothing yet" else "${plural(state.collections.size, "album or playlist", "albums and playlists")} · ${formatBytes(state.bytes)}")
-        if (state.waitingForWifi && state.progress.values.any { !it.paused }) StatusLine(Tone.Neutral, "Waiting for Wi-Fi", Modifier.padding(vertical = 8.dp))
-        if (metered != null) ToggleRow("Download on Wi-Fi only", "Holds downloads on mobile data and metered hotspots.", wifiOnly) { core.setDownloadsWifiOnly(it) }
+    val unfinished = state.progress.values
+
+    SettingsGroup("Downloads", "Downloaded albums and playlists play from this device, with or without a connection.") {
         ToggleRow("Offline mode", "Plays only what's downloaded and makes no requests to your server.", offlineOnly) { core.setOfflineOnly(it) }
-        val unfinished = state.progress.values
-        if (unfinished.any { !it.paused }) ButtonRow("Pause all downloads") { downloads.pauseAll() }
-        else if (unfinished.any { it.paused }) ButtonRow("Resume all downloads") { downloads.resumeAll() }
-        ButtonRow("Remove all downloads…", destructive = true, enabled = state.collections.isNotEmpty()) { confirm = true }
+        if (metered != null && !LocalWide.current) {
+            RowDivider()
+            ToggleRow("Download on Wi-Fi only", "Holds downloads on mobile data and metered hotspots.", wifiOnly) { core.setDownloadsWifiOnly(it) }
+        }
+        RowDivider()
+        SummaryActionRow(
+            title = "Saved downloads",
+            subtitle = if (state.collections.isEmpty()) "None"
+            else "${plural(state.collections.size, "album or playlist", "albums and playlists")} · ${formatBytes(state.bytes)}",
+            extraActions = {
+                if (unfinished.any { !it.paused }) {
+                    RowIconButton(Icons.Default.Pause, "Pause downloads") { downloads.pauseAll() }
+                } else if (unfinished.any { it.paused }) {
+                    RowIconButton(Icons.Default.PlayArrow, "Resume downloads") { downloads.resumeAll() }
+                }
+                RowIconButton(Icons.Default.Delete, "Remove all downloads", tint = ErrorRed, enabled = state.collections.isNotEmpty()) {
+                    confirm = true
+                }
+            },
+        )
+        if (state.waitingForWifi && unfinished.any { !it.paused }) {
+            RowDivider()
+            StatusLine(Tone.Neutral, "Waiting for Wi-Fi", Modifier.padding(vertical = 8.dp))
+        }
     }
-    if (confirm) ConfirmDialog("Remove all downloads?", "They'll stream again while online.", "Remove all", onDismiss = { confirm = false }) { downloads.removeAll() }
+    if (confirm) ConfirmDialog("Remove all downloads?", "You can still stream them while online.", "Remove all", onDismiss = { confirm = false }) {
+        downloads.removeAll()
+    }
 }
 
 @Composable
@@ -223,111 +323,193 @@ internal fun SongCacheGroup() {
     val state by core.downloads.state.collectAsState()
     val limit by core.songCacheLimit.collectAsState()
     var confirm by remember { mutableStateOf(false) }
-    SettingsGroup("Song cache", "Songs you play, and the next ones up, are kept on the device so replays don't use data and still play offline. The least recently played go first when it's full.") {
-        ValueRow("In the cache", if (limit == 0L) "Off" else "${plural(state.cached.size, "song")} · ${formatBytes(state.cacheBytes)} of ${formatBytes(limit)}")
-        SliderRow("Cache size", CACHE_SIZES, limit, { if (it == 0L) "Off" else "${it / GB} GB" }) { core.setSongCacheLimit(it) }
-        ButtonRow("Clear cache…", destructive = true, enabled = state.cached.isNotEmpty()) { confirm = true }
+
+    SettingsGroup("Song cache", "Played and upcoming songs stay cached so replays work offline. Least recently played songs are evicted first when full.") {
+        SliderRow("Cache limit", CACHE_SIZES, limit, { if (it == 0L) "Off" else "${it / GB} GB" }) { core.setSongCacheLimit(it) }
+        RowDivider()
+        SummaryActionRow(
+            title = "Cached songs",
+            subtitle = when {
+                limit == 0L && state.cached.isEmpty() -> "Cache is off"
+                state.cached.isEmpty() -> "Nothing cached"
+                else -> "${plural(state.cached.size, "song")} · ${formatBytes(state.cacheBytes)} of ${formatBytes(limit)}"
+            },
+            extraActions = {
+                RowIconButton(Icons.Default.Delete, "Clear song cache", tint = ErrorRed, enabled = state.cached.isNotEmpty()) {
+                    confirm = true
+                }
+            },
+        )
     }
-    if (confirm) ConfirmDialog("Clear the cache?", "Cached songs download again the next time they play.", "Clear", onDismiss = { confirm = false }) { core.downloads.clearCache() }
+    if (confirm) ConfirmDialog("Clear the song cache?", "Cached songs download again the next time they play.", "Clear", onDismiss = { confirm = false }) {
+        core.downloads.clearCache()
+    }
+}
+
+// MARK: - Appearance Groups (Style & Presets, Look & Player, Home Sections, Library Layouts)
+
+@Composable
+internal fun StyleAndLayoutGroup() {
+    val prefs = LocalApp.current.prefs
+    val activePreset = prefs.activePreset
+    var presetOpen by remember { mutableStateOf(false) }
+    SettingsGroup("Style & presets") {
+        RowShell({ presetOpen = true }) {
+            RowLabel(
+                "Layout preset",
+                activePreset?.summary ?: "Custom mix of section styles. Pick a preset to apply one everywhere.",
+                Modifier.weight(1f),
+            )
+            Text(activePreset?.label ?: "Custom", style = body(14.sp, color = Ink.secondary))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = Ink.tertiary)
+        }
+        RowDivider()
+        ChoiceRow(
+            "Visual style",
+            VisualStyle.entries,
+            prefs.visualStyle,
+            { it.label },
+            detail = prefs.visualStyle.summary,
+        ) { prefs.visualStyle = it }
+    }
+    if (presetOpen) ChoiceDialog(
+        "Layout preset", "", { presetOpen = false },
+        *LayoutPreset.entries.map { p ->
+            Choice(p.label, if (p == activePreset) Icons.Default.Check else null, primary = p == activePreset) {
+                prefs.apply(p)
+            }
+        }.toTypedArray(),
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AccentGroup() {
-    val prefs = LocalApp.current.prefs
-    SettingsGroup("Accent colour", "Buttons, highlights and the playing song take this colour. From album art follows each cover.") {
+internal fun LookAndPlayerGroup() {
+    val app = LocalApp.current
+    val prefs = app.prefs
+    val wide = LocalWide.current
+    SettingsGroup(
+        "Look & player",
+        "From album art follows the cover of what's playing. Choose Minimal above for a plain dark backdrop.",
+    ) {
         GroupContent {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Accent colour", Modifier.weight(1f), style = body(15.sp, FontWeight.Medium))
+                Text(prefs.accent.label, style = body(13.sp, color = Ink.secondary))
+            }
             FilterChip(AccentChoice.Art.label, prefs.accent == AccentChoice.Art) { prefs.accent = AccentChoice.Art }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 AccentChoice.entries.forEach { choice ->
                     val color = choice.color ?: return@forEach
                     val on = prefs.accent == choice
                     Box(
-                        Modifier.size(36.dp).clip(CircleShape).background(color)
+                        Modifier.size(34.dp).clip(CircleShape).background(color)
                             .border(if (on) 2.dp else 1.dp, if (on) Color.White else Ink.stroke, CircleShape)
                             .tap { prefs.accent = choice },
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (on) Icon(Icons.Default.Check, choice.label, Modifier.size(18.dp), tint = Color.Black.copy(alpha = 0.7f))
+                        if (on) Icon(Icons.Default.Check, choice.label, Modifier.size(16.dp), tint = Color.Black.copy(alpha = 0.7f))
                     }
                 }
+            }
+        }
+        RowDivider()
+        ToggleRow("Compact track rows", "Fits more songs on screen with smaller artwork.", prefs.compact) { prefs.compact = it }
+        RowDivider()
+        ToggleRow(
+            if (wide) "Lyrics in the player bar" else "Lyrics under the title",
+            "Shows current and next synced lines when available.",
+            prefs.lyricsPreview,
+        ) { prefs.lyricsPreview = it }
+        if (app.waveform != null && !wide) {
+            RowDivider()
+            ToggleRow(
+                "Waveform seek bar",
+                "Computed from a small copy of each song and remembered on device.",
+                app.waveformSeekBar,
+            ) { app.waveformSeekBar = it }
+        }
+    }
+}
+
+@Composable
+internal fun HomeAndLibraryGroup() {
+    val prefs = LocalApp.current.prefs
+    var editingSection by remember { mutableStateOf<HomeSection?>(null) }
+    SettingsGroup(
+        "Home sections",
+        "Hold and drag a row to reorder Home sections, or tap its style pill to customize it. Made for You and New Releases require SoulSync.",
+    ) {
+        OrderList(
+            HomeSection.entries,
+            prefs.homeSections,
+            { it.label },
+            trailing = { section ->
+                val styleLabel = if (section == HomeSection.Featured) prefs.featuredStyle.label else prefs.shelfStyle(section).label
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(Ink.fill)
+                        .tap { editingSection = section }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(styleLabel, style = body(12.sp, FontWeight.Medium, Ink.secondary))
+                }
+            },
+        ) { prefs.homeSections = it }
+    }
+    editingSection?.let { section ->
+        if (section == HomeSection.Featured) {
+            val cur = prefs.featuredStyle
+            ChoiceDialog(
+                "Just Added style", "", { editingSection = null },
+                *FeaturedStyle.entries.map { s ->
+                    Choice(s.label, if (s == cur) Icons.Default.Check else null, primary = s == cur) {
+                        prefs.setFeaturedStyle(s)
+                    }
+                }.toTypedArray(),
+            )
+        } else {
+            val cur = prefs.shelfStyle(section)
+            ChoiceDialog(
+                "${section.label} style", "", { editingSection = null },
+                *ShelfStyle.entries.map { s ->
+                    Choice(s.label, if (s == cur) Icons.Default.Check else null, primary = s == cur) {
+                        prefs.setShelfStyle(section, s)
+                    }
+                }.toTypedArray(),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LibraryLayoutsGroup() {
+    val prefs = LocalApp.current.prefs
+    SettingsGroup(
+        "Library layouts",
+        "You can also switch layout from the View chip on each Library page.",
+    ) {
+        LibrarySection.entries.forEachIndexed { i, section ->
+            if (i > 0) RowDivider()
+            ChoiceRow(section.label, LibraryLayout.entries, prefs.libraryLayout(section), { it.label }) {
+                prefs.setLibraryLayout(section, it)
             }
         }
     }
 }
 
 @Composable
-internal fun TextGroup() {
-    val prefs = LocalApp.current.prefs
-    SettingsGroup("Text & density") {
-        ToggleRow("Serif headings", "Page and section titles in the serif face; off uses the system font.", prefs.serif) { prefs.serif = it }
-        ToggleRow("Compact track rows", "Fits more songs on screen.", prefs.compact) { prefs.compact = it }
-        ChoiceRow("Text size", TextSize.entries, prefs.textSize, { it.label }) { prefs.textSize = it }
-    }
-}
-
-@Composable
 internal fun AppearanceReset() {
-    val prefs = LocalApp.current.prefs
-    val page = listOf(prefs.accentPref, prefs.serifPref, prefs.textSizePref, prefs.compactPref)
-    ResetToDefaults(page.any { !it.isDefault }) { page.forEach { it.reset() } }
-}
-
-@Composable
-internal fun PlayerGroup() {
     val app = LocalApp.current
     val prefs = app.prefs
-    SettingsGroup("Player", "Still colours and plain dark use less battery than moving colours.") {
-        if (app.waveform != null) {
-            ToggleRow("Waveform seek bar", "Worked out from a small copy of each song (about 2 MB, or the downloaded file) and remembered.", app.waveformSeekBar) { app.waveformSeekBar = it }
-        }
-        ToggleRow("Lyrics under the title", "The current and next line, when the song has synced lyrics.", prefs.lyricsPreview) { prefs.lyricsPreview = it }
-        ChoiceRow("Cover", CoverSize.entries, prefs.coverSize, { it.label }) { prefs.coverSize = it }
-        ChoiceRow("Background", BackgroundStyle.entries, prefs.background, { it.label }) { prefs.background = it }
-    }
-}
-
-@Composable
-internal fun NowPlayingReset() {
-    val app = LocalApp.current
-    val prefs = app.prefs
-    val page = listOf(prefs.lyricsPreviewPref, prefs.coverSizePref, prefs.backgroundPref)
-    ResetToDefaults(!app.waveformSeekBar || page.any { !it.isDefault }) {
-        app.waveformSeekBar = true
+    val wide = LocalWide.current
+    val page = listOf(prefs.visualStylePref, prefs.sectionStylesPref, prefs.accentPref, prefs.compactPref, prefs.lyricsPreviewPref, prefs.homeSectionsPref)
+    val waveformChanged = app.waveform != null && !wide && !app.waveformSeekBar
+    HeaderResetButton(waveformChanged || page.any { !it.isDefault }) {
+        if (app.waveform != null && !wide) app.waveformSeekBar = true
         page.forEach { it.reset() }
     }
-}
-
-@Composable
-internal fun TabsGroup() {
-    val prefs = LocalApp.current.prefs
-    SettingsGroup("Tabs", "Hold and drag a row to move it. The first one opens when Groove starts. Settings always stays.") {
-        OrderList(Tab.entries, prefs.tabs, { it.label }, locked = { it == Tab.Settings }) { prefs.tabs = it }
-    }
-}
-
-@Composable
-internal fun HomeSectionsGroup() {
-    val prefs = LocalApp.current.prefs
-    SettingsGroup("Home", "What Home shows, top to bottom. Hold and drag a row to move it. From Discover needs SoulSync.") {
-        OrderList(HomeSection.entries, prefs.homeSections, { it.label }) { prefs.homeSections = it }
-    }
-}
-
-@Composable
-internal fun LibraryDefaultsGroup() {
-    val prefs = LocalApp.current.prefs
-    SettingsGroup("Library") {
-        ChoiceRow("Opens on", LibrarySection.entries, prefs.librarySection, { it.label }) { prefs.librarySection = it }
-        ChoiceRow("Sort albums by", AlbumSort.entries, prefs.albumSort, { it.label }) { prefs.albumSort = it }
-    }
-}
-
-@Composable
-internal fun LayoutReset() {
-    val prefs = LocalApp.current.prefs
-    val page = listOf(prefs.tabsPref, prefs.homeSectionsPref, prefs.librarySectionPref, prefs.albumSortPref)
-    ResetToDefaults(page.any { !it.isDefault }) { page.forEach { it.reset() } }
 }
 
 private const val GB = 1024L * 1024 * 1024

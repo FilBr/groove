@@ -35,7 +35,6 @@ sealed interface Screen {
     data class Playlist(val id: String) : Screen
     data class Shelf(val type: String, val title: String) : Screen
     data class SettingsPage(val section: SettingsSection) : Screen
-    data class DiscoverServicePage(val service: DiscoverService) : Screen
     data class RemoteAlbum(val album: dev.filippo.groove.discover.RemoteAlbum) : Screen
     data class RemoteArtist(val artist: dev.filippo.groove.discover.RemoteArtist) : Screen
     data class DiscoverMix(val key: String) : Screen
@@ -44,10 +43,8 @@ sealed interface Screen {
 
 /** Compose-side navigation and UI state around the shared core. */
 class AppState(val core: GrooveCore, /** App version (and build), shown under About. */ val version: String) {
-    /** Each connection's latest check this run, by name; unchecked ones fall back to what's saved. */
-    val connectionStatuses = mutableStateMapOf<String, ConnectionStatus>()
-    fun connectionStatus(c: Connection): ConnectionStatus =
-        connectionStatuses[c.name] ?: if (c.saved()) ConnectionStatus.Connected(c.detail()) else ConnectionStatus.NotSetUp
+    /** Active section in the desktop two-pane Settings screen. */
+    var settingsSection by mutableStateOf(SettingsSection.Account)
 
     /** Mirrors core.setupDone as Compose state. */
     var setupDone by mutableStateOf(core.setupDone.value)
@@ -87,9 +84,9 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     }
     private val stacks: Map<Tab, SnapshotStateList<Screen>> = Tab.entries.associateWith { mutableStateListOf<Screen>(Screen.Root(it)) }
 
-    var tab by mutableStateOf(prefs.tabs.first())
+    var tab by mutableStateOf(Tab.Home)
         private set
-    var librarySection by mutableStateOf(prefs.librarySection)
+    var librarySection by mutableStateOf(LibrarySection.Albums)
     var searchQuery by mutableStateOf("")
 
     /** Set to open the keyboard on the search field; the field clears it once focused. */
@@ -124,7 +121,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
         private set
     /** The Discover tab, hidden while SoulSync can't be reached and nothing is saved. */
     val discoverShown: Boolean get() = discoverEnabled && !soulSyncUnavailable
-    val tabs: List<Tab> get() = prefs.tabs.filter { it != Tab.Discover || discoverShown }
+    val tabs: List<Tab> get() = Tab.entries.filter { it != Tab.Discover || discoverShown }
 
     /** SoulSync's wishlist and downloads, refreshed while a SoulSync page is on screen. */
     var acquire by mutableStateOf<SoulSyncState?>(null)
@@ -298,6 +295,8 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
 
     /** Wide layout: this device's playback volume, 0..1; null where the app can't set it. */
     var setVolume: ((Float) -> Unit)? = null
+    /** Desktop libmpv ReplayGain hook; null on platforms whose audio engine doesn't support ReplayGain. */
+    var setReplayGain: ((dev.filippo.groove.player.ReplayGainMode) -> Unit)? = null
     var volume by mutableStateOf(1f)
         private set
 
