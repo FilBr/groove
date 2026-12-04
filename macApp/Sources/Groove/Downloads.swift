@@ -329,14 +329,14 @@ struct DownloadsSettings: View {
             Button("Show in Finder") { NSWorkspace.shared.open(AppModel.downloadsFolder) }
             let unfinished = Array(state.progress.values)
             if unfinished.contains(where: { !$0.paused }) {
-                Button("Pause All") { model.core.downloads.pauseAll() }
+                Button("Pause all") { model.core.downloads.pauseAll() }
             } else if unfinished.contains(where: { $0.paused }) {
-                Button("Resume All") { model.core.downloads.resumeAll() }
+                Button("Resume all") { model.core.downloads.resumeAll() }
             }
-            Button("Remove All Downloads", role: .destructive) { confirm = true }.disabled(state.collections.isEmpty)
+            Button("Remove all downloads…", role: .destructive) { confirm = true }.disabled(state.collections.isEmpty)
         }
         .confirmationDialog("Remove all downloads?", isPresented: $confirm) {
-            Button("Remove All", role: .destructive) { model.core.downloads.removeAll() }
+            Button("Remove all", role: .destructive) { model.core.downloads.removeAll() }
         }
     }
 }
@@ -345,6 +345,7 @@ struct DownloadsSettings: View {
 struct SongCacheSettings: View {
     @Environment(AppModel.self) private var model
     @State private var position = 0.0
+    @State private var confirmClear = false
     private static let gb: Int64 = 1024 * 1024 * 1024
     private static let sizes: [Int64] = [0, 1, 2, 5, 10, 20].map { $0 * gb }
 
@@ -365,7 +366,10 @@ struct SongCacheSettings: View {
             Text(state.cached.isEmpty ? "Nothing" :
                 "\(state.cached.count) songs · \(ByteCountFormatter.string(fromByteCount: state.cacheBytes, countStyle: .file))")
         }
-        Button("Clear Cache") { model.core.downloads.clearCache() }.disabled(state.cached.isEmpty)
+        Button("Clear cache…") { confirmClear = true }.disabled(state.cached.isEmpty)
+            .confirmationDialog("Clear the song cache?", isPresented: $confirmClear) {
+                Button("Clear cache", role: .destructive) { model.core.downloads.clearCache() }
+            }
             .onAppear {
                 let limit = (model.core.songCacheLimit.value as? KotlinLong)?.int64Value ?? 0
                 position = Double(Self.sizes.firstIndex(of: limit) ?? 0)

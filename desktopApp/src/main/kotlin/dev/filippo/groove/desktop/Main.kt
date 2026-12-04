@@ -71,7 +71,7 @@ fun main(args: Array<String>) {
     core.downloads.enable(java.io.File(System.getProperty("user.home"), ".groove/downloads").path)
     core.resumeLastSession()
     watchWifi(core, platform)
-    val app = AppState(core)
+    val app = AppState(core, System.getProperty("groove.version") ?: "dev")
     app.setVolume = engine::setVolume
     app.restoreVolume()
     val mac = platform == "macos"

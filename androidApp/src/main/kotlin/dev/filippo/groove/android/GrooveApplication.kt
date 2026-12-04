@@ -47,7 +47,9 @@ class GrooveApplication : Application() {
         // The old ExoPlayer stream cache, replaced by the shared song cache.
         java.io.File(cacheDir, "streams").takeIf { it.exists() }?.let { Thread { it.deleteRecursively() }.start() }
         core.resumeLastSession()
-        app = AppState(core)
+        val pkg = packageManager.getPackageInfo(packageName, 0)
+        @Suppress("DEPRECATION") val build = if (Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else pkg.versionCode.toLong()
+        app = AppState(core, "${pkg.versionName} ($build)")
         val waveforms = Waveforms(this, core)
         app.waveform = { waveforms.get(it) }
         watchNetwork(core)

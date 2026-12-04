@@ -233,9 +233,17 @@ Compose wide layout (≥840dp: Windows, also Android tablets) rebuilt to mirror 
 
 ### Public release / open-source polish
 
-- [ ] Redesign the first-run setup flow for new users: clear choice between signing in to an OpenSubsonic/Navidrome server vs pairing from an existing Groove device, guided optional steps (local address, device name), no jargon
-- [ ] Rethink the Settings page across Mac, Android and Windows: cleaner grouping, less clutter, consistent structure and visual hierarchy so it matches the rest of the app
-- [ ] About section in Settings (Mac, Android, Windows): app version & build, connected server & OpenSubsonic/Navidrome version, sidecar status, links/repository & licence
+- [x] Sign-in redesigned on all three apps (same fields, wording and validation: password required, username optional with an API key; "Set up with a code from another device")
+- [x] Guided setup after sign-in (core `SetupStep`, `setupDone` per device, "1"/"0"; installs signed in before it skip it): Home network → Speakers (found speakers, optional Home Assistant, leaving home) → Discover (SoulSync, Spotify, YouTube Music) → Your devices (name, Groove Connect, pairing) → summary. Skip, Back and "Set up later" on every step; steps already set up (e.g. after a setup code) say so. Signing out or About → "Run setup again" shows it again (survives a relaunch; `SetupTest`)
+- [x] Settings restructured, same order and titles everywhere: Account; Listening (Playback, Downloads & storage); Look & feel (Appearance, Now Playing, Layout); Connections (Home network, new; Speakers, now with Home Assistant; Discover, was Integrations; Devices, Groove Connect + sync merged); About. One group/footer pattern, one connection component (test first, save only if it passes; Remove… confirms), one status line, one "Reset to defaults" per page, confirmations for sign out, remove, clear cache, stop syncing
+- [x] Connection tests in core throw on failure instead of returning a "Not reachable…" string the UIs had to parse
+- [x] Fixed a startup crash risk: `watchScrobbles()` ran in `init` before `scrobbles` was assigned (flaky core tests)
+- [x] About (all three apps): version and build, server, "Run setup again", source code link
+- [x] About shows the server version from the OpenSubsonic ping (`serverVersion()`, e.g. "Navidrome 0.65.0"; `ServerVersionTest`) and the licence
+- [x] Licensed GPL-3.0 (`LICENSE`, README section; the Windows installer shows it). Matches Navidrome and the bundled libmpv
+- [x] Settings → Discover lists SoulSync, Spotify and YouTube Music with their status; each opens its own page (no folding). One service definition shared with setup's folded Discover step
+- [x] Mac Discover service pages checked: back chevron and ⌘[ return to the list, changing panes resets it; the hidden back button keeps the Settings window at one height (612 pt)
+- [ ] Check the new sign-in and setup on Windows itself (only seen via the desktop app on the Mac)
 - [x] Remove the remaining Last.fm / external metadata link from the Mac artist About card (`ArtistInfo.lastFmUrl` dropped; Compose already showed none)
 
 ### Offline
