@@ -34,6 +34,7 @@ class CoverLoader(private val context: Context, private val core: GrooveCore, pr
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
         val coverArt = uri.schemeSpecificPart.takeIf { uri.scheme == SessionCover.SCHEME && it.isNotEmpty() }
+            ?: CarCoverUri.parseCoverId(uri, "${context.packageName}.covers")
             ?: return Futures.immediateFailedFuture(IOException("Unsupported artwork"))
         val future = SettableFuture.create<Bitmap>()
         scope.launch {

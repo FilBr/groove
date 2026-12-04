@@ -309,6 +309,9 @@ class GrooveCore(
     /** Albums and playlists saved for offline listening; the app calls `downloads.enable(folder)` to turn it on. */
     val downloads = Downloads(http, scope) { client.value }
 
+    /** Shared offline-aware browse, search, and playback model for Android Auto and CarPlay. */
+    val carLibrary = dev.filippo.groove.car.CarLibrary(this)
+
     /** Recent searches, shown when the search field is empty; shared with paired devices through settings sync. */
     val searchHistory = SearchHistory(store) { client.value }
 
