@@ -56,7 +56,8 @@ class ConnectPlayer(
     }
 
     private val commands = Player.Commands.Builder().addAll(
-        COMMAND_PLAY_PAUSE, COMMAND_STOP,
+        COMMAND_PLAY_PAUSE, COMMAND_PREPARE, COMMAND_STOP,
+        COMMAND_SET_MEDIA_ITEM, COMMAND_CHANGE_MEDIA_ITEMS,
         COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, COMMAND_SEEK_TO_MEDIA_ITEM,
         COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
         COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
@@ -119,7 +120,7 @@ class ConnectPlayer(
                             .setTitle(song.title)
                             .setArtist(artist)
                             .setAlbumTitle(song.album)
-                            .setArtworkUri(SessionCover.uri(song.coverArt?.let { core.coverCacheKey(it, core.serverIdOf(song.id)) }))
+                            .setArtworkUri(CarCoverUri.uri(song.coverArt?.let { core.coverCacheKey(it, core.serverIdOf(song.id)) }))
                             .build(),
                     )
                     .build()
@@ -132,8 +133,26 @@ class ConnectPlayer(
         return items
     }
 
+    override fun handlePrepare(): ListenableFuture<*> = Futures.immediateVoidFuture()
+
+    override fun handleSetMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<*> {
+        // CarBrowser.onSetMediaItems already loaded the resolved queue into GrooveCore.
+        invalidateState()
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleAddMediaItems(index: Int, mediaItems: List<MediaItem>): ListenableFuture<*> {
+        invalidateState()
+        return Futures.immediateVoidFuture()
+    }
+
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        if (playWhenReady != core.nowPlaying.value.playing) core.toggle()
+        val n = core.nowPlaying.value
+        if (n.remote != null) {
+            if (playWhenReady != n.playing) core.toggle()
+        } else {
+            if (playWhenReady) core.player.play() else core.player.pause()
+        }
         return Futures.immediateVoidFuture()
     }
 
@@ -154,7 +173,12 @@ class ConnectPlayer(
     }
 
     override fun handleStop(): ListenableFuture<*> {
-        if (core.nowPlaying.value.playing) core.toggle()
+        val n = core.nowPlaying.value
+        if (n.remote != null) {
+            if (n.playing) core.toggle()
+        } else {
+            core.player.pause()
+        }
         return Futures.immediateVoidFuture()
     }
 

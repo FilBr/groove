@@ -788,6 +788,9 @@ class GrooveCore internal constructor(
         },
     )
 
+    /** Shared offline-aware browse, search, and playback model for Android Auto and CarPlay. */
+    val carLibrary = dev.filippo.groove.car.CarLibrary(this)
+
     /** Recent searches, shown when the search field is empty; shared with paired devices through settings sync. */
     val searchHistory = SearchHistory(store) { client.value }
 

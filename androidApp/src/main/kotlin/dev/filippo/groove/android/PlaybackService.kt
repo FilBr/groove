@@ -3,37 +3,34 @@ package dev.filippo.groove.android
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
-import android.os.Bundle
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
-import androidx.media3.session.SessionCommand
-import androidx.media3.session.SessionResult
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.ListenableFuture
-import dev.filippo.groove.NowPlaying
-import dev.filippo.groove.player.RepeatMode
-import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaSession
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import androidx.mediarouter.media.MediaRouterParams
+import dev.filippo.groove.GrooveCore
+import dev.filippo.groove.NowPlaying
+import dev.filippo.groove.car.CarNodeId
+import dev.filippo.groove.player.RepeatMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
-import androidx.annotation.OptIn
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.session.MediaSession
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
-import androidx.media3.session.MediaSessionService
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 
-@OptIn(UnstableApi::class, ExperimentalCoroutinesApi::class)
-class PlaybackService : MediaSessionService() {
-    private var session: MediaSession? = null
+@OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalCoroutinesApi::class)
+class PlaybackService : MediaLibraryService() {
+    private var session: MediaLibrarySession? = null
     private val scope = MainScope()
     private var router: MediaRouter? = null
     private val routerCallback = object : MediaRouter.Callback() {
@@ -53,26 +50,16 @@ class PlaybackService : MediaSessionService() {
         )
         val player = ConnectPlayer(core, scope) { systemRoutes?.controllerId() }.also { this.player = it }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) systemRoutes = SystemRoutes(this) { player.refreshDevice() }
-        session = MediaSession.Builder(this, player)
+        val callback = CarBrowser(
+            core = core,
+            scope = scope,
+            buttons = { buttons(core, core.nowPlaying.value) },
+            onStarToggled = { session?.setMediaButtonPreferences(buttons(core, core.nowPlaying.value)) },
+            coverAuthority = "$packageName.covers",
+        )
+        session = MediaLibrarySession.Builder(this, player, callback)
             .setSessionActivity(openApp)
             .setBitmapLoader(CoverLoader(this, core, scope))
-            .setCallback(object : MediaSession.Callback {
-                override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo) =
-                    MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                        .setAvailableSessionCommands(
-                            MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(SHUFFLE).add(REPEAT).build(),
-                        )
-                        .setMediaButtonPreferences(buttons(core.nowPlaying.value))
-                        .build()
-
-                override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
-                    when (customCommand.customAction) {
-                        SHUFFLE.customAction -> core.toggleShuffle()
-                        REPEAT.customAction -> core.cycleRepeat()
-                    }
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                }
-            })
             .build()
         router = MediaRouter.getInstance(this).also {
             it.setRouterParams(MediaRouterParams.Builder().setOutputSwitcherEnabled(true).setTransferToLocalEnabled(true).build())
@@ -83,8 +70,15 @@ class PlaybackService : MediaSessionService() {
             combine(core.cast.active, activeDevice) { _, _ -> }.collect { syncRoute() }
         }
         scope.launch {
-            core.nowPlaying.map { it.shuffle to it.repeat }.distinctUntilChanged().drop(1).collect {
-                session?.setMediaButtonPreferences(buttons(core.nowPlaying.value))
+            combine(core.nowPlaying, core.carLibrary.starredOverrides) { n, _ ->
+                Triple(n.shuffle, n.repeat, n.current?.let { it.id to core.carLibrary.isStarred(it) })
+            }.distinctUntilChanged().drop(1).collect {
+                session?.setMediaButtonPreferences(buttons(core, core.nowPlaying.value))
+            }
+        }
+        scope.launch {
+            core.offline.drop(1).collect { off ->
+                session?.notifyChildrenChanged(CarNodeId.Root.encode(), if (off) 2 else 3, null)
             }
         }
     }
@@ -99,29 +93,32 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun buttons(n: NowPlaying) = listOf(
-        CommandButton.Builder(if (n.repeat == RepeatMode.OFF) CommandButton.ICON_REPEAT_OFF else if (n.repeat == RepeatMode.ONE) CommandButton.ICON_REPEAT_ONE else CommandButton.ICON_REPEAT_ALL)
-            .setDisplayName(when (n.repeat) { RepeatMode.ALL -> "Repeat all"; RepeatMode.ONE -> "Repeat one"; else -> "Repeat off" })
-            .setSessionCommand(REPEAT)
-            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
-            .build(),
-        CommandButton.Builder(if (n.shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
-            .setDisplayName(if (n.shuffle) "Shuffle on" else "Shuffle off")
-            .setSessionCommand(SHUFFLE)
-            .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
-            .build(),
-    )
+    private fun buttons(core: GrooveCore, n: NowPlaying): List<CommandButton> {
+        val starred = n.current?.let { core.carLibrary.isStarred(it) } == true
+        return listOf(
+            CommandButton.Builder(if (n.repeat == RepeatMode.OFF) CommandButton.ICON_REPEAT_OFF else if (n.repeat == RepeatMode.ONE) CommandButton.ICON_REPEAT_ONE else CommandButton.ICON_REPEAT_ALL)
+                .setDisplayName(when (n.repeat) { RepeatMode.ALL -> "Repeat all"; RepeatMode.ONE -> "Repeat one"; else -> "Repeat off" })
+                .setSessionCommand(CarBrowser.REPEAT)
+                .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
+                .build(),
+            CommandButton.Builder(if (n.shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
+                .setDisplayName(if (n.shuffle) "Shuffle on" else "Shuffle off")
+                .setSessionCommand(CarBrowser.SHUFFLE)
+                .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
+                .build(),
+            CommandButton.Builder(if (starred) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
+                .setDisplayName(if (starred) "Remove favorite" else "Favorite")
+                .setSessionCommand(CarBrowser.STAR)
+                .setSlots(CommandButton.SLOT_OVERFLOW)
+                .build(),
+        )
+    }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = session?.player
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
-    }
-
-    private companion object {
-        val SHUFFLE = SessionCommand("groove.shuffle", Bundle.EMPTY)
-        val REPEAT = SessionCommand("groove.repeat", Bundle.EMPTY)
     }
 
     override fun onDestroy() {
