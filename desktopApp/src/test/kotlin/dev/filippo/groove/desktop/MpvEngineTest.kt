@@ -95,4 +95,41 @@ class MpvEngineTest {
         waitFor(what = "end") { !it.playing && it.positionMs == it.durationMs }
         assertFalse(last.playing)
     }
+
+    @Test
+    fun sendsPerItemHttpHeadersAcrossMixedQueue() {
+        val fileA = File(tone("hdr-a", 1, 440).url)
+        val fileB = File(tone("hdr-b", 1, 550).url)
+        val seen = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/a") { ex ->
+            seen["a"] = ex.requestHeaders.getFirst("X-Server").orEmpty() + "|" + ex.requestHeaders.getFirst("X-Extra").orEmpty()
+            val bytes = fileA.readBytes()
+            ex.responseHeaders.add("Content-Type", "audio/flac")
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        server.createContext("/b") { ex ->
+            seen["b"] = ex.requestHeaders.getFirst("X-Server").orEmpty() + "|" + ex.requestHeaders.getFirst("X-Extra").orEmpty()
+            val bytes = fileB.readBytes()
+            ex.responseHeaders.add("Content-Type", "audio/flac")
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val items = listOf(
+                EngineItem("s1:a", "$base/a", "A", null, null, null, 1000L, headers = mapOf("X-Server" to "one", "X-Extra" to "alpha,beta")),
+                EngineItem("s2:b", "$base/b", "B", null, null, null, 1000L, headers = mapOf("X-Server" to "two")),
+            )
+            engine.setQueue(items, 0, 0, true)
+            waitFor(what = "advance to b") { it.index == 1 }
+            waitFor(what = "end") { it.index == 1 && !it.playing && it.positionMs == it.durationMs }
+            assertEquals("one|alpha,beta", seen["a"])
+            assertEquals("two|", seen["b"])
+        } finally {
+            server.stop(0)
+        }
+    }
 }

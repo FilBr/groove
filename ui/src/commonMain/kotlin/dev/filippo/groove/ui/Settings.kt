@@ -33,7 +33,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Keyboard
@@ -43,8 +45,11 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -70,6 +75,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import dev.filippo.groove.cast.LeavingHome
+import dev.filippo.groove.library.SyncStatus
+import dev.filippo.groove.provider.ProviderType
+import dev.filippo.groove.provider.ServerConfig
+import dev.filippo.groove.provider.ServerManager
 import dev.filippo.groove.subsonic.Credentials
 import dev.filippo.groove.subsonic.redact
 import kotlinx.coroutines.delay
@@ -330,7 +339,7 @@ private fun SettingsSectionHeader(section: SettingsSection, modifier: Modifier =
 
 private fun LazyListScope.settingsSectionItems(section: SettingsSection, horizontalPadding: Dp) {
     val groups: List<@Composable () -> Unit> = when (section) {
-        SettingsSection.Account -> listOf({ AccountGroup() }, { AboutGroup() })
+        SettingsSection.Account -> listOf({ AccountGroup() }, { MusicSourcesGroup() }, { AboutGroup() })
         SettingsSection.Playback -> listOf({ PlayingSongsGroup() }, { if (!LocalWide.current) SwipeGroup() }, { TrackVersionsGroup() })
         SettingsSection.Storage -> listOf({ DownloadsGroup() }, { SongCacheGroup() })
         SettingsSection.Appearance -> listOf({ StyleAndLayoutGroup() }, { LookAndPlayerGroup() }, { HomeAndLibraryGroup() }, { LibraryLayoutsGroup() })
@@ -403,6 +412,202 @@ private fun AccountGroup() {
         "Sign out",
         onDismiss = { confirmSignOut = false },
     ) { app.logout() }
+}
+
+@Composable
+private fun MusicSourcesGroup() {
+    val app = LocalApp.current
+    val core = app.core
+    val servers by core.servers.collectAsState()
+    val syncStatus by core.syncStatus.collectAsState()
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf<ServerConfig?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    val anySyncing = syncStatus.values.any { it is SyncStatus.Syncing }
+
+    SettingsGroup(
+        title = "Music sources",
+        footer = "Connect additional OpenSubsonic servers to browse and search them together in one library.",
+        trailing = if (servers.size > 1) {
+            {
+                RowIconButton(
+                    icon = Icons.Default.Sync,
+                    contentDescription = "Sync all",
+                    enabled = !app.offline && !anySyncing,
+                ) { scope.launch { runCatching { core.syncLibraries() } } }
+            }
+        } else null,
+    ) {
+        servers.forEachIndexed { i, server ->
+            if (i > 0) RowDivider()
+            ServerSourceRow(
+                server = server,
+                status = syncStatus[server.id],
+                offline = app.offline,
+                onToggle = { core.setServerEnabled(server.id, it) },
+                onSync = { scope.launch { runCatching { core.syncLibraries(server.id) } } },
+                onEdit = { editing = server },
+                onRemove = if (server.id != ServerManager.PRIMARY_SERVER_ID) {
+                    { core.removeServer(server.id); app.showMessage("Removed ${server.name}") }
+                } else null,
+            )
+        }
+        if (servers.isNotEmpty()) RowDivider()
+        ActionRow("Add server", "Connect another OpenSubsonic server.", Icons.Default.Add) { adding = true }
+        if (servers.size > 1) {
+            RowDivider()
+            ActionRow(
+                label = if (anySyncing) "Syncing libraries…" else "Sync all",
+                icon = Icons.Default.Sync,
+                enabled = !app.offline && !anySyncing,
+            ) { scope.launch { runCatching { core.syncLibraries() } } }
+        }
+    }
+
+    if (adding) ServerEditorDialog(existing = null) { adding = false }
+    editing?.let { target -> ServerEditorDialog(existing = target) { editing = null } }
+}
+
+@Composable
+private fun ServerSourceRow(
+    server: ServerConfig,
+    status: SyncStatus?,
+    offline: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onSync: () -> Unit,
+    onEdit: () -> Unit,
+    onRemove: (() -> Unit)?,
+) {
+    val core = LocalApp.current.core
+    var confirmRemove by remember { mutableStateOf(false) }
+    val syncing = status is SyncStatus.Syncing
+    val (tone, statusLabel) = when (status) {
+        is SyncStatus.Syncing -> Tone.Neutral to if (status.total > 0) "Syncing ${status.fetched}/${status.total}…" else "Syncing…"
+        is SyncStatus.Synced -> Tone.Ok to "Synced"
+        is SyncStatus.Failed -> Tone.Error to status.message
+        SyncStatus.Idle, null -> Tone.Neutral to if (server.enabled) "Ready" else "Disabled"
+    }
+    RowShell(null) {
+        Icon(Icons.Default.Dns, null, Modifier.size(20.dp), tint = Ink.secondary)
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(server.name, style = body(15.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(core.providerLabel(server.type), style = body(11.sp, FontWeight.Medium, Ink.tertiary), maxLines = 1)
+            }
+            Text(host(server.url), Modifier.padding(top = 1.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            StatusLine(tone, statusLabel, Modifier.padding(top = 3.dp))
+        }
+        RowIconButton(Icons.Default.Sync, "Sync ${server.name}", enabled = server.enabled && !offline && !syncing, onClick = onSync)
+        RowIconButton(Icons.Default.Edit, "Edit ${server.name}", onClick = onEdit)
+        if (onRemove != null) {
+            RowIconButton(Icons.Default.Delete, "Remove ${server.name}", tint = ErrorRed) { confirmRemove = true }
+        }
+        Switch(
+            checked = server.enabled,
+            onCheckedChange = onToggle,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Color.White, checkedThumbColor = Color.Black,
+                uncheckedTrackColor = Ink.fill, uncheckedBorderColor = Ink.stroke, uncheckedThumbColor = Ink.secondary,
+            ),
+        )
+    }
+    if (confirmRemove && onRemove != null) {
+        ConfirmDialog(
+            "Remove ${server.name}?",
+            "Its synced library index will be removed from this device.",
+            "Remove",
+            onDismiss = { confirmRemove = false },
+            onConfirm = onRemove,
+        )
+    }
+}
+
+@Composable
+private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
+    val app = LocalApp.current
+    val core = app.core
+    val name = rememberTextFieldState(existing?.name.orEmpty())
+    val url = rememberTextFieldState(existing?.url.orEmpty())
+    val localUrl = rememberTextFieldState(existing?.localUrl.orEmpty())
+    val username = rememberTextFieldState(existing?.username.orEmpty())
+    val secret = rememberTextFieldState()
+    val headers = rememberTextFieldState(existing?.let { core.formatHeaders(it.headers) }.orEmpty())
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    Dialog(onDismissRequest = { if (!busy) onDismiss() }) {
+        Column(
+            Modifier.widthIn(max = 460.dp).fillMaxWidth().dialogCard().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(if (existing == null) "Add server" else "Edit server", style = display(24.sp, FontWeight.Black))
+            Text("OpenSubsonic / Navidrome server", style = body(13.sp, color = Ink.secondary))
+            GlassField("Name (optional)", name, placeholder = "Home Navidrome")
+            GlassField("Server URL", url, placeholder = "https://music.example.com", keyboard = KeyboardType.Uri)
+            GlassField("Local URL (optional)", localUrl, placeholder = "http://192.168.1.10:4533", keyboard = KeyboardType.Uri)
+            GlassField("Username", username, placeholder = "Optional with Navidrome API key")
+            GlassField(
+                label = "Password or API key",
+                state = secret,
+                placeholder = if (existing != null) "Leave blank to keep current" else "Password or ${Credentials.API_KEY_PREFIX}…",
+                secret = true,
+            )
+            GlassField("Custom headers (optional)", headers, placeholder = "Header: value (one per line)", singleLine = false)
+            if (busy) StatusLine(Tone.Neutral, "Testing connection…")
+            else error?.let { StatusLine(Tone.Error, it) }
+            val canSave = url.text.isNotBlank() && (existing != null || secret.text.isNotBlank()) && !busy
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            ) {
+                OutlineButton("Cancel", null, enabled = !busy, onClick = onDismiss)
+                AccentButton(if (existing == null) "Add server" else "Save", Icons.Default.Check, enabled = canSave, busy = busy) {
+                    busy = true
+                    error = null
+                    scope.launch {
+                        val rawUrl = url.text.toString().trim()
+                        val fullUrl = (if ("://" in rawUrl) rawUrl else "https://$rawUrl").trimEnd('/')
+                        val rawLocal = localUrl.text.toString().trim()
+                        val fullLocal = if (rawLocal.isBlank()) "" else (if ("://" in rawLocal) rawLocal else "http://$rawLocal").trimEnd('/')
+                        val user = username.text.toString().trim()
+                        val pass = secret.text.toString()
+                        val displayName = name.text.toString().trim().ifEmpty { core.serverDisplayName(fullUrl) }
+                        val parsedHeaders = core.parseHeaders(headers.text.toString())
+                        val serverId = existing?.id ?: core.newServerId()
+                        val config = ServerConfig(
+                            id = serverId,
+                            name = displayName,
+                            type = existing?.type ?: ProviderType.OPENSUBSONIC,
+                            url = fullUrl,
+                            localUrl = fullLocal,
+                            enabled = existing?.enabled ?: true,
+                            username = user,
+                            headers = parsedHeaders,
+                        )
+                        val auth = if (pass.isBlank() && existing != null) {
+                            core.serverManager.auth(existing.id)
+                        } else {
+                            core.openSubsonicAuth(fullUrl, user, pass)
+                        }
+                        runCatching { core.testServer(config, auth) }
+                            .onSuccess {
+                                if (existing == null) {
+                                    core.addServer(config, auth)
+                                } else {
+                                    core.updateServer(config, if (pass.isBlank()) null else auth)
+                                }
+                                core.scope.launch { runCatching { core.syncLibraries(config.id) } }
+                                app.showMessage(if (existing == null) "Added $displayName" else "Updated $displayName")
+                                onDismiss()
+                            }
+                            .onFailure { error = redact(it.message) ?: "Couldn't connect to server" }
+                        busy = false
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

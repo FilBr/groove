@@ -7,11 +7,16 @@ struct ArtistView: View {
     let id: String
 
     var body: some View {
-        // Offline, only the downloaded albums can play.
-        Loading(id: id, cached: {
-            model.offline ? model.core.downloads.artist(id: id) ?? client.cachedArtist(id: id) : client.cachedArtist(id: id) ?? model.core.downloads.artist(id: id)
-        }, load: { try await client.artist(id: id) }) { artist in
-            ArtistPage(client: client, artist: artist)
+        let _ = (model.libraryRevision, model.sourceFilterKey)
+        if !model.offline, let unified = model.core.cachedUnifiedArtist(idOrKey: id) {
+            ArtistPage(client: client, artist: unified)
+        } else {
+            // Offline, only the downloaded albums can play.
+            Loading(id: id, cached: {
+                model.offline ? model.core.downloads.artist(id: id) ?? client.cachedArtist(id: id) : client.cachedArtist(id: id) ?? model.core.downloads.artist(id: id)
+            }, load: { try await client.artist(id: id) }) { artist in
+                ArtistPage(client: client, artist: artist)
+            }
         }
     }
 }
@@ -94,9 +99,11 @@ private struct ArtistPage: View {
         .defaultScrollAnchor(pastMiddle ? .bottom : .top, for: .sizeChanges)
         .debugBottom()
         .tint(p.accentColor)
-        .coverPalette(artist.coverArt ?? artist.album.first?.coverArt, into: $palette)
+        .coverPalette(artist.coverArt ?? artist.album.first?.coverArt,
+                      serverId: model.serverId(of: artist.coverArt) ?? model.serverId(of: artist.id) ?? artist.album.first.flatMap { model.serverId(of: $0.id) },
+                      into: $palette)
         .pagePalette(palette)
-        .task(id: "\(artist.id)|\(model.libraryVersion)") { await load() }
+        .task(id: "\(artist.id)|\(model.libraryVersion)|\(model.libraryRevision)") { await load() }
     }
 
     @ViewBuilder private var popularSection: some View {
@@ -179,17 +186,26 @@ private struct ArtistPage: View {
     }
 
     private func load() async {
-        info = client.cachedArtistInfo(id: artist.id)
-        if let fresh = try? await client.artistInfo(id: artist.id) { withAnimation(.easeOut(duration: 0.25)) { info = fresh } }
-        if let found = try? await client.appearsOn(artistId: artist.id, artistName: artist.name, owned: Set(artist.album.map(\.id))) {
-            appearsOn = found
+        let isLiveId = model.serverId(of: artist.id) == nil && !artist.id.hasPrefix("mbid:") && !artist.id.hasPrefix("name:") && !artist.id.hasPrefix("id:")
+        if isLiveId {
+            info = client.cachedArtistInfo(id: artist.id)
+            if let fresh = try? await client.artistInfo(id: artist.id) { withAnimation(.easeOut(duration: 0.25)) { info = fresh } }
+            if let found = try? await client.appearsOn(artistId: artist.id, artistName: artist.name, owned: Set(artist.album.map(\.id))) {
+                appearsOn = found
+            }
         }
 
         let reload = songs != nil
         var all: [Song] = []
         for album in albums.prefix(60) {
             if Task.isCancelled { return }
-            if !reload, let detail = client.cachedAlbum(id: album.id) {
+            if model.serverId(of: album.id) != nil {
+                if let detail = model.core.library.albumDetail(canonicalId: album.id) {
+                    all += detail.song
+                } else if let detail = try? await model.core.loadAlbum(id: album.id) {
+                    all += detail.song
+                }
+            } else if !reload, let detail = client.cachedAlbum(id: album.id) {
                 all += detail.song
             } else if let detail = try? await client.album(id: album.id) {
                 all += detail.song
@@ -233,7 +249,8 @@ private struct ArtistHero: View {
         HStack(alignment: .center, spacing: 40) {
             ZStack {
                 Circle().fill(palette.accentColor.opacity(0.35)).blur(radius: 50).frame(width: 300, height: 300)
-                CoverView(coverArt: artist.coverArt ?? artist.album.first?.coverArt, size: 600, corner: 999)
+                let coverSid = model.serverId(of: artist.coverArt) ?? model.serverId(of: artist.id) ?? artist.album.first.flatMap { model.serverId(of: $0.id) }
+                CoverView(coverArt: artist.coverArt ?? artist.album.first?.coverArt, size: 600, corner: 999, serverId: coverSid)
                     .frame(width: 230)
                     .overlay(Circle().strokeBorder(.white.opacity(0.12), lineWidth: 1))
                     .shadow(color: .black.opacity(0.5), radius: 24, y: 12)

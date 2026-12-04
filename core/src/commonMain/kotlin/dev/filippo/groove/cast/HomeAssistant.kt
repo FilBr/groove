@@ -4,6 +4,8 @@ import dev.filippo.groove.player.EngineItem
 import dev.filippo.groove.player.EngineListener
 import dev.filippo.groove.player.EngineState
 import dev.filippo.groove.player.RepeatMode
+import dev.filippo.groove.provider.CanonicalId
+import dev.filippo.groove.provider.ProviderType
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -137,6 +139,27 @@ class HomeAssistantApi(private val http: HttpClient, token: String, private val 
             ?.get("service_response")?.let { it as? JsonObject }?.get(entity) as? JsonObject
 }
 
+internal fun musicAssistantScheme(type: ProviderType): String? = when (type) {
+    ProviderType.OPENSUBSONIC -> "opensubsonic"
+    ProviderType.JELLYFIN, ProviderType.EMBY -> "jellyfin"
+    ProviderType.PLEX -> "plex"
+    ProviderType.LOCAL, ProviderType.WEBDAV, ProviderType.LMS -> null
+}
+
+/** Maps a canonical or bare song ID to a Music Assistant track URI using the originating provider type. */
+internal fun musicAssistantTrackUri(
+    itemId: String,
+    providerTypeForServer: (String) -> ProviderType?,
+    defaultScheme: String = "opensubsonic",
+): String {
+    val parsed = CanonicalId.parse(itemId)
+    if (parsed != null) {
+        val scheme = providerTypeForServer(parsed.serverId)?.let(::musicAssistantScheme) ?: defaultScheme
+        return "$scheme://track/${parsed.remoteId}"
+    }
+    return "$defaultScheme://track/$itemId"
+}
+
 /**
  * Plays through a Music Assistant player reached via Home Assistant. HA can only replace or extend the speaker's
  * queue, so the speaker holds the queue from the current song on ([offset] is where it starts in ours).
@@ -148,6 +171,7 @@ internal class HomeAssistantEngine(
     private val scope: CoroutineScope,
     /** Move the speaker to its AirPlay input first: one still busy with a DLNA stream ignores Music Assistant. */
     private var takeSpeaker: Boolean = false,
+    private val trackUri: ((EngineItem) -> String)? = null,
     private val onError: (String) -> Unit,
 ) : CastEngine {
     private val entity = target.id
@@ -188,7 +212,7 @@ internal class HomeAssistantEngine(
         listener?.onStateChanged(update)
     }
 
-    private fun uri(item: EngineItem) = "$provider://track/${item.id}"
+    private fun uri(item: EngineItem) = trackUri?.invoke(item) ?: musicAssistantTrackUri(item.id, { null }, provider)
 
     /** Replaces the speaker's queue with [tail] (ours from [index] on) and starts it. */
     private suspend fun setSpeakerMuted(controls: List<SpeakerControl>, muted: Boolean) = controls.filter { !it.muted }.forEach { control ->

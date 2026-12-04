@@ -132,10 +132,13 @@ final class AVEngine: NSObject, AudioEngine {
     }
 
     private func start(_ newIndex: Int32, positionMs: Int64, play: Bool) {
-        guard items.indices.contains(Int(newIndex)), let url = URL(string: items[Int(newIndex)].url) else { return }
+        guard items.indices.contains(Int(newIndex)) else { return }
+        let engineItem = items[Int(newIndex)]
+        guard let url = URL(string: engineItem.url) else { return }
         index = newIndex
+        let itemHeaders = engineItem.headers.isEmpty ? headers() : engineItem.headers
         // Without precise timing, seeks in FLAC land seconds off, so songs end early or never post their end.
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers(), AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": itemHeaders, AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let item = AVPlayerItem(asset: asset)
         player.replaceCurrentItem(with: item)
         readyObservation = nil

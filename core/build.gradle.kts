@@ -37,6 +37,7 @@ kotlin {
             implementation(libs.ktor.client.websockets)
             implementation(libs.cryptography.core)
             implementation(libs.cryptography.provider.optimal)
+            implementation(libs.androidx.sqlite.bundled)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

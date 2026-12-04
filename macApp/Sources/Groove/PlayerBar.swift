@@ -75,7 +75,7 @@ private struct NowPlayingInfo: View {
             HStack(spacing: 12) {
                 Button { openAlbum(song) } label: {
                     HStack(spacing: 12) {
-                        CoverView(coverArt: song.coverArt, size: 120, corner: 6)
+                        CoverView(coverArt: song.coverArt, size: 120, corner: 6, serverId: model.serverId(of: song.id))
                             .frame(width: 44)
                             .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
                         VStack(alignment: .leading, spacing: 2) {
@@ -501,7 +501,9 @@ private struct ArtistChoice: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                CoverView(coverArt: "ar-\(artist.id)", size: 120, corner: 999).frame(width: 30, height: 30)
+                let artistSid = model.serverId(of: artist.id)
+                let remoteId = model.core.resolve(id: artist.id)?.remoteId ?? artist.id
+                CoverView(coverArt: "ar-\(remoteId)", size: 120, corner: 999, serverId: artistSid).frame(width: 30, height: 30)
                 Text(artist.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Spacer(minLength: 0)
             }

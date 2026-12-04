@@ -10,9 +10,17 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** Subsonic credentials an app presents: an API key, or username + token + salt. */
-data class Auth(val username: String? = null, val token: String? = null, val salt: String? = null, val apiKey: String? = null) {
+/** Credentials an app presents: Subsonic API key or token/salt, or a provider access token (Jellyfin/Plex). */
+data class Auth(
+    val username: String? = null,
+    val token: String? = null,
+    val salt: String? = null,
+    val apiKey: String? = null,
+    val provider: String? = null,
+    val accessToken: String? = null,
+) {
     val complete get() = apiKey != null || (username != null && token != null && salt != null)
+    val hasAccessToken get() = !accessToken.isNullOrBlank()
 }
 
 fun interface Verifier {

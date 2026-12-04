@@ -2,6 +2,9 @@ package dev.filippo.groove.sync
 
 import dev.filippo.groove.cast.lanAddresses
 import dev.filippo.groove.platform.KeyValueStore
+import dev.filippo.groove.provider.ProviderType
+import dev.filippo.groove.provider.ServerConfig
+import dev.filippo.groove.provider.ServerManager
 import dev.whyoleg.cryptography.BinarySize.Companion.bits
 import dev.whyoleg.cryptography.CryptographyProvider
 import dev.whyoleg.cryptography.algorithms.AES
@@ -64,12 +67,20 @@ internal data class Entry(val v: String? = null, val t: Long = 0)
 
 /** Stamps synced settings with the time they changed, so devices can keep the newest. */
 internal class SyncedStore(private val inner: KeyValueStore) : KeyValueStore {
+    private val serverJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     var onChange: (() -> Unit)? = null
 
     override fun read(key: String): String? = inner.read(key)
 
     override fun write(key: String, value: String?) {
-        val changed = key in SYNCED_KEYS && inner.read(key) != value
+        val changed = when {
+            key in SYNCED_KEYS -> inner.read(key) != value
+            key == ServerManager.SERVERS_KEY -> nonLocalJson(inner.read(key)) != nonLocalJson(value)
+            else -> {
+                val serverId = serverIdOfSecretKey(key)
+                serverId != null && inner.read(key) != value && serverId !in localServerIds()
+            }
+        }
         inner.write(key, value)
         if (changed) {
             inner.write("sync.t.$key", Clock.System.now().toEpochMilliseconds().toString())
@@ -77,18 +88,69 @@ internal class SyncedStore(private val inner: KeyValueStore) : KeyValueStore {
         }
     }
 
-    fun entries(): Map<String, Entry> =
-        SYNCED_KEYS.associateWith { Entry(inner.read(it), inner.read("sync.t.$it")?.toLongOrNull() ?: 0) }
+    fun entries(): Map<String, Entry> = buildMap {
+        for (key in SYNCED_KEYS) {
+            put(key, Entry(inner.read(key), timestamp(key)))
+        }
+        val nonLocal = parseServers(inner.read(ServerManager.SERVERS_KEY)).filter { it.type != ProviderType.LOCAL }
+            .map { it.copy(headers = emptyMap()) }
+        val serversVal = nonLocal.takeIf { it.isNotEmpty() }?.let { serverJson.encodeToString(it) }
+        val serversTs = timestamp(ServerManager.SERVERS_KEY)
+        if (serversVal != null || serversTs > 0L) {
+            put(ServerManager.SERVERS_KEY, Entry(serversVal, serversTs))
+        }
+        for (server in nonLocal) {
+            for (key in listOf(ServerManager.authKey(server.id), ServerManager.headersKey(server.id))) {
+                val value = inner.read(key)
+                val ts = timestamp(key)
+                if (value != null || ts > 0L) put(key, Entry(value, ts))
+            }
+        }
+    }
 
     /** Keeps the newer side of each setting; on a tie a value beats nothing, and [preferRemote] breaks the rest. Returns the keys whose value changed. */
     fun merge(remote: Map<String, Entry>, preferRemote: Boolean = false): Set<String> {
         val changed = mutableSetOf<String>()
         for (key in SYNCED_KEYS) {
             val theirs = remote[key] ?: continue
-            val mine = Entry(inner.read(key), inner.read("sync.t.$key")?.toLongOrNull() ?: 0)
-            val take = theirs.t > mine.t || (theirs.t == mine.t && theirs.v != null &&
-                (mine.v == null || (preferRemote && theirs.v != mine.v)))
-            if (!take) continue
+            val mine = Entry(inner.read(key), timestamp(key))
+            if (!shouldTake(mine, theirs, preferRemote)) continue
+            if (theirs.v != mine.v) {
+                inner.write(key, theirs.v)
+                changed += key
+            }
+            inner.write("sync.t.$key", theirs.t.toString())
+        }
+        remote[ServerManager.SERVERS_KEY]?.let { remoteServersEntry ->
+            val currentAll = parseServers(inner.read(ServerManager.SERVERS_KEY))
+            val localOnly = currentAll.filter { it.type == ProviderType.LOCAL }
+            val currentNonLocal = currentAll.filter { it.type != ProviderType.LOCAL }.map { it.copy(headers = emptyMap()) }
+            val mine = Entry(currentNonLocal.takeIf { it.isNotEmpty() }?.let { serverJson.encodeToString(it) }, timestamp(ServerManager.SERVERS_KEY))
+            val remoteNonLocal = parseServers(remoteServersEntry.v).filter { it.type != ProviderType.LOCAL }.map { it.copy(headers = emptyMap()) }
+            val theirs = Entry(remoteNonLocal.takeIf { it.isNotEmpty() }?.let { serverJson.encodeToString(it) }, remoteServersEntry.t)
+            if (shouldTake(mine, theirs, preferRemote)) {
+                if (theirs.v != mine.v) {
+                    val removedIds = currentNonLocal.map { it.id }.toSet() - remoteNonLocal.map { it.id }.toSet()
+                    for (id in removedIds) {
+                        inner.write(ServerManager.authKey(id), null)
+                        inner.write(ServerManager.headersKey(id), null)
+                    }
+                    val merged = remoteNonLocal + localOnly
+                    inner.write(ServerManager.SERVERS_KEY, merged.takeIf { it.isNotEmpty() }?.let { serverJson.encodeToString(it) })
+                    changed += ServerManager.SERVERS_KEY
+                }
+                inner.write("sync.t.${ServerManager.SERVERS_KEY}", theirs.t.toString())
+            }
+        }
+        val afterAll = parseServers(inner.read(ServerManager.SERVERS_KEY))
+        val localIds = afterAll.filter { it.type == ProviderType.LOCAL }.map { it.id }.toSet()
+        val allowedRemoteIds = afterAll.filter { it.type != ProviderType.LOCAL }.map { it.id }.toSet()
+        for ((key, theirs) in remote) {
+            val serverId = serverIdOfSecretKey(key) ?: continue
+            if (serverId in localIds) continue
+            if (serverId !in allowedRemoteIds && theirs.v != null) continue
+            val mine = Entry(inner.read(key), timestamp(key))
+            if (!shouldTake(mine, theirs, preferRemote)) continue
             if (theirs.v != mine.v) {
                 inner.write(key, theirs.v)
                 changed += key
@@ -96,6 +158,34 @@ internal class SyncedStore(private val inner: KeyValueStore) : KeyValueStore {
             inner.write("sync.t.$key", theirs.t.toString())
         }
         return changed
+    }
+
+    private fun timestamp(key: String): Long = inner.read("sync.t.$key")?.toLongOrNull() ?: 0L
+
+    private fun shouldTake(mine: Entry, theirs: Entry, preferRemote: Boolean): Boolean =
+        theirs.t > mine.t || (theirs.t == mine.t && theirs.v != null && (mine.v == null || (preferRemote && theirs.v != mine.v)))
+
+    private fun parseServers(raw: String?): List<ServerConfig> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { serverJson.decodeFromString<List<ServerConfig>>(raw) }.getOrDefault(emptyList())
+    }
+
+    private fun nonLocalJson(raw: String?): String? =
+        parseServers(raw).filter { it.type != ProviderType.LOCAL }.map { it.copy(headers = emptyMap()) }
+            .takeIf { it.isNotEmpty() }?.let { serverJson.encodeToString(it) }
+
+    private fun localServerIds(): Set<String> =
+        parseServers(inner.read(ServerManager.SERVERS_KEY)).filter { it.type == ProviderType.LOCAL }.map { it.id }.toSet()
+
+    private fun serverIdOfSecretKey(key: String): String? {
+        if (!key.startsWith("server.")) return null
+        val rest = key.removePrefix("server.")
+        val id = when {
+            rest.endsWith(".auth") -> rest.removeSuffix(".auth")
+            rest.endsWith(".headers") -> rest.removeSuffix(".headers")
+            else -> return null
+        }
+        return id.takeIf { it.isNotEmpty() }
     }
 }
 
@@ -437,7 +527,9 @@ class SettingsSync internal constructor(
         val subnets = runCatching { lanAddresses() }.getOrDefault(emptyList())
             .filter { it.prefix in 8..30 }
             .map { (it.address or (-1 ushr it.prefix)).dotted() }
-        return (subnets + "255.255.255.255").distinct()
+            .distinct()
+        // Sending to 255.255.255.255 on macOS with a VPN default route poisons the UDP socket's receive channel.
+        return subnets.ifEmpty { listOf("255.255.255.255") }
     }
 
     /** Asks the network for devices showing a setup code. */

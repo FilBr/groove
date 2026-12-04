@@ -42,11 +42,13 @@ class GrooveApplication : Application() {
             defaultDeviceName = android.provider.Settings.Global.getString(contentResolver, android.provider.Settings.Global.DEVICE_NAME) ?: Build.MODEL,
             scope = MainScope(),
             cache = dev.filippo.groove.platform.FileCache(java.io.File(cacheDir, "api")),
+            libraryDbPath = java.io.File(filesDir, "library.db").apply { parentFile?.mkdirs() }.path,
         )
         core.downloads.enable(java.io.File(getExternalFilesDir(null) ?: filesDir, "downloads").path)
         // The old ExoPlayer stream cache, replaced by the shared song cache.
         java.io.File(cacheDir, "streams").takeIf { it.exists() }?.let { Thread { it.deleteRecursively() }.start() }
         core.resumeLastSession()
+        core.startBackgroundSync()
         val pkg = packageManager.getPackageInfo(packageName, 0)
         @Suppress("DEPRECATION") val build = if (Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else pkg.versionCode.toLong()
         app = AppState(core, "${pkg.versionName} ($build)")

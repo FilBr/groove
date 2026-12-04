@@ -33,13 +33,41 @@ extension PageHeader where Trailing == EmptyView {
 struct CoverPalette: ViewModifier {
     @Environment(AppModel.self) private var model
     let coverArt: String?
+    var serverId: String? = nil
     @Binding var palette: Palette?
 
     func body(content: Content) -> some View {
-        content.task(id: coverArt) {
-            guard let url = model.coverURL(coverArt, size: 300) else { return }
-            let p = await ImageLoader.shared.palette(url, headers: model.imageHeaders)
+        let taskKey = "\(coverArt ?? "")|\(serverId ?? "")"
+        content.task(id: taskKey) {
+            guard let url = model.coverURL(coverArt, size: 300, serverId: serverId) else { return }
+            let p = await ImageLoader.shared.palette(url, headers: model.coverHeaders(coverArt: coverArt, serverId: serverId))
             withAnimation(.easeInOut(duration: 0.4)) { palette = p }
+        }
+    }
+}
+
+/// Compact source-filter chip row shown only when more than one music server is enabled.
+struct SourceFilterRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let enabled = model.enabledServers
+        if enabled.count > 1 {
+            let active = model.sourceFilter.serverIds
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    FilterChip(title: "All sources", selected: active.isEmpty) {
+                        model.setSourceFilter([])
+                    }
+                    ForEach(enabled, id: \.id) { server in
+                        let selected = active == [server.id]
+                        FilterChip(title: server.name, selected: selected) {
+                            model.setSourceFilter(selected ? [] : [server.id])
+                        }
+                    }
+                }
+            }
+            .scrollIndicators(.never)
         }
     }
 }
@@ -60,8 +88,8 @@ struct PagePalette: ViewModifier {
 extension View {
     func pagePalette(_ palette: Palette?) -> some View { modifier(PagePalette(palette: palette)) }
 
-    func coverPalette(_ coverArt: String?, into palette: Binding<Palette?>) -> some View {
-        modifier(CoverPalette(coverArt: coverArt, palette: palette))
+    func coverPalette(_ coverArt: String?, serverId: String? = nil, into palette: Binding<Palette?>) -> some View {
+        modifier(CoverPalette(coverArt: coverArt, serverId: serverId, palette: palette))
     }
 }
 
@@ -78,7 +106,7 @@ struct AlbumTile: View {
     var body: some View {
         let hover = hovered ?? ownHover
         let tile = VStack(alignment: .leading, spacing: 0) {
-            CoverView(coverArt: album.coverArt, size: 400, corner: 10)
+            CoverView(coverArt: album.coverArt, size: 400, corner: 10, serverId: model.serverId(of: album.id))
                 .background { if hover { TileShadow(corner: 10, y: 5) } }
                 .overlay(alignment: .bottomTrailing) {
                     if hover {
@@ -129,6 +157,7 @@ struct AlbumTileSkeleton: View {
 }
 
 struct ArtistTile: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.router) private var router
     @Environment(\.searchHistory) private var searchHistory
     let artist: Artist
@@ -139,7 +168,7 @@ struct ArtistTile: View {
         let hover = hovered ?? ownHover
         let count = artist.albumCount
         let tile = VStack(spacing: 10) {
-            CoverView(coverArt: artist.coverArt, size: 300, corner: 999)
+            CoverView(coverArt: artist.coverArt, size: 300, corner: 999, serverId: model.serverId(of: artist.id))
                 .background { if hover { TileShadow(corner: 999, y: 2) } }
                 .scaleEffect(hover ? 1.03 : 1)
             Text(artist.name).font(.display(15, weight: .semibold)).lineLimit(1)
@@ -293,8 +322,9 @@ private struct ContinueCard: View {
 
     var body: some View {
         let p = palette ?? .fallback
+        let sid = model.serverId(of: song.id)
         HStack(spacing: 18) {
-            CoverView(coverArt: song.coverArt, size: 160, corner: 8)
+            CoverView(coverArt: song.coverArt, size: 160, corner: 8, serverId: sid)
                 .frame(width: 60)
             VStack(alignment: .leading, spacing: 4) {
                 Kicker(text: label).foregroundStyle(p.accentColor)
@@ -307,7 +337,7 @@ private struct ContinueCard: View {
         .padding(14)
         .background(LinearGradient(colors: [p.accentColor.opacity(0.22), .clear], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 22))
         .glassCard()
-        .coverPalette(song.coverArt, into: $palette)
+        .coverPalette(song.coverArt, serverId: sid, into: $palette)
     }
 }
 
@@ -337,9 +367,10 @@ private struct FeaturedAlbum: View {
             style == .poster && album.songCount > 0 ? "\(album.songCount) song" + (album.songCount == 1 ? "" : "s") : nil,
         ].compactMap { $0 }.joined(separator: " · ")
 
+        let sid = model.serverId(of: album.id)
         HStack(alignment: .center, spacing: style == .compact ? 16 : 24) {
             NavigationLink(value: Route.album(album.id)) {
-                CoverView(coverArt: album.coverArt, size: 400, corner: style == .poster ? 12 : 10)
+                CoverView(coverArt: album.coverArt, size: 400, corner: style == .poster ? 12 : 10, serverId: sid)
                     .frame(width: coverSize)
                     .shadow(color: .black.opacity(style == .poster ? 0.55 : 0.45), radius: style == .poster ? 18 : 12, y: 6)
             }
@@ -373,7 +404,7 @@ private struct FeaturedAlbum: View {
                 .allowsHitTesting(false)
         }
         .glassCard(radius: radius)
-        .coverPalette(album.coverArt, into: $palette)
+        .coverPalette(album.coverArt, serverId: sid, into: $palette)
     }
 }
 
@@ -659,6 +690,8 @@ struct AlbumsView: View {
 
     var body: some View {
         let layout = Appearance.shared.libraryLayout(for: .albums)
+        let unified = kicker == "Library" && model.useUnifiedLibrary
+        let taskKey = "\(type)|\(model.libraryVersion)|\(unified ? "\(model.libraryRevision)|\(model.sourceFilterKey)" : "live")"
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 PageHeader(kicker: kicker, title: title) {
@@ -668,26 +701,38 @@ struct AlbumsView: View {
                         if kicker == "Library" { DownloadedToggle() }
                     }
                 }
-                switch layout {
-                case .grid:
-                    TileRows(items: albums) { album, hover in
-                        AlbumTile(album: album, hovered: hover).onAppear { if album.id == prefetchId { loadMore() } }
-                    }
-                case .compact:
-                    TileRows(items: albums, minWidth: 140, spacing: 18, rowSpacing: 24) { album, hover in
-                        AlbumTile(album: album, hovered: hover).onAppear { if album.id == prefetchId { loadMore() } }
-                    }
-                case .list:
-                    LazyVStack(spacing: 4) {
-                        ForEach(albums, id: \.id) { album in
-                            AlbumListRow(album: album).onAppear { if album.id == prefetchId { loadMore() } }
+                if kicker == "Library" { SourceFilterRow() }
+                if unified, albums.isEmpty {
+                    ContentUnavailableView("No Albums Yet", systemImage: "square.stack",
+                                           description: Text("Sync your music sources in Settings to browse your unified library."))
+                        .padding(.top, 40)
+                } else {
+                    switch layout {
+                    case .grid:
+                        TileRows(items: albums) { album, hover in
+                            AlbumTile(album: album, hovered: hover).onAppear { if !unified, album.id == prefetchId { loadMore() } }
+                        }
+                    case .compact:
+                        TileRows(items: albums, minWidth: 140, spacing: 18, rowSpacing: 24) { album, hover in
+                            AlbumTile(album: album, hovered: hover).onAppear { if !unified, album.id == prefetchId { loadMore() } }
+                        }
+                    case .list:
+                        LazyVStack(spacing: 4) {
+                            ForEach(albums, id: \.id) { album in
+                                AlbumListRow(album: album).onAppear { if !unified, album.id == prefetchId { loadMore() } }
+                            }
                         }
                     }
                 }
             }
             .padding(Metrics.pagePadding)
         }
-        .task(id: model.libraryVersion) {
+        .task(id: taskKey) {
+            if unified {
+                albums = model.core.libraryAlbums(sortType: type, filter: model.sourceFilter, limit: 5_000, offset: 0)
+                done = true
+                return
+            }
             let reload = !albums.isEmpty
             if !reload { albums = client.cachedAlbumList(type: type, size: pageSize, offset: 0) ?? [] }
             guard let fresh = try? await client.albumList(type: type, size: pageSize, offset: 0) else { return }
@@ -769,7 +814,7 @@ struct AlbumQuickCell: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            CoverView(coverArt: album.coverArt, size: 160, corner: 6)
+            CoverView(coverArt: album.coverArt, size: 160, corner: 6, serverId: model.serverId(of: album.id))
                 .frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(album.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
@@ -814,7 +859,7 @@ struct AlbumShelfCard: View {
     var body: some View {
         let hover = hovered ?? ownHover
         let card = HStack(spacing: 12) {
-            CoverView(coverArt: album.coverArt, size: 160, corner: 8)
+            CoverView(coverArt: album.coverArt, size: 160, corner: 8, serverId: model.serverId(of: album.id))
                 .frame(width: 56, height: 56)
             VStack(alignment: .leading, spacing: 3) {
                 Text(album.name).font(.display(14, weight: .semibold)).lineLimit(1)
@@ -856,7 +901,7 @@ struct AlbumListRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            CoverView(coverArt: album.coverArt, size: 160, corner: 8)
+            CoverView(coverArt: album.coverArt, size: 160, corner: 8, serverId: model.serverId(of: album.id))
                 .frame(width: 48, height: 48)
             VStack(alignment: .leading, spacing: 3) {
                 Text(album.name).font(.display(15, weight: .semibold)).lineLimit(1)
@@ -897,6 +942,7 @@ struct AlbumListRow: View {
 
 /// Scannable horizontal row for Playlists in SectionLayout.list.
 struct PlaylistListRow: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.router) private var router
     @Environment(\.searchHistory) private var searchHistory
     let playlist: Playlist
@@ -904,7 +950,7 @@ struct PlaylistListRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            CoverView(coverArt: playlist.coverArt, size: 160, corner: 8)
+            CoverView(coverArt: playlist.coverArt, size: 160, corner: 8, serverId: model.serverId(of: playlist.id))
                 .frame(width: 48, height: 48)
             VStack(alignment: .leading, spacing: 3) {
                 Text(playlist.name).font(.display(15, weight: .semibold)).lineLimit(1)
@@ -923,6 +969,7 @@ struct PlaylistListRow: View {
 
 /// Scannable horizontal row for Artists in LibraryLayout.list.
 struct ArtistListRow: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.router) private var router
     @Environment(\.searchHistory) private var searchHistory
     let artist: Artist
@@ -930,7 +977,7 @@ struct ArtistListRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            CoverView(coverArt: artist.coverArt, size: 160, corner: 999)
+            CoverView(coverArt: artist.coverArt, size: 160, corner: 999, serverId: model.serverId(of: artist.id))
                 .frame(width: 48, height: 48)
             VStack(alignment: .leading, spacing: 3) {
                 Text(artist.name).font(.display(15, weight: .semibold)).lineLimit(1)
@@ -953,72 +1000,98 @@ struct ArtistListRow: View {
 }
 
 struct ArtistsView: View {
+    @Environment(AppModel.self) private var model
     let client: SubsonicClient
 
     var body: some View {
         let layout = Appearance.shared.libraryLayout(for: .artists)
-        Loading(id: "artists", cached: { client.cachedArtists() }, load: { try await client.artists() }) { artists in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    PageHeader(kicker: "Library · \(artists.count) artists", title: "Artists") {
-                        HStack(spacing: 8) {
-                            LibraryLayoutMenu(kind: .artists)
-                            DownloadedToggle()
-                        }
-                    }
-                    switch layout {
-                    case .grid:
-                        TileRows(items: artists, minWidth: 150) { ArtistTile(artist: $0, hovered: $1) }
-                    case .compact:
-                        TileRows(items: artists, minWidth: 120, spacing: 18, rowSpacing: 24) { ArtistTile(artist: $0, hovered: $1) }
-                    case .list:
-                        LazyVStack(spacing: 4) {
-                            ForEach(artists, id: \.id) { ArtistListRow(artist: $0) }
-                        }
+        if model.useUnifiedLibrary {
+            let _ = (model.libraryRevision, model.sourceFilterKey)
+            let artists = model.core.libraryArtists(filter: model.sourceFilter)
+            artistsBody(artists, layout: layout)
+        } else {
+            Loading(id: "artists", cached: { client.cachedArtists() }, load: { try await client.artists() }) { artists in
+                artistsBody(artists, layout: layout)
+            }
+        }
+    }
+
+    private func artistsBody(_ artists: [Artist], layout: LibraryLayout) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                PageHeader(kicker: "Library · \(artists.count) artists", title: "Artists") {
+                    HStack(spacing: 8) {
+                        LibraryLayoutMenu(kind: .artists)
+                        DownloadedToggle()
                     }
                 }
-                .padding(Metrics.pagePadding)
+                SourceFilterRow()
+                switch layout {
+                case .grid:
+                    TileRows(items: artists, minWidth: 150) { ArtistTile(artist: $0, hovered: $1) }
+                case .compact:
+                    TileRows(items: artists, minWidth: 120, spacing: 18, rowSpacing: 24) { ArtistTile(artist: $0, hovered: $1) }
+                case .list:
+                    LazyVStack(spacing: 4) {
+                        ForEach(artists, id: \.id) { ArtistListRow(artist: $0) }
+                    }
+                }
             }
+            .padding(Metrics.pagePadding)
         }
     }
 }
 
 struct PlaylistsView: View {
+    @Environment(AppModel.self) private var model
     let client: SubsonicClient
 
     var body: some View {
         let layout = Appearance.shared.libraryLayout(for: .playlists)
-        Loading(id: "playlists", cached: { client.cachedPlaylists() }, load: { try await client.playlists() }) { playlists in
-            if playlists.isEmpty {
-                ContentUnavailableView("No Playlists", systemImage: "music.note.list")
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 28) {
-                        PageHeader(kicker: "Library", title: "Playlists") {
-                            HStack(spacing: 8) {
-                                LibraryLayoutMenu(kind: .playlists)
-                                DownloadedToggle()
-                            }
-                        }
-                        switch layout {
-                        case .grid:
-                            TileRows(items: playlists) { PlaylistTile(playlist: $0, hovered: $1) }
-                        case .compact:
-                            TileRows(items: playlists, minWidth: 140, spacing: 18, rowSpacing: 24) { PlaylistTile(playlist: $0, hovered: $1) }
-                        case .list:
-                            LazyVStack(spacing: 4) {
-                                ForEach(playlists, id: \.id) { PlaylistListRow(playlist: $0) }
-                            }
+        if model.useUnifiedLibrary {
+            let _ = (model.libraryRevision, model.sourceFilterKey)
+            let playlists = model.core.libraryPlaylists(filter: model.sourceFilter)
+            playlistsBody(playlists, layout: layout)
+        } else {
+            Loading(id: "playlists", cached: { client.cachedPlaylists() }, load: { try await client.playlists() }) { playlists in
+                playlistsBody(playlists, layout: layout)
+            }
+        }
+    }
+
+    @ViewBuilder private func playlistsBody(_ playlists: [Playlist], layout: LibraryLayout) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                PageHeader(kicker: "Library", title: "Playlists") {
+                    HStack(spacing: 8) {
+                        LibraryLayoutMenu(kind: .playlists)
+                        DownloadedToggle()
+                    }
+                }
+                SourceFilterRow()
+                if playlists.isEmpty {
+                    ContentUnavailableView("No Playlists", systemImage: "music.note.list")
+                        .padding(.top, 40)
+                } else {
+                    switch layout {
+                    case .grid:
+                        TileRows(items: playlists) { PlaylistTile(playlist: $0, hovered: $1) }
+                    case .compact:
+                        TileRows(items: playlists, minWidth: 140, spacing: 18, rowSpacing: 24) { PlaylistTile(playlist: $0, hovered: $1) }
+                    case .list:
+                        LazyVStack(spacing: 4) {
+                            ForEach(playlists, id: \.id) { PlaylistListRow(playlist: $0) }
                         }
                     }
-                    .padding(Metrics.pagePadding)
                 }
             }
+            .padding(Metrics.pagePadding)
         }
     }
 }
 
 struct PlaylistTile: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.router) private var router
     @Environment(\.searchHistory) private var searchHistory
     let playlist: Playlist
@@ -1028,7 +1101,7 @@ struct PlaylistTile: View {
     var body: some View {
         let hover = hovered ?? ownHover
         let tile = VStack(alignment: .leading, spacing: 3) {
-            CoverView(coverArt: playlist.coverArt, size: 400, corner: 10)
+            CoverView(coverArt: playlist.coverArt, size: 400, corner: 10, serverId: model.serverId(of: playlist.id))
                 .background { if hover { TileShadow(corner: 10, y: 5) } }
                 .scaleEffect(hover ? 1.02 : 1)
                 .padding(.bottom, 7)

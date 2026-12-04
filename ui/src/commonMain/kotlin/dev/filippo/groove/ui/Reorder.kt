@@ -70,7 +70,7 @@ fun ReorderCard(entries: SnapshotStateList<OrderEntry>, style: RowStyle, accent:
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        if (style == RowStyle.Artwork) Cover(entry.song.coverArt, Modifier.size(44.dp), size = 120, corner = 6.dp)
+                        if (style == RowStyle.Artwork) Cover(entry.song.coverArt, Modifier.size(44.dp), size = 120, corner = 6.dp, serverId = LocalApp.current.core.serverIdOf(entry.song.id))
                         Column(Modifier.weight(1f)) {
                             Text(entry.song.title, style = body(15.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             entry.song.artist?.let { Text(it, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis) }

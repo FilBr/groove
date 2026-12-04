@@ -67,9 +67,11 @@ fun main(args: Array<String>) {
         defaultDeviceName = hostName,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
         cache = dev.filippo.groove.platform.FileCache(java.io.File(System.getProperty("user.home"), ".groove/cache/api")),
+        libraryDbPath = java.io.File(System.getProperty("user.home"), ".groove/library.db").apply { parentFile?.mkdirs() }.path,
     )
     core.downloads.enable(java.io.File(System.getProperty("user.home"), ".groove/downloads").path)
     core.resumeLastSession()
+    core.startBackgroundSync()
     watchWifi(core, platform)
     val app = AppState(core, System.getProperty("groove.version") ?: "dev")
     app.setVolume = engine::setVolume

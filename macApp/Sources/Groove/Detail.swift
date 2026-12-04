@@ -105,12 +105,15 @@ struct TrackList: View {
         .task(id: songs.count) {
             guard style.isArtwork else { return }
             var seen = Set<String>()
-            let covers = songs.compactMap { song -> (key: String, url: URL)? in
-                guard let art = song.coverArt, seen.insert(art).inserted, ImageLoader.shared.cached(key: "\(art)@120") == nil,
-                      let url = model.coverURL(art, size: 120) else { return nil }
-                return ("\(art)@120", url)
+            let covers = songs.compactMap { song -> (key: String, url: URL, headers: [String: String])? in
+                guard let art = song.coverArt else { return nil }
+                let sid = model.serverId(of: song.id)
+                let cacheKey = "\(model.coverCacheKey(art, serverId: sid))@120"
+                guard seen.insert(cacheKey).inserted, ImageLoader.shared.cached(key: cacheKey) == nil,
+                      let url = model.coverURL(art, size: 120, serverId: sid) else { return nil }
+                return (cacheKey, url, model.coverHeaders(coverArt: art, serverId: sid))
             }
-            await ImageLoader.shared.prefetch(covers, headers: model.imageHeaders)
+            await ImageLoader.shared.prefetch(covers)
         }
         .onExitCommand { selection = [] }
         .onChange(of: songs.map(\.id)) { selection = []; anchor = nil }
@@ -386,7 +389,7 @@ private struct TrackRow: View {
     @ViewBuilder private func leading(isCurrent: Bool) -> some View {
         ZStack {
             if case .withArtwork = style {
-                CoverView(coverArt: song.coverArt, size: 120, corner: compact ? 5 : 6)
+                CoverView(coverArt: song.coverArt, size: 120, corner: compact ? 5 : 6, serverId: model.serverId(of: song.id))
                     .frame(width: compact ? 32 : 40)
                     .opacity(isCurrent || hover ? 0.3 : 1)
             } else if !isCurrent && !hover {
@@ -622,6 +625,7 @@ private struct CollectionHeader: View {
     var artistRoute: Route?
     let meta: String
     let coverArt: String?
+    var serverId: String? = nil
     let songs: [Song]
     /// Album id and its server rating, when the collection can be rated.
     var rating: (id: String, value: Int)?
@@ -631,7 +635,7 @@ private struct CollectionHeader: View {
     var body: some View {
         let p = palette ?? .fallback
         HStack(alignment: .bottom, spacing: 36) {
-            CoverView(coverArt: coverArt, size: 600, corner: 14)
+            CoverView(coverArt: coverArt, size: 600, corner: 14, serverId: serverId)
                 .frame(width: 270)
                 .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
             VStack(alignment: .leading, spacing: 0) {
@@ -677,7 +681,7 @@ private struct CollectionHeader: View {
         .padding(.top, 30)
         .padding(.bottom, 12)
         .tint(p.accentColor)
-        .coverPalette(coverArt, into: $palette)
+        .coverPalette(coverArt, serverId: serverId, into: $palette)
         .pagePalette(palette)
     }
 }
@@ -689,8 +693,15 @@ struct AlbumView: View {
     @State private var revealVariants = false
 
     var body: some View {
-        Loading(id: id, cached: { client.cachedAlbum(id: id) ?? model.core.downloads.album(id: id) }, load: {
-            let album = try await client.album(id: id)
+        let sid = model.serverId(of: id)
+        let loadId = sid != nil ? "\(id)|\(model.libraryRevision)" : id
+        Loading(id: loadId, cached: {
+            if sid != nil { return model.core.library.albumDetail(canonicalId: id) ?? model.core.downloads.album(id: id) }
+            return client.cachedAlbum(id: id) ?? model.core.downloads.album(id: id)
+        }, load: {
+            guard let album = try await model.core.loadAlbum(id: id) else {
+                throw NSError(domain: "Groove", code: 404, userInfo: [NSLocalizedDescriptionKey: "Album not found"])
+            }
             model.core.downloads.syncAlbum(album: album)
             return album
         }) { album in
@@ -703,6 +714,7 @@ struct AlbumView: View {
                         artistRoute: album.artistId.map { Route.artist($0) },
                         meta: formatTotal(album.song),
                         coverArt: album.coverArt,
+                        serverId: model.serverId(of: album.id),
                         songs: album.song,
                         rating: (album.id, Int(album.userRating?.int32Value ?? 0)),
                         download: .album(album)
@@ -735,15 +747,22 @@ struct PlaylistView: View {
     let id: String
 
     var body: some View {
-        Loading(id: id, cached: { client.cachedPlaylist(id: id) ?? model.core.downloads.playlist(id: id) }, load: {
-            let playlist = try await client.playlist(id: id)
+        let sid = model.serverId(of: id)
+        let loadId = sid != nil ? "\(id)|\(model.libraryRevision)" : id
+        Loading(id: loadId, cached: {
+            if sid != nil { return model.core.library.playlistDetail(canonicalId: id) ?? model.core.downloads.playlist(id: id) }
+            return client.cachedPlaylist(id: id) ?? model.core.downloads.playlist(id: id)
+        }, load: {
+            guard let playlist = try await model.core.loadPlaylist(id: id) else {
+                throw NSError(domain: "Groove", code: 404, userInfo: [NSLocalizedDescriptionKey: "Playlist not found"])
+            }
             model.core.downloads.syncPlaylist(playlist: playlist)
             return playlist
         }) { playlist in
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     CollectionHeader(kicker: "Playlist", title: playlist.name, artist: nil, meta: formatTotal(playlist.entry),
-                                     coverArt: playlist.coverArt, songs: playlist.entry, download: .playlist(playlist))
+                                     coverArt: playlist.coverArt, serverId: model.serverId(of: playlist.id), songs: playlist.entry, download: .playlist(playlist))
                     PlaylistTracks(playlist: playlist)
                         .padding(10)
                         .glassCard()
@@ -793,7 +812,7 @@ struct QueueView: View {
                         Kicker(text: model.playingOn.map { "Playing on \($0)" } ?? "Now playing")
                             .foregroundStyle(model.palette.accentColor)
                         HStack(spacing: 12) {
-                            CoverView(coverArt: song.coverArt, size: 300, corner: 4).frame(width: 64)
+                            CoverView(coverArt: song.coverArt, size: 300, corner: 4, serverId: model.serverId(of: song.id)).frame(width: 64)
                                 .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(song.title).font(.display(17))
@@ -843,7 +862,7 @@ private struct QueueRow: View {
                 .font(.display(13, weight: .regular).monospacedDigit())
                 .foregroundStyle(.tertiary)
                 .frame(width: 20, alignment: .leading)
-            CoverView(coverArt: song.coverArt, size: 120, corner: compact ? 4 : 6).frame(width: compact ? 26 : 34)
+            CoverView(coverArt: song.coverArt, size: 120, corner: compact ? 4 : 6, serverId: model.serverId(of: song.id)).frame(width: compact ? 26 : 34)
             VStack(alignment: .leading, spacing: 1) {
                 Text(song.title).font(.system(size: 13))
                 Text(song.artist ?? "").font(.system(size: 11)).foregroundStyle(.secondary)

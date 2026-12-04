@@ -99,7 +99,7 @@ fun App(app: AppState) {
                     SetupScreen(app)
                 } else {
                     CompositionLocalProvider(LocalClient provides c) {
-                        val nowPalette = rememberCoverPalette(now.current?.coverArt)
+                        val nowPalette = rememberCoverPalette(now.current?.coverArt, app.core.serverIdOf(now.current?.id))
                         val haze = rememberHazeState()
                         AmbientBackground(
                             app.pagePalette ?: nowPalette ?: Palette.Fallback,

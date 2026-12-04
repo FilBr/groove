@@ -89,6 +89,20 @@ final class AppModel {
     private(set) var acquire: SoulSyncState?
     /// Bumped to make visible pages reload from the server (Cmd+R, or new downloads arriving).
     private(set) var libraryVersion = 0
+    /// Multi-server configs, sync progress, source filter, and local SQLite library revision.
+    private(set) var servers: [ServerConfig] = []
+    private(set) var syncStatus: [String: any SyncStatus] = [:]
+    private(set) var sourceFilter: SourceFilter = SourceFilter.companion.ALL
+    private(set) var libraryRevision: Int64 = 0
+    var enabledServers: [ServerConfig] { servers.filter(\.enabled) }
+    var useUnifiedLibrary: Bool {
+        _ = (servers, sourceFilter, libraryRevision)
+        return core.useUnifiedLibrary()
+    }
+    var sourceFilterKey: String { sourceFilter.serverIds.sorted().joined(separator: ",") }
+    func setSourceFilter(_ serverIds: Set<String>) {
+        core.setSourceFilter(filter: SourceFilter(serverIds: serverIds))
+    }
     /// Bumped when the skipped versions or how album pages show them change.
     private(set) var variantRevision = 0
     private(set) var sync: SyncState?
@@ -126,6 +140,13 @@ final class AppModel {
     static let downloadsFolder: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appending(path: Bundle.main.bundleIdentifier ?? "dev.filippo.groove").appending(path: "Downloads")
+    }()
+
+    static let libraryDbFile: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appending(path: "Groove")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appending(path: "library.db")
     }()
 
     var showMissing = true {
@@ -182,7 +203,8 @@ final class AppModel {
             engine: engine,
             platform: "macos",
             defaultDeviceName: Host.current().localizedName ?? "Mac",
-            cache: DiskCache()
+            cache: DiskCache(),
+            libraryDbPath: Self.libraryDbFile.path
         )
         now = core.nowPlaying.value as! NowPlaying
         downloads = core.downloads.state.value as! DownloadsState
@@ -286,6 +308,13 @@ final class AppModel {
                 acquire = nil
                 acquireStamp = .distantPast
             },
+            watch(core.servers) { [unowned self] (s: [ServerConfig]?) in servers = s ?? [] },
+            watch(core.syncStatus) { [unowned self] (m: [String: any SyncStatus]?) in syncStatus = m ?? [:] },
+            watch(core.sourceFilter) { [unowned self] (f: SourceFilter?) in if let f { sourceFilter = f } },
+            watch(core.library.revision) { [unowned self] (r: KotlinLong?) in
+                guard let r, r.int64Value != libraryRevision else { return }
+                libraryRevision = r.int64Value
+            },
         ]
         #if DEBUG
         if let url = ProcessInfo.processInfo.environment["GROOVE_SOULSYNC"] { core.previewSoulSync(url: url, apiKey: "preview") }
@@ -304,6 +333,7 @@ final class AppModel {
         if ProcessInfo.processInfo.environment["GROOVE_DEBUG"] == nil {
             core.downloads.enable(directory: Self.downloadsFolder.path)
             core.resumeLastSession()
+            core.startBackgroundSync()
         }
     }
 
@@ -364,20 +394,21 @@ final class AppModel {
         songId = song?.id
         lyrics = nil
         lyricsLoading = song != nil
-        guard let song, let client else {
+        guard let song else {
             palette = .fallback
             return
         }
+        let sid = serverId(of: song.id)
         Task {
-            let result = try? await client.lyrics(song: song)
+            let result = try? await core.lyrics(song: song)
             guard songId == song.id else { return }
             lyrics = result
             lyricsLoading = false
             updateLyricLine()
         }
         Task {
-            guard let url = coverURL(song.coverArt, size: 300) else { palette = .fallback; return }
-            let p = await ImageLoader.shared.palette(url, headers: imageHeaders)
+            guard let url = coverURL(song.coverArt, size: 300, serverId: sid) else { palette = .fallback; return }
+            let p = await ImageLoader.shared.palette(url, headers: coverHeaders(coverArt: song.coverArt, serverId: sid))
             guard songId == song.id else { return }
             palette = p
         }
@@ -404,8 +435,7 @@ final class AppModel {
         if UserDefaults.standard.string(forKey: UIKey.doubleClick) == "song" { play([songs[index]]) } else { play(songs, at: index) }
     }
     func playAlbum(_ id: String, shuffle: Bool = false) {
-        guard let client else { return }
-        Task { if let album = try? await client.album(id: id) { play(album.song, shuffle: shuffle) } }
+        Task { if let album = try? await core.loadAlbum(id: id) { play(album.song, shuffle: shuffle) } }
     }
     func toggle() { core.toggle() }
     func next() { core.next() }
@@ -474,17 +504,32 @@ final class AppModel {
     func setRating(id: String, current: Int, _ value: Int) {
         let new = current == value ? 0 : value
         ratingOverrides[id] = new
-        Task { _ = try? await client?.setRating(id: id, rating: Int32(new)) }
+        Task { _ = try? await core.setRating(id: id, rating: Int32(new)) }
     }
 
     func toggleStar(_ song: Song) {
         let new = !isStarred(song)
         starOverrides[song.id] = new
-        Task { _ = try? await client?.setStarred(id: song.id, starred: new) }
+        Task { _ = try? await core.setStarred(id: song.id, starred: new) }
     }
 
-    func coverURL(_ coverArt: String?, size: Int32 = 300) -> URL? {
-        client?.coverUrl(coverArt: coverArt, size: size).flatMap(URL.init(string:))
+    func serverId(of entityId: String?) -> String? {
+        core.serverIdOf(entityId: entityId)
+    }
+
+    func coverURL(_ coverArt: String?, size: Int32 = 300, serverId: String? = nil) -> URL? {
+        let resolved = core.coverUrl(coverArt: coverArt, size: size, serverId: serverId)
+            ?? client?.coverUrl(coverArt: coverArt, size: size)
+        return resolved.flatMap(URL.init(string:))
+    }
+
+    func coverHeaders(coverArt: String?, serverId: String? = nil) -> [String: String] {
+        let h = core.coverAuthHeaders(coverArt: coverArt, serverId: serverId)
+        return h.isEmpty ? imageHeaders : h
+    }
+
+    func coverCacheKey(_ coverArt: String, serverId: String? = nil) -> String {
+        core.coverCacheKey(coverArt: coverArt, serverId: serverId)
     }
 
     var imageHeaders: [String: String] { client?.credentials.headers ?? [:] }
@@ -524,13 +569,15 @@ final class AppModel {
             MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(now.positionMs) / 1000,
             MPNowPlayingInfoPropertyPlaybackRate: now.playing ? 1.0 : 0.0,
         ]
-        let art = coverURL(song.coverArt, size: 600)
+        let sid = serverId(of: song.id)
+        let art = coverURL(song.coverArt, size: 600, serverId: sid)
         if let art, art.absoluteString == artworkURL, let existing = info.nowPlayingInfo?[MPMediaItemPropertyArtwork] {
             dict[MPMediaItemPropertyArtwork] = existing
         } else if let art {
             artworkURL = art.absoluteString
+            let hdrs = coverHeaders(coverArt: song.coverArt, serverId: sid)
             Task {
-                guard let image = await ImageLoader.shared.image(art, headers: imageHeaders),
+                guard let image = await ImageLoader.shared.image(art, headers: hdrs),
                       artworkURL == art.absoluteString else { return }
                 var updated = info.nowPlayingInfo ?? [:]
                 updated[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
@@ -721,10 +768,10 @@ extension AppModel {
     }
 
     func addToPlaylist(_ songs: [Song], playlist: Playlist) {
-        guard let client, !songs.isEmpty else { return }
+        guard !songs.isEmpty else { return }
         Task {
             do {
-                try await client.addToPlaylist(playlistId: playlist.id, songIds: songs.map(\.id))
+                try await core.addToPlaylist(playlistId: playlist.id, songs: songs)
                 showToast("Added \(Self.tracks(songs.count)) to \(playlist.name)")
                 playlistsVersion += 1
                 libraryVersion += 1
@@ -733,10 +780,10 @@ extension AppModel {
     }
 
     func removeFromPlaylist(_ playlist: PlaylistDetail, indices: [Int]) {
-        guard let client, !indices.isEmpty else { return }
+        guard !indices.isEmpty else { return }
         Task {
             do {
-                try await client.removeFromPlaylist(playlistId: playlist.id, indices: indices.map { KotlinInt(int: Int32($0)) })
+                try await core.removeFromPlaylist(playlistId: playlist.id, indices: indices.map { KotlinInt(int: Int32($0)) })
                 showToast("Removed \(Self.tracks(indices.count)) from \(playlist.name)")
                 playlistsVersion += 1
                 libraryVersion += 1
@@ -745,10 +792,9 @@ extension AppModel {
     }
 
     func setPlaylistSongs(_ playlist: PlaylistDetail, songs: [Song]) {
-        guard let client else { return }
         Task {
             do {
-                try await client.setPlaylistSongs(playlistId: playlist.id, songIds: songs.map(\.id))
+                try await core.setPlaylistSongs(playlistId: playlist.id, songs: songs)
                 playlistsVersion += 1
                 libraryVersion += 1
             } catch { showToast(error.localizedDescription) }
@@ -756,7 +802,6 @@ extension AppModel {
     }
 
     func newPlaylist(_ songs: [Song]) {
-        guard let client else { return }
         let alert = NSAlert()
         alert.messageText = "New Playlist"
         alert.informativeText = songs.count == 1 ? "With “\(songs[0].title)”." : "With \(Self.tracks(songs.count))."
@@ -771,7 +816,7 @@ extension AppModel {
         guard !name.isEmpty else { return }
         Task {
             do {
-                _ = try await client.makePlaylist(name: name, songIds: songs.map(\.id))
+                try await core.makePlaylist(name: name, songs: songs)
                 showToast("Created \(name) with \(Self.tracks(songs.count))")
                 playlistsVersion += 1
             } catch { showToast(error.localizedDescription) }

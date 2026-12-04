@@ -1,5 +1,7 @@
 package dev.filippo.groove.cast
 
+import dev.filippo.groove.provider.CanonicalId
+import dev.filippo.groove.provider.ProviderType
 import dev.filippo.groove.subsonic.redact
 import dev.filippo.groove.platform.KeyValueStore
 import dev.filippo.groove.player.PlayerController
@@ -30,6 +32,10 @@ class CastManager internal constructor(
     private val pullSession: suspend () -> Unit,
     /** Whether this device is on a home Wi-Fi (or the Wi-Fi name can't be read). */
     private val atHome: () -> Boolean = { true },
+    private val resolveStream: ((songId: String, offsetSeconds: Int?) -> Pair<String, Map<String, String>>?)? = null,
+    private val resolveCover: ((coverArt: String, size: Int) -> Pair<String, Map<String, String>>?)? = null,
+    private val providerTypeForServer: (String) -> ProviderType? = { null },
+    private val hasRelayableProvider: () -> Boolean = { false },
 ) {
     private val _targets = MutableStateFlow<List<CastTarget>>(emptyList())
     /** Speakers to offer under Play On: those found, minus hidden ones (unless playing). */
@@ -98,12 +104,28 @@ class CastManager internal constructor(
 
     private val relay = StreamRelay(
         http, scope,
-        upstream = { id, offset -> client()?.let { (if (offset != null) it.streamUrlFrom(id, offset) else it.streamUrl(id)) to it.credentials.headers } },
-        coverUpstream = { coverArt -> client()?.let { c -> c.coverUrl(coverArt, 600)?.let { it to c.credentials.headers } } },
+        upstream = { id, offset ->
+            resolveStream?.invoke(id, offset)
+                ?: client()?.let { (if (offset != null) it.streamUrlFrom(id, offset) else it.streamUrl(id)) to it.credentials.headers }
+        },
+        coverUpstream = { coverArt ->
+            resolveCover?.invoke(coverArt, 600)
+                ?: client()?.let { c -> c.coverUrl(coverArt, 600)?.let { it to c.credentials.headers } }
+        },
     )
 
-    /** DLNA needs a plain-http stream the renderer can fetch itself: Navidrome's local address, at home. */
-    private fun dlnaUsable() = client()?.streamUrl("x")?.startsWith("http://") == true
+    /** DLNA uses the in-app relay on the home LAN for local HTTP or non-OpenSubsonic providers. */
+    private fun dlnaUsable(): Boolean {
+        val current = player.state.value.current
+        if (current != null && resolveStream != null) {
+            val type = CanonicalId.parse(current.id)?.let { providerTypeForServer(it.serverId) }
+            val url = resolveStream.invoke(current.id, null)?.first
+            if (url != null) {
+                return url.startsWith("http://") || (atHome() && type != null && type != ProviderType.OPENSUBSONIC)
+            }
+        }
+        return client()?.streamUrl("x")?.startsWith("http://") == true || (atHome() && hasRelayableProvider())
+    }
 
     /** Set until the first search, which picks up a speaker still playing from the last run. */
     private var reattachPending = true
@@ -271,8 +293,15 @@ class CastManager internal constructor(
 
     private fun musicAssistantEngine(target: CastTarget, takeSpeaker: Boolean = false): CastEngine {
         println("GrooveCast ${target.name} via Music Assistant")
-        // Music Assistant resolves the provider domain to its Navidrome provider.
-        return HomeAssistantEngine(homeAssistantApi(), target, "opensubsonic", scope, takeSpeaker, ::fail)
+        return HomeAssistantEngine(
+            homeAssistantApi(),
+            target,
+            "opensubsonic",
+            scope,
+            takeSpeaker,
+            trackUri = { item -> musicAssistantTrackUri(item.id, providerTypeForServer) },
+            onError = ::fail,
+        )
     }
 
     /** DLNA can fail where Music Assistant still works (e.g. a VPN with no route to the speaker), so such speakers move over. */
@@ -349,8 +378,11 @@ class CastManager internal constructor(
             if (target.kind != CastTarget.KIND_HOME_ASSISTANT) return
             val api = homeAssistantApi()
             val current = api.queue(target.id)?.get("current_item")?.toString().orEmpty()
-            // MA names the song by its library id; the Navidrome id is in its provider mappings.
-            val song = queue.firstOrNull { current.contains("track/${it.id}\"") || current.contains("\"item_id\":\"${it.id}\"") }
+            // MA names the song by its library id; the provider's remote id is in its provider mappings.
+            val song = queue.firstOrNull {
+                val remoteId = CanonicalId.parse(it.id)?.remoteId ?: it.id
+                current.contains("track/$remoteId\"") || current.contains("\"item_id\":\"$remoteId\"")
+            }
             val playing = when (val state = api.state(target.id).str("state")) {
                 "playing" -> true
                 "paused" -> false

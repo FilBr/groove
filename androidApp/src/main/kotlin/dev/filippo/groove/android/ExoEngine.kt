@@ -8,6 +8,8 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -18,14 +20,22 @@ import dev.filippo.groove.player.EngineItem
 import dev.filippo.groove.player.EngineState
 import dev.filippo.groove.player.RepeatMode
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.util.concurrent.ConcurrentHashMap
 
 /** ExoPlayer-backed engine; the same player instance is exposed to the media session for the notification. */
 class ExoEngine(context: Context, headers: () -> Map<String, String>) : AudioEngine {
-    private val httpFactory = androidx.media3.datasource.DataSource.Factory {
-        DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(headers())
-            .createDataSource()
+    private val itemHeaders = ConcurrentHashMap<String, Map<String, String>>()
+
+    private val httpFactory = DataSource.Factory {
+        val base = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).createDataSource()
+        object : DataSource by base {
+            override fun open(dataSpec: DataSpec): Long {
+                base.clearAllRequestProperties()
+                val reqHeaders = itemHeaders[dataSpec.uri.toString()]?.takeIf { it.isNotEmpty() } ?: headers()
+                reqHeaders.forEach { (k, v) -> base.setRequestProperty(k, v) }
+                return base.open(dataSpec)
+            }
+        }
     }
 
     val player: ExoPlayer = ExoPlayer.Builder(context)
@@ -95,17 +105,20 @@ class ExoEngine(context: Context, headers: () -> Map<String, String>) : AudioEng
         update()
     }
 
-    private fun mediaItem(item: EngineItem) = MediaItem.Builder()
-        .setMediaId(item.id)
-        .setUri(item.url)
-        .setMediaMetadata(
-            MediaMetadata.Builder()
-                .setTitle(item.title)
-                .setArtist(item.artist)
-                .setAlbumTitle(item.album)
-                .build(),
-        )
-        .build()
+    private fun mediaItem(item: EngineItem): MediaItem {
+        if (item.headers.isNotEmpty()) itemHeaders[item.url] = item.headers else itemHeaders.remove(item.url)
+        return MediaItem.Builder()
+            .setMediaId(item.id)
+            .setUri(item.url)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(item.title)
+                    .setArtist(item.artist)
+                    .setAlbumTitle(item.album)
+                    .build(),
+            )
+            .build()
+    }
 
     override fun replaceQueue(items: List<EngineItem>, index: Int) {
         val current = player.currentMediaItemIndex

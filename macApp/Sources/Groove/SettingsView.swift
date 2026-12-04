@@ -190,6 +190,8 @@ private struct AccountSettings: View {
                 }
             }
 
+            MusicSourcesSection()
+
             Section {
                 LabeledContent("Version", value: "\(version) (\(build))")
                 if let c = model.client?.credentials {
@@ -233,6 +235,289 @@ private struct AccountSettings: View {
             return "Connected at home · \(serverHost(model.localServer))"
         }
         return "Connected via public address · \(serverHost(publicUrl))"
+    }
+}
+
+private struct MusicSourcesSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var adding = false
+    @State private var editing: ServerConfig?
+
+    private var anySyncing: Bool {
+        model.syncStatus.values.contains { $0 is SyncStatusSyncing }
+    }
+
+    var body: some View {
+        Section {
+            ForEach(model.servers, id: \.id) { server in
+                ServerSourceRow(
+                    server: server,
+                    status: model.syncStatus[server.id],
+                    onEdit: { editing = server }
+                )
+            }
+            HStack(spacing: 10) {
+                Button { adding = true } label: {
+                    Label("Add server…", systemImage: "plus")
+                }
+                if model.servers.count > 1 {
+                    Spacer(minLength: 8)
+                    Button {
+                        Task { try? await model.core.syncLibraries(serverId: nil) }
+                    } label: {
+                        Label(anySyncing ? "Syncing…" : "Sync all", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .disabled(model.offline || anySyncing)
+                }
+            }
+        } header: {
+            FormSectionHeader(
+                title: "Music sources",
+                actionTitle: model.servers.count > 1 ? "Sync all" : nil,
+                systemImage: model.servers.count > 1 ? "arrow.triangle.2.circlepath" : nil,
+                busy: anySyncing,
+                action: model.servers.count > 1 && !model.offline ? {
+                    Task { try? await model.core.syncLibraries(serverId: nil) }
+                } : nil
+            )
+        } footer: {
+            Footer("Connect additional OpenSubsonic servers to browse and search them together in one library.")
+        }
+        .sheet(isPresented: $adding) { ServerEditorSheet(existing: nil) }
+        .sheet(item: Binding(
+            get: { editing.map(IdentifiableServer.init) },
+            set: { editing = $0?.server }
+        )) { wrapped in
+            ServerEditorSheet(existing: wrapped.server)
+        }
+    }
+}
+
+private struct IdentifiableServer: Identifiable {
+    let server: ServerConfig
+    var id: String { server.id }
+}
+
+private struct ServerSourceRow: View {
+    @Environment(AppModel.self) private var model
+    let server: ServerConfig
+    let status: (any SyncStatus)?
+    let onEdit: () -> Void
+    @State private var confirmRemove = false
+
+    private var isSyncing: Bool { status is SyncStatusSyncing }
+
+    private var connectionStatus: ConnectionStatus {
+        switch status {
+        case is SyncStatusSyncing:
+            return .checking
+        case is SyncStatusSynced:
+            return .connected("Synced")
+        case let f as SyncStatusFailed:
+            return .failed(f.message)
+        default:
+            return .notSetUp
+        }
+    }
+
+    private var statusText: String {
+        switch status {
+        case let s as SyncStatusSyncing:
+            return s.total > 0 ? "Syncing \(s.fetched)/\(s.total)…" : "Syncing…"
+        case is SyncStatusSynced:
+            return "Synced"
+        case let f as SyncStatusFailed:
+            return f.message
+        default:
+            return server.enabled ? "Ready" : "Disabled"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "server.rack")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(server.name).lineLimit(1)
+                    Text(model.core.providerLabel(type: server.type))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(.white.opacity(0.08)))
+                }
+                Text(serverHost(server.url))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                StatusLine(status: connectionStatus, notSetUpText: statusText)
+            }
+            Spacer(minLength: 8)
+            IconButton(
+                title: "Sync \(server.name)",
+                systemImage: "arrow.triangle.2.circlepath",
+                enabled: server.enabled && !model.offline && !isSyncing
+            ) {
+                Task { try? await model.core.syncLibraries(serverId: server.id) }
+            }
+            IconButton(title: "Edit \(server.name)", systemImage: "pencil", action: onEdit)
+            if server.id != ServerManager.companion.PRIMARY_SERVER_ID {
+                IconButton(title: "Remove \(server.name)", systemImage: "trash", role: .destructive) {
+                    confirmRemove = true
+                }
+            }
+            Toggle("", isOn: Binding(
+                get: { server.enabled },
+                set: { model.core.setServerEnabled(id: server.id, enabled: $0) }
+            ))
+            .labelsHidden()
+            .controlSize(.small)
+        }
+        .confirmationDialog("Remove \(server.name)?", isPresented: $confirmRemove) {
+            Button("Remove", role: .destructive) {
+                model.core.removeServer(id: server.id)
+                model.showToast("Removed \(server.name)")
+            }
+        } message: {
+            Text("Its synced library index will be removed from this Mac.")
+        }
+    }
+}
+
+private struct ServerEditorSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let existing: ServerConfig?
+
+    @State private var name = ""
+    @State private var url = ""
+    @State private var localUrl = ""
+    @State private var username = ""
+    @State private var secret = ""
+    @State private var headers = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(existing == nil ? "Add server" : "Edit server").font(.headline)
+                Text("OpenSubsonic / Navidrome server")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                sheetField("Name (optional)", text: $name, prompt: "Home Navidrome")
+                sheetField("Server URL", text: $url, prompt: "https://music.example.com")
+                sheetField("Local URL (optional)", text: $localUrl, prompt: "http://192.168.1.10:4533")
+                sheetField("Username", text: $username, prompt: "Optional with Navidrome API key")
+                sheetField(
+                    "Password or API key",
+                    text: $secret,
+                    prompt: existing != nil ? "Leave blank to keep current" : "Password or \(Credentials.companion.API_KEY_PREFIX)…",
+                    secure: true
+                )
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Custom headers (optional)").font(.caption).foregroundStyle(.secondary)
+                    TextEditor(text: $headers)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(height: 54)
+                        .scrollContentBackground(.hidden)
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(0.14)))
+                }
+            }
+            if busy {
+                StatusLine(status: .checking)
+            } else if let error {
+                StatusLine(status: .failed(error))
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(busy)
+                Button(existing == nil ? "Add server" : "Save") { save() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(busy || url.trimmingCharacters(in: .whitespaces).isEmpty || (existing == nil && secret.isEmpty))
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .onAppear {
+            guard let existing else { return }
+            name = existing.name
+            url = existing.url
+            localUrl = existing.localUrl
+            username = existing.username
+            headers = model.core.formatHeaders(headers: existing.headers)
+        }
+    }
+
+    private func sheetField(_ label: String, text: Binding<String>, prompt: String, secure: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Group {
+                if secure {
+                    SecureField(prompt, text: text)
+                } else {
+                    TextField(prompt, text: text)
+                }
+            }
+            .textFieldStyle(.roundedBorder)
+        }
+    }
+
+    private func save() {
+        busy = true
+        error = nil
+        let rawUrl = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullUrl = (rawUrl.contains("://") ? rawUrl : "https://\(rawUrl)").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let rawLocal = localUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullLocal = rawLocal.isEmpty ? "" : (rawLocal.contains("://") ? rawLocal : "http://\(rawLocal)").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pass = secret
+        let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? model.core.serverDisplayName(url: fullUrl)
+            : name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedHeaders = model.core.parseHeaders(raw: headers)
+        let serverId = existing?.id ?? UUID().uuidString.lowercased()
+        let config = ServerConfig(
+            id: serverId,
+            name: displayName,
+            type: existing?.type ?? .opensubsonic,
+            url: fullUrl,
+            localUrl: fullLocal,
+            enabled: existing?.enabled ?? true,
+            username: user,
+            headers: parsedHeaders
+        )
+        let auth: any ServerAuth = if pass.isEmpty, let existing {
+            model.core.serverManager.auth(id: existing.id)
+        } else {
+            model.core.openSubsonicAuth(url: fullUrl, username: user, secret: pass)
+        }
+        Task {
+            do {
+                _ = try await model.core.testServer(config: config, auth: auth)
+                if existing == nil {
+                    model.core.addServer(config: config, auth: auth)
+                } else {
+                    model.core.updateServer(config: config, auth: pass.isEmpty ? nil : auth)
+                }
+                Task { try? await model.core.syncLibraries(serverId: config.id) }
+                model.showToast(existing == nil ? "Added \(displayName)" : "Updated \(displayName)")
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            busy = false
+        }
     }
 }
 

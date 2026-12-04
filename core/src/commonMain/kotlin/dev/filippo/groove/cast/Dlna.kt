@@ -1,6 +1,7 @@
 package dev.filippo.groove.cast
 
 import dev.filippo.groove.player.EngineItem
+import dev.filippo.groove.provider.CanonicalId
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -155,8 +156,13 @@ internal fun parseUpnpTime(value: String?): Long? {
     return (h * 3600 + m * 60) * 1000 + (sec * 1000).toLong()
 }
 
-/** The Subsonic song id in a stream URL. */
-internal fun songIdOf(url: String?): String? = url?.let { Regex("[?&]id=([^&]+)|/song/([^./?]+)").find(unescapeXml(it))?.groupValues?.drop(1)?.firstOrNull { g -> g.isNotEmpty() } }
+/** The song id in a stream or relay URL. */
+internal fun songIdOf(url: String?): String? = url?.let {
+    Regex("[?&]id=([^&]+)|/song/([^./?]+)").find(unescapeXml(it))?.let { m ->
+        m.groupValues[1].takeIf { g -> g.isNotEmpty() }
+            ?: m.groupValues[2].takeIf { g -> g.isNotEmpty() }?.let(StreamRelay::decodeRelayId)
+    }
+}
 
 private fun mimeFor(suffix: String?) = when (suffix?.lowercase()) {
     "flac" -> "audio/flac"
@@ -181,7 +187,7 @@ internal fun didl(item: EngineItem, url: String = item.url): String = buildStrin
     append("<dc:title>${escapeXml(item.title)}</dc:title>")
     item.artist?.let { append("<upnp:artist>${escapeXml(it)}</upnp:artist><dc:creator>${escapeXml(it)}</dc:creator>") }
     item.album?.let { append("<upnp:album>${escapeXml(it)}</upnp:album>") }
-    StreamRelay.coverUrlBeside(url, item.coverArt)?.let { append("<upnp:albumArtURI>${escapeXml(it)}</upnp:albumArtURI>") }
+    StreamRelay.coverUrlBeside(url, item.coverArt, CanonicalId.parse(item.id)?.serverId)?.let { append("<upnp:albumArtURI>${escapeXml(it)}</upnp:albumArtURI>") }
     append("<upnp:class>object.item.audioItem.musicTrack</upnp:class>")
     val duration = item.durationMs.takeIf { it > 0 }?.let { " duration=\"${upnpTime(it)}.000\"" }.orEmpty()
     append("<res protocolInfo=\"${protocolInfo(item.suffix)}\"$duration>${escapeXml(url)}</res>")

@@ -209,7 +209,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
 
     fun addToPlaylist(playlistId: String, name: String, songs: List<Song>) {
         core.scope.launch {
-            runCatching { core.client.value?.addToPlaylist(playlistId, songs.map { it.id }) }
+            runCatching { core.addToPlaylist(playlistId, songs) }
                 .onSuccess { showMessage("Added ${tracks(songs.size)} to $name"); libraryVersion++ }
                 .onFailure { showMessage(it.message ?: "Couldn't add to $name") }
         }
@@ -217,7 +217,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
 
     fun makePlaylist(name: String, songs: List<Song>) {
         core.scope.launch {
-            runCatching { core.client.value?.makePlaylist(name, songs.map { it.id }) }
+            runCatching { core.makePlaylist(name, songs) }
                 .onSuccess { showMessage("Created $name with ${tracks(songs.size)}"); libraryVersion++ }
                 .onFailure { showMessage(it.message ?: "Couldn't create $name") }
         }
@@ -225,7 +225,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
 
     fun removeFromPlaylist(playlistId: String, name: String, index: Int) {
         core.scope.launch {
-            runCatching { core.client.value?.removeFromPlaylist(playlistId, listOf(index)) }
+            runCatching { core.removeFromPlaylist(playlistId, listOf(index)) }
                 .onSuccess { showMessage("Removed from $name"); libraryVersion++ }
                 .onFailure { showMessage(it.message ?: "Couldn't remove from $name") }
         }
@@ -233,7 +233,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
 
     fun setPlaylistSongs(playlistId: String, name: String, songs: List<Song>) {
         core.scope.launch {
-            runCatching { core.client.value?.setPlaylistSongs(playlistId, songs.map { it.id }) }
+            runCatching { core.setPlaylistSongs(playlistId, songs) }
                 .onSuccess { showMessage("Saved the order of $name"); libraryVersion++ }
                 .onFailure { showMessage(it.message ?: "Couldn't reorder $name") }
         }
@@ -417,7 +417,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     fun setRating(id: String, server: Int?, value: Int) {
         val new = if (rating(id, server) == value) 0 else value
         ratings[id] = new
-        core.scope.launch { runCatching { core.client.value?.setRating(id, new) } }
+        core.scope.launch { runCatching { core.setRating(id, new) } }
     }
 
     fun isStarred(song: Song): Boolean = stars[song.id] ?: (song.starred != null)
@@ -425,13 +425,12 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     fun toggleStar(song: Song) {
         val new = !isStarred(song)
         stars[song.id] = new
-        core.scope.launch { runCatching { core.client.value?.setStarred(song.id, new) } }
+        core.scope.launch { runCatching { core.setStarred(song.id, new) } }
     }
 
     fun playAlbum(id: String) {
         core.scope.launch {
-            val client = core.client.value ?: return@launch
-            runCatching { client.album(id).song }.onSuccess { if (it.isNotEmpty()) core.playSongs(it) }
+            runCatching { core.loadAlbum(id)?.song.orEmpty() }.onSuccess { if (it.isNotEmpty()) core.playSongs(it) }
         }
     }
 

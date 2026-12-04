@@ -99,6 +99,7 @@ struct Sidebar: View {
 
 /// "Your playlists" rows: hold one, then drag it to a new place. Rows only move visually until it's dropped.
 private struct SidebarPlaylists: View {
+    @Environment(AppModel.self) private var model
     let playlists: [Playlist]
     let selection: SidebarItem
     let compact: Bool
@@ -133,7 +134,7 @@ private struct SidebarPlaylists: View {
         let rows = ordered
         VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { i, p in
-                SidebarRow(title: p.name, coverArt: p.coverArt, selected: selection == .playlist(p.id), compact: compact,
+                SidebarRow(title: p.name, coverArt: p.coverArt, serverId: model.serverId(of: p.id), selected: selection == .playlist(p.id), compact: compact,
                            frozen: held != nil, hoverChanged: hoverChanged) {
                     if holding { holding = false; reordering(false) }
                     if !suppressTap { select(.playlist(p.id)) }
@@ -259,6 +260,7 @@ private struct SidebarRow: View {
     let title: String
     var icon: String? = nil
     var coverArt: String? = nil
+    var serverId: String? = nil
     let selected: Bool
     let compact: Bool
     /// While playlists are being reordered: no hover growth, so every row keeps its height.
@@ -283,7 +285,7 @@ private struct SidebarRow: View {
                             .font(.system(size: 13, weight: .medium))
                             .frame(width: glyphWidth)
                     } else {
-                        CoverView(coverArt: coverArt, size: 120, corner: 5).frame(width: glyphWidth)
+                        CoverView(coverArt: coverArt, size: 120, corner: 5, serverId: serverId).frame(width: glyphWidth)
                     }
                 }
                 .scaleEffect(grow ? 1.5 : 1)

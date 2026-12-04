@@ -154,7 +154,8 @@ private fun LazyListScope.offlineShelves(saved: List<DownloadedCollection>, rece
 @Composable
 private fun ContinueCard(song: Song, label: String, action: String, modifier: Modifier = Modifier, onAction: () -> Unit) {
     val app = LocalApp.current
-    val p = rememberCoverPalette(song.coverArt) ?: Palette.Fallback
+    val sid = app.core.serverIdOf(song.id)
+    val p = rememberCoverPalette(song.coverArt, sid) ?: Palette.Fallback
     Row(
         modifier
             .fillMaxWidth()
@@ -165,7 +166,7 @@ private fun ContinueCard(song: Song, label: String, action: String, modifier: Mo
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Cover(song.coverArt, Modifier.size(56.dp), size = 160, corner = 8.dp)
+        Cover(song.coverArt, Modifier.size(56.dp), size = 160, corner = 8.dp, serverId = sid)
         Column(Modifier.weight(1f)) {
             Kicker(label, color = p.accent)
             Text(song.title, Modifier.padding(top = 4.dp), style = body(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -178,7 +179,8 @@ private fun ContinueCard(song: Song, label: String, action: String, modifier: Mo
 @Composable
 private fun FeaturedAlbum(album: Album) {
     val app = LocalApp.current
-    val p = rememberCoverPalette(album.coverArt) ?: Palette.Fallback
+    val sid = app.core.serverIdOf(album.id)
+    val p = rememberCoverPalette(album.coverArt, sid) ?: Palette.Fallback
     val style = app.prefs.featuredStyle
     val coverSize = when (style) {
         FeaturedStyle.Compact -> 60.dp
@@ -211,7 +213,7 @@ private fun FeaturedAlbum(album: Album) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (style == FeaturedStyle.Compact) 12.dp else 16.dp),
     ) {
-        Cover(album.coverArt, Modifier.size(coverSize).shadow(12.dp, RoundedCornerShape(10.dp)), corner = 10.dp)
+        Cover(album.coverArt, Modifier.size(coverSize).shadow(12.dp, RoundedCornerShape(10.dp)), corner = 10.dp, serverId = sid)
         Column(Modifier.weight(1f)) {
             Kicker("Just added", color = p.accent)
             Text(album.name, Modifier.padding(top = if (style == FeaturedStyle.Compact) 4.dp else 6.dp), style = display(titleSize, FontWeight.Black), maxLines = 2, overflow = TextOverflow.Ellipsis)

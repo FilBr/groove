@@ -10,13 +10,15 @@ import coil3.toBitmap
 import dev.filippo.groove.GrooveCore
 
 /** Loads a cover inside the app, so the server's signed link never reaches the system. */
-suspend fun loadSessionCover(context: Context, core: GrooveCore, coverArt: String, size: Int): Bitmap? {
+suspend fun loadSessionCover(context: Context, core: GrooveCore, coverArt: String, size: Int, serverId: String? = null): Bitmap? {
+    val sid = serverId ?: core.serverIdOf(coverArt)
     val client = core.client.value
-    val src = core.downloads.coverPath(coverArt) ?: client?.coverUrl(coverArt, size) ?: return null
-    val key = "cover:$coverArt:$size"
+    val src = core.downloads.coverPath(coverArt, sid) ?: core.coverUrl(coverArt, size, sid) ?: client?.coverUrl(coverArt, size) ?: return null
+    val key = "cover:${core.coverCacheKey(coverArt, sid)}:$size"
+    val headers = core.coverAuthHeaders(coverArt, sid).ifEmpty { client?.credentials?.headers.orEmpty() }
     val request = ImageRequest.Builder(context)
         .data(src)
-        .withHeaders(client?.credentials?.headers.orEmpty())
+        .withHeaders(headers)
         .memoryCacheKey(key)
         .diskCacheKey(key)
         .allowHardware(false)

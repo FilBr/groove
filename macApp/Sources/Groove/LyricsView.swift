@@ -22,7 +22,7 @@ struct LyricsView: View {
         let p = model.palette
         ZStack {
             if let song = model.current {
-                CoverView(coverArt: song.coverArt, size: 300, corner: 0)
+                CoverView(coverArt: song.coverArt, size: 300, corner: 0, serverId: model.serverId(of: song.id))
                     .scaleEffect(1.6)
                     .blur(radius: 90)
                     .opacity(0.25)
@@ -97,7 +97,7 @@ private struct SongColumn: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            CoverView(coverArt: song.coverArt, size: 600, corner: 14)
+            CoverView(coverArt: song.coverArt, size: 600, corner: 14, serverId: model.serverId(of: song.id))
                 .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
             Kicker(text: model.playingOn.map { "Playing on \($0)" } ?? "Now playing")
                 .foregroundStyle(.tint)

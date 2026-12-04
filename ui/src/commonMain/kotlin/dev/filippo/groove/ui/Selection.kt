@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -78,7 +79,13 @@ fun PlaylistPicker() {
     val app = LocalApp.current
     val songs = app.playlistTarget ?: return
     val client = LocalClient.current
-    val playlists by load(client, app.libraryVersion, cached = { client.cachedPlaylists() }) { client.playlists() }
+    val servers by app.core.servers.collectAsState()
+    val sourceFilter by app.core.sourceFilter.collectAsState()
+    val libRev by app.core.library.revision.collectAsState()
+    val unified = remember(servers, sourceFilter, libRev) { app.core.useUnifiedLibrary() }
+    val playlists by load(client, app.libraryVersion, unified, libRev, sourceFilter, cached = {
+        if (unified) app.core.libraryPlaylists(sourceFilter) else client.cachedPlaylists()
+    }) { if (unified) app.core.libraryPlaylists(sourceFilter) else client.playlists() }
     val name = remember { TextFieldState() }
     fun done() {
         app.playlistTarget = null
@@ -107,7 +114,7 @@ fun PlaylistPicker() {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Cover(p.coverArt, Modifier.size(44.dp), size = 120, corner = 6.dp)
+                            Cover(p.coverArt, Modifier.size(44.dp), size = 120, corner = 6.dp, serverId = app.core.serverIdOf(p.id))
                             Column(Modifier.weight(1f)) {
                                 Text(p.name, style = body(15.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${p.songCount} tracks", style = body(12.sp, color = Ink.secondary))
@@ -147,7 +154,9 @@ fun ArtistPicker() {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Cover("ar-${artist.id}", Modifier.size(44.dp), size = 120, corner = 22.dp)
+                    val artistSid = app.core.serverIdOf(artist.id)
+                    val remoteArtistId = app.core.resolve(artist.id)?.remoteId ?: artist.id
+                    Cover("ar-$remoteArtistId", Modifier.size(44.dp), size = 120, corner = 22.dp, serverId = artistSid)
                     Text(artist.name, Modifier.weight(1f), style = body(16.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }

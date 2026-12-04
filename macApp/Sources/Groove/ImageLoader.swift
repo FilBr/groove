@@ -56,12 +56,12 @@ actor ImageLoader {
     }
 
     /// Warms the cover cache ahead of scrolling, a few requests at a time.
-    nonisolated func prefetch(_ covers: [(key: String, url: URL)], headers: [String: String]) async {
+    nonisolated func prefetch(_ covers: [(key: String, url: URL, headers: [String: String])]) async {
         await withTaskGroup(of: Void.self) { group in
             for (i, cover) in covers.enumerated() {
                 if Task.isCancelled { break }
                 if i >= 6 { await group.next() }
-                group.addTask { _ = await self.image(cover.url, headers: headers, key: cover.key) }
+                group.addTask { _ = await self.image(cover.url, headers: cover.headers, key: cover.key) }
             }
         }
     }
@@ -102,6 +102,7 @@ struct CoverView: View {
     var corner: CGFloat = 6
     /** Direct image URL for artwork outside Navidrome. */
     var url: URL? = nil
+    var serverId: String? = nil
     @State private var image: CGImage?
     @State private var missing = false
 
@@ -109,7 +110,10 @@ struct CoverView: View {
     private var libraryCover: String? { url.flatMap { model.soulSync?.discovery.coverArtOf(url: $0.absoluteString) } }
     private var direct: URL? { libraryCover == nil ? url : nil }
     private var cover: String? { coverArt ?? libraryCover }
-    private var key: String? { direct?.absoluteString ?? cover.map { "\($0)@\(size)" } }
+    private var resolvedServerId: String? { serverId ?? cover.flatMap { model.serverId(of: $0) } }
+    private var key: String? {
+        direct?.absoluteString ?? cover.map { "\(model.coverCacheKey($0, serverId: resolvedServerId))@\(size)" }
+    }
 
     var body: some View {
         // Memory-cached covers show on the first frame, with no second pass once the task runs.
@@ -133,11 +137,14 @@ struct CoverView: View {
             }
             let direct = self.direct
             let cover = self.cover
-            let headers = direct.map { model.soulSync?.discovery.imageHeaders(url: $0.absoluteString) ?? [:] } ?? model.imageHeaders
+            let sid = self.resolvedServerId
+            let headers = direct.map { model.soulSync?.discovery.imageHeaders(url: $0.absoluteString) ?? [:] }
+                ?? model.coverHeaders(coverArt: cover, serverId: sid)
             let diskKey = direct.map { model.soulSync?.discovery.imageKey(url: $0.absoluteString) ?? $0.absoluteString }
+                ?? cover.map { "cover:\(model.coverCacheKey($0, serverId: sid)):\(size)" }
             // Downloads keep their covers on disk so they show offline.
-            let saved = direct == nil ? model.core.downloads.coverPath(coverArt: cover).map { URL(fileURLWithPath: $0) } : nil
-            guard let url = direct ?? saved ?? model.coverURL(cover, size: size) else { image = nil; missing = true; return }
+            let saved = direct == nil ? model.core.downloads.coverPath(coverArt: cover, serverId: sid).map { URL(fileURLWithPath: $0) } : nil
+            guard let url = direct ?? saved ?? model.coverURL(cover, size: size, serverId: sid) else { image = nil; missing = true; return }
             image = nil
             missing = false
             let started = Date()
