@@ -667,7 +667,7 @@ fun DeviceList(onDismiss: () -> Unit) {
         devices.sortedByDescending { it.id == app.core.deviceId }.forEach { d ->
             val self = d.id == app.core.deviceId
             val isActive = casting == null && (d.id == active || (active == null && self))
-            val kind = when (d.platform) { "android" -> "Android"; "macos" -> "Mac"; "windows" -> "Windows"; else -> "Computer" }
+            val kind = when (d.platform) { "android" -> "Android"; "macos" -> "Mac"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "Computer" }
             val status = when {
                 self && isActive && localPlaying -> "Playing"
                 self -> d.name

@@ -12,6 +12,7 @@ activity = "1.13.0"
 coil = "3.6.3"
 haze = "2.1.0"
 jna = "5.16.0"
+dbusJava = "5.2.2"
 slf4j = "2.0.17"
 cryptography = "0.6.0"
 
@@ -56,6 +57,8 @@ media3-session = { module = "androidx.media3:media3-session", version.ref = "med
 
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
+dbus-java-core = { module = "com.github.hypfvieh:dbus-java-core", version.ref = "dbusJava" }
+dbus-java-transport-junixsocket = { module = "com.github.hypfvieh:dbus-java-transport-junixsocket", version.ref = "dbusJava" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 androidx-test-runner = { module = "androidx.test:runner", version = "1.7.0" }

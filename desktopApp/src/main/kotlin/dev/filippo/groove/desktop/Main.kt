@@ -4,9 +4,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -14,13 +15,14 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import dev.filippo.groove.GrooveCore
+import dev.filippo.groove.desktop.linux.LinuxTray
+import dev.filippo.groove.desktop.linux.MprisService
 import dev.filippo.groove.subsonic.redact
 import dev.filippo.groove.ui.App
 import dev.filippo.groove.ui.AppState
@@ -29,8 +31,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import java.net.InetAddress
 import org.jetbrains.skia.Image
+import java.net.InetAddress
 
 @Volatile private var mainWindow: java.awt.Frame? = null
 private val windowShown = mutableStateOf(true)
@@ -47,37 +49,64 @@ private fun showWindow() = javax.swing.SwingUtilities.invokeLater {
     w.requestFocus()
 }
 
+private fun hideWindow() = javax.swing.SwingUtilities.invokeLater {
+    windowShown.value = false
+}
+
 @Volatile private var quitApp: (() -> Unit)? = null
 
 fun main(args: Array<String>) {
-    // `Groove.exe --quit` (used by the installer) closes the running copy, saving the session.
-    if (!SingleInstance.claim("--quit" in args, ::showWindow) { javax.swing.SwingUtilities.invokeLater { quitApp?.invoke() } }) return
-    val os = System.getProperty("os.name").lowercase()
-    val platform = when {
-        "mac" in os -> "macos"
-        "win" in os -> "windows"
-        else -> "linux"
-    }
+    val os = DesktopOs.detect()
+    val platform = os.platformName
+    val paths = DesktopPaths.current
+    // `Groove --quit` (used by the installer) closes the running copy, saving the session.
+    if (!SingleInstance.claim("--quit" in args, ::showWindow, { javax.swing.SwingUtilities.invokeLater { quitApp?.invoke() } }, paths.runtimeDir)) return
     val hostName = runCatching { InetAddress.getLocalHost().hostName.substringBefore('.') }.getOrDefault(platform)
     val engine = MpvEngine()
     val core = GrooveCore(
-        store = PropertiesStore(),
+        store = PropertiesStore(paths.settingsFile),
         engine = engine,
         platform = platform,
         defaultDeviceName = hostName,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
-        cache = dev.filippo.groove.platform.FileCache(java.io.File(System.getProperty("user.home"), ".groove/cache/api")),
+        cache = dev.filippo.groove.platform.FileCache(paths.apiCacheDir),
     )
-    core.downloads.enable(java.io.File(System.getProperty("user.home"), ".groove/downloads").path)
+    core.downloads.enable(paths.downloadsDir.path)
     core.resumeLastSession()
     watchWifi(core, platform)
     val app = AppState(core, System.getProperty("groove.version") ?: "dev")
-    app.setVolume = engine::setVolume
+    var mpris: MprisService? = null
+    app.setVolume = { level ->
+        engine.setVolume(level)
+        mpris?.updateVolume()
+    }
     app.setReplayGain = { engine.setReplayGain(it.mpvValue) }
     engine.setReplayGain(core.replayGain.value.mpvValue)
     app.restoreVolume()
-    val mac = platform == "macos"
+    val mac = os == DesktopOs.MACOS
     app.searchShortcut = if (mac) "⌘F" else "Ctrl+F"
+    if (os == DesktopOs.LINUX) {
+        mpris = MprisService.start(
+            core = core,
+            coverCacheDir = paths.coverCacheDir,
+            getVolume = { app.volume },
+            onSetVolume = { level -> javax.swing.SwingUtilities.invokeLater { app.changeVolume(level) } },
+            onRaise = ::showWindow,
+            onQuit = { javax.swing.SwingUtilities.invokeLater { quitApp?.invoke() } },
+        )
+    }
+    val linuxTray: LinuxTray? = if (os == DesktopOs.LINUX) {
+        LinuxTray.start(
+            core = core,
+            windowVisible = windowShown.value,
+            onToggleWindow = {
+                javax.swing.SwingUtilities.invokeLater {
+                    if (windowShown.value) hideWindow() else showWindow()
+                }
+            },
+            onQuit = { javax.swing.SwingUtilities.invokeLater { quitApp?.invoke() } },
+        )
+    } else null
     // Sign in with a setup code from the command line (for running the desktop build on the Mac).
     System.getenv("GROOVE_JOIN")?.let { code ->
         CoroutineScope(Dispatchers.Default).launch { runCatching { core.setUpFromDevice(code) }.onFailure { println("GROOVE_JOIN failed: ${redact(it.message)}") } }
@@ -86,15 +115,19 @@ fun main(args: Array<String>) {
     application {
         fun quit() {
             GrooveTray.remove()
+            linuxTray?.close()
+            mpris?.close()
             runBlocking { runCatching { core.saveSession() } }
             engine.release()
             exitApplication()
         }
-        // On Windows the close button keeps Groove playing in the tray; Quit is in the tray menu.
+        // Keep Groove playing in the tray on Windows, and on Linux when a StatusNotifierHost is registered.
         quitApp = ::quit
-        val toTray = platform == "windows" && GrooveTray.supported
+        val windowsTray = os == DesktopOs.WINDOWS && GrooveTray.supported
+        val toTray = windowsTray || linuxTray != null
         var trayMenuAt by remember { mutableStateOf<java.awt.Point?>(null) }
-        if (toTray) LaunchedEffect(Unit) { GrooveTray.install(::showWindow) { trayMenuAt = it } }
+        if (windowsTray) LaunchedEffect(Unit) { GrooveTray.install(::showWindow) { trayMenuAt = it } }
+        LaunchedEffect(windowShown.value) { linuxTray?.setWindowVisible(windowShown.value) }
         trayMenuAt?.let { at ->
             key(at) {
                 TrayMenuWindow(app, at, onShow = { trayMenuAt = null; showWindow() }, onQuit = { trayMenuAt = null; quit() }) { trayMenuAt = null }
