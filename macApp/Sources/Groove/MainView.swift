@@ -1,4 +1,4 @@
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 /// Where the main window is: a sidebar section, search results, and the pages opened on top.

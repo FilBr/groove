@@ -1,4 +1,4 @@
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 /// Where setup is: one of the core's steps, then the summary.
@@ -210,7 +210,7 @@ private struct HomeStep: View {
             Footer("Your server's address on the home network, e.g. http://192.168.1.10:4533.")
         }
         .onAppear {
-            model.wifi.requestAccess()
+            model.wifiProvider?.requestAccess()
             model.readWifi()
         }
     }

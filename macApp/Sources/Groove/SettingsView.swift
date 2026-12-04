@@ -1,4 +1,4 @@
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 /// Every Settings page in order, matching settings-spec.json across macOS, Android and Windows.
@@ -140,8 +140,6 @@ private struct AccountRow: View {
         return model.usingLocal ? "Connected at home" : "Connected via public address"
     }
 }
-
-func serverHost(_ url: String) -> String { URL(string: url)?.host ?? url }
 
 // MARK: - 1. Account (includes About Groove)
 

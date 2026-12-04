@@ -2,26 +2,31 @@ import AVFoundation
 import GrooveCore
 
 /// Plays the queue with AVPlayer; reports state back to the Kotlin core.
-final class AVEngine: NSObject, AudioEngine {
+public final class AVEngine: NSObject, AudioEngine {
     private let player = AVPlayer()
     private var items: [EngineItem] = []
     private var index: Int32 = -1
     private var repeatMode: Int32 = 0
     private var listener: EngineListener?
-    private var buffering = false
     /// Reported as the position until AVPlayer finishes seeking, so a pending seek never reads as 0.
     private var pendingSeekMs: Int64?
     private let headers: () -> [String: String]
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
     private var readyObservation: NSKeyValueObservation?
-    /** Play was requested while a start position waits for the item to load. */
+    /// Play was requested while a start position waits for the item to load.
     private var playAfterSeek = false
     private var endObservers: [NSObjectProtocol] = []
+    #if os(iOS)
+    private var resumeAfterInterruption = false
+    #endif
 
-    init(headers: @escaping () -> [String: String]) {
+    public init(headers: @escaping () -> [String: String]) {
         self.headers = headers
         super.init()
+        #if os(iOS)
+        configureAudioSession()
+        #endif
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { [weak self] time in
             guard let self else { return }
             // Safety net in case an item still never posts didPlayToEnd and the clock runs on in silence.
@@ -45,23 +50,66 @@ final class AVEngine: NSObject, AudioEngine {
         }
     }
 
-    var volume: Float {
+    #if os(iOS)
+    private func configureAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default)
+        let center = NotificationCenter.default
+        endObservers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
+            guard let self,
+                  let typeRaw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+            switch type {
+            case .began:
+                self.resumeAfterInterruption = self.player.timeControlStatus != .paused || self.playAfterSeek
+                self.pause()
+            case .ended:
+                let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
+                if self.resumeAfterInterruption && options.contains(.shouldResume) {
+                    self.resumeAfterInterruption = false
+                    self.play()
+                }
+            @unknown default:
+                break
+            }
+        })
+        endObservers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] note in
+            guard let self,
+                  let reasonRaw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw),
+                  reason == .oldDeviceUnavailable else { return }
+            self.pause()
+        })
+    }
+
+    private func activateAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default)
+        try? session.setActive(true)
+    }
+    #endif
+
+    public var volume: Float {
         get { player.volume }
         set { player.volume = newValue }
     }
 
-    func setListener(listener: EngineListener) {
+    public func setListener(listener: EngineListener) {
         self.listener = listener
         report()
     }
 
-    func setQueue(items: [EngineItem], startIndex: Int32, startPositionMs: Int64, playWhenReady: Bool) {
+    public func setQueue(items: [EngineItem], startIndex: Int32, startPositionMs: Int64, playWhenReady: Bool) {
         self.items = items
         start(startIndex, positionMs: startPositionMs, play: playWhenReady)
     }
 
-    func play() {
+    public func play() {
         guard index >= 0 else { return }
+        #if os(iOS)
+        activateAudioSession()
+        #endif
         if readyObservation != nil {
             playAfterSeek = true
         } else if player.currentItem == nil || atEnd {
@@ -72,18 +120,18 @@ final class AVEngine: NSObject, AudioEngine {
         report()
     }
 
-    func pause() {
+    public func pause() {
         playAfterSeek = false
         player.pause()
         report()
     }
 
-    func seekTo(positionMs: Int64) {
+    public func seekTo(positionMs: Int64) {
         if readyObservation != nil { pendingSeekMs = positionMs } else { seek(positionMs) }
         report()
     }
 
-    func addItems(items new: [EngineItem]) {
+    public func addItems(items new: [EngineItem]) {
         let stoppedAtEnd = Int(index) == items.count - 1 && player.timeControlStatus == .paused && atEnd
         items += new
         if stoppedAtEnd { start(index + 1, positionMs: 0, play: true) }
@@ -91,12 +139,15 @@ final class AVEngine: NSObject, AudioEngine {
 
     private func seek(_ ms: Int64) {
         pendingSeekMs = ms
-        player.seek(to: CMTime(value: ms, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+        player.seek(to: CMTime(value: ms, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self, self.pendingSeekMs == ms else { return }
                 self.pendingSeekMs = nil
                 if self.playAfterSeek {
                     self.playAfterSeek = false
+                    #if os(iOS)
+                    self.activateAudioSession()
+                    #endif
                     self.player.play()
                 }
                 self.report()
@@ -104,21 +155,21 @@ final class AVEngine: NSObject, AudioEngine {
         }
     }
 
-    func replaceQueue(items new: [EngineItem], index newIndex: Int32) {
+    public func replaceQueue(items new: [EngineItem], index newIndex: Int32) {
         items = new
         index = newIndex
         report()
     }
 
-    func setRepeat(mode: Int32) {
+    public func setRepeat(mode: Int32) {
         repeatMode = mode
     }
 
-    func skipTo(index: Int32) {
+    public func skipTo(index: Int32) {
         start(index, positionMs: 0, play: true)
     }
 
-    /** The longer of the item's own duration and the server's, so the end is still known if one is missing. */
+    /// The longer of the item's own duration and the server's, so the end is still known if one is missing.
     private var knownDurationMs: Int64? {
         let server = items.indices.contains(Int(index)) ? items[Int(index)].durationMs : 0
         let own = player.currentItem.map { $0.duration.isNumeric ? Int64($0.duration.seconds * 1000) : 0 } ?? 0
@@ -145,7 +196,14 @@ final class AVEngine: NSObject, AudioEngine {
         pendingSeekMs = nil
         playAfterSeek = false
         guard positionMs > 0 else {
-            if play { player.play() } else { player.pause() }
+            if play {
+                #if os(iOS)
+                activateAudioSession()
+                #endif
+                player.play()
+            } else {
+                player.pause()
+            }
             report()
             return
         }

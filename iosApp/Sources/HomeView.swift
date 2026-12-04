@@ -1,0 +1,493 @@
+import GrooveKit
+import SwiftUI
+
+struct IOSHomeView: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(UIKey.homeSections) private var storedSections: String?
+    let client: SubsonicClient
+
+    @State private var newest: [Album] = []
+    @State private var recent: [Album] = []
+    @State private var frequent: [Album] = []
+    @State private var random: [Album] = []
+    @State private var discoverPage: DiscoverPage?
+    @State private var loading = true
+
+    private var visibleSections: [HomeSection] { HomeSection.visible(storedSections) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                if model.offline {
+                    OfflineBanner()
+                }
+                if let elsewhere = model.elsewhere {
+                    ElsewhereBanner(elsewhere: elsewhere)
+                }
+
+                if model.offline {
+                    offlineHomeContent
+                } else {
+                    onlineHomeContent
+                }
+            }
+            .padding(.horizontal, Metrics.pagePadding)
+            .padding(.top, 8)
+            .padding(.bottom, 96)
+        }
+        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
+        .navigationTitle("Home")
+        .refreshable { await load(force: true) }
+        .task(id: "\(model.libraryVersion):\(model.offline):\(model.sourceFilterKey)") {
+            await load(force: false)
+        }
+    }
+
+    @ViewBuilder
+    private var offlineHomeContent: some View {
+        let albums = model.core.downloads.albums()
+        let playlists = model.core.downloads.playlists()
+        let cached = model.core.downloads.cachedSongs()
+
+        if !albums.isEmpty {
+            AlbumShelf(title: "Downloaded Albums", albums: albums, style: .tiles, route: nil)
+        }
+        if !playlists.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Downloaded Playlists").font(.display(22))
+                ForEach(playlists, id: \.id) { playlist in
+                    NavigationLink(value: IOSRoute.playlist(playlist.id)) {
+                        PlaylistRowCard(playlist: playlist)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        if !cached.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Recently Cached").font(.display(22))
+                    Spacer()
+                    Button("Shuffle") { model.play(cached, shuffle: true) }
+                        .font(.subheadline.weight(.semibold))
+                }
+                ForEach(Array(cached.prefix(15).enumerated()), id: \.element.id) { idx, song in
+                    IOSSongRow(song: song, context: cached, index: idx)
+                }
+            }
+        }
+        if albums.isEmpty && playlists.isEmpty && cached.isEmpty {
+            ContentUnavailableView(
+                "No Offline Music",
+                systemImage: "arrow.down.circle",
+                description: Text("Download albums or playlists while online to listen without a connection.")
+            )
+            .padding(.top, 40)
+        }
+    }
+
+    @ViewBuilder
+    private var onlineHomeContent: some View {
+        let appearance = Appearance.shared
+        ForEach(visibleSections) { section in
+            switch section {
+            case .featured:
+                if let hero = newest.first {
+                    FeaturedHeroCard(album: hero, style: appearance.featuredStyle)
+                }
+            case .newest:
+                if !newest.isEmpty {
+                    AlbumShelf(
+                        title: section.title,
+                        albums: Array(newest.dropFirst()),
+                        style: appearance.shelfStyle(for: section),
+                        route: .shelf(type: "newest", title: section.title)
+                    )
+                }
+            case .recent:
+                if !recent.isEmpty {
+                    AlbumShelf(
+                        title: section.title,
+                        albums: recent,
+                        style: appearance.shelfStyle(for: section),
+                        route: .shelf(type: "recent", title: section.title)
+                    )
+                }
+            case .made:
+                if model.discoverShown, let mixes = discoverPage?.made, !mixes.isEmpty {
+                    DiscoverMixShelf(title: section.title, mixes: mixes)
+                }
+            case .releases:
+                if model.discoverShown, let fresh = discoverPage?.fresh, !fresh.isEmpty {
+                    DiscoverMixShelf(title: section.title, mixes: fresh)
+                }
+            case .frequent:
+                if !frequent.isEmpty {
+                    AlbumShelf(
+                        title: section.title,
+                        albums: frequent,
+                        style: appearance.shelfStyle(for: section),
+                        route: .shelf(type: "frequent", title: section.title)
+                    )
+                }
+            case .random:
+                if !random.isEmpty {
+                    AlbumShelf(
+                        title: section.title,
+                        albums: random,
+                        style: appearance.shelfStyle(for: section),
+                        route: .shelf(type: "random", title: section.title)
+                    )
+                }
+            }
+        }
+
+        if loading && newest.isEmpty && recent.isEmpty {
+            VStack(alignment: .leading, spacing: 16) {
+                SkeletonBlock(height: 180, corner: 18)
+                SkeletonBlock(width: 160, height: 24)
+                HStack(spacing: 14) {
+                    SkeletonBlock(width: 140, height: 140, corner: 10)
+                    SkeletonBlock(width: 140, height: 140, corner: 10)
+                }
+            }
+            .shimmer()
+        }
+    }
+
+    private func load(force: Bool) async {
+        guard !model.offline else { loading = false; return }
+        loading = true
+        async let n = try? client.albumList(type: "newest", size: 16, offset: 0)
+        async let r = try? client.albumList(type: "recent", size: 16, offset: 0)
+        async let f = try? client.albumList(type: "frequent", size: 16, offset: 0)
+        async let rnd = try? client.albumList(type: "random", size: 16, offset: 0)
+        let (nv, rv, fv, rndv) = await (n, r, f, rnd)
+        if let nv { newest = nv }
+        if let rv { recent = rv }
+        if let fv { frequent = fv }
+        if let rndv { random = rndv }
+        if model.discoverShown, let ss = model.soulSync {
+            discoverPage = try? await ss.discovery.page(refresh: force)
+        }
+        loading = false
+    }
+}
+
+private struct OfflineBanner: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "icloud.slash")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.offlineOnly ? "Offline Mode" : "Offline")
+                    .font(.subheadline.weight(.semibold))
+                Text("Showing downloaded and cached music.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if model.offlineOnly {
+                Button("Go Online") { model.core.setOfflineOnly(on: false) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+        .padding(14)
+        .glassCard(radius: 16)
+    }
+}
+
+private struct ElsewhereBanner: View {
+    @Environment(AppModel.self) private var model
+    let elsewhere: Elsewhere
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "hifispeaker.fill")
+                .font(.title3)
+                .foregroundStyle(model.palette.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Playing on \(elsewhere.app ?? "another device")")
+                    .font(.subheadline.weight(.semibold))
+                Text(elsewhere.song.title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button("Continue Here") { model.core.continueHere() }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+        }
+        .padding(14)
+        .glassCard(radius: 16)
+    }
+}
+
+private struct FeaturedHeroCard: View {
+    @Environment(AppModel.self) private var model
+    let album: Album
+    let style: FeaturedStyle
+
+    var body: some View {
+        NavigationLink(value: IOSRoute.album(album.id)) {
+            Group {
+                if style == .poster {
+                    VStack(alignment: .leading, spacing: 14) {
+                        CoverView(coverArt: album.coverArt, size: 600, corner: 14, serverId: model.serverId(of: album.id))
+                            .frame(maxWidth: 320)
+                        heroMeta
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    HStack(spacing: 16) {
+                        CoverView(coverArt: album.coverArt, size: 400, corner: 12, serverId: model.serverId(of: album.id))
+                            .frame(width: style == .compact ? 76 : 112, height: style == .compact ? 76 : 112)
+                        heroMeta
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            .padding(16)
+            .glassCard(radius: 20)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var heroMeta: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Kicker("Just Added")
+                .foregroundStyle(model.palette.accentColor)
+            Text(album.name)
+                .font(.display(style == .compact ? 18 : 22))
+                .lineLimit(2)
+            if let artist = album.artist {
+                Text(artist)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            HStack(spacing: 10) {
+                AccentButton(title: "Play", icon: "play.fill") {
+                    model.playAlbum(album.id)
+                }
+                OutlineButton(title: "Shuffle", icon: "shuffle") {
+                    model.playAlbum(album.id, shuffle: true)
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+}
+
+struct AlbumShelf: View {
+    @Environment(AppModel.self) private var model
+    let title: String
+    let albums: [Album]
+    let style: ShelfStyle
+    let route: IOSRoute?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                if let route {
+                    NavigationLink(value: route) {
+                        HStack(spacing: 6) {
+                            Text(title).font(.display(22))
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(title).font(.display(22))
+                }
+                Spacer()
+            }
+
+            switch style {
+            case .list:
+                LazyVStack(spacing: 6) {
+                    ForEach(albums.prefix(6), id: \.id) { album in
+                        NavigationLink(value: IOSRoute.album(album.id)) {
+                            AlbumListCard(album: album)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            case .quickGrid:
+                let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+                LazyVGrid(columns: cols, spacing: 10) {
+                    ForEach(albums.prefix(6), id: \.id) { album in
+                        NavigationLink(value: IOSRoute.album(album.id)) {
+                            HStack(spacing: 10) {
+                                CoverView(coverArt: album.coverArt, size: 160, corner: 6, serverId: model.serverId(of: album.id))
+                                    .frame(width: 48, height: 48)
+                                Text(album.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(2)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(6)
+                            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            default:
+                let tileSize: CGFloat = style == .compact ? 128 : 156
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(albums, id: \.id) { album in
+                            NavigationLink(value: IOSRoute.album(album.id)) {
+                                AlbumTileCard(album: album, width: tileSize)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct DiscoverMixShelf: View {
+    let title: String
+    let mixes: [DiscoverMix]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.display(22))
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(mixes, id: \.key) { mix in
+                        NavigationLink(value: IOSRoute.discoverMix(key: mix.key, name: mix.name)) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                CoverView(
+                                    coverArt: nil,
+                                    size: 360,
+                                    corner: 12,
+                                    url: mix.covers.first.flatMap(URL.init(string:))
+                                )
+                                .frame(width: 156, height: 156)
+                                Text(mix.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                if !mix.blurb.isEmpty {
+                                    Text(mix.blurb)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                            }
+                            .frame(width: 156, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct AlbumTileCard: View {
+    @Environment(AppModel.self) private var model
+    let album: Album
+    var width: CGFloat? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            CoverView(coverArt: album.coverArt, size: 360, corner: 10, serverId: model.serverId(of: album.id))
+                .frame(width: width, height: width)
+            Text(album.name)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            if let artist = album.artist {
+                Text(artist)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(width: width, alignment: .leading)
+        .contextMenu {
+            Button("Play", systemImage: "play.fill") { model.playAlbum(album.id) }
+            Button("Shuffle", systemImage: "shuffle") { model.playAlbum(album.id, shuffle: true) }
+        }
+    }
+}
+
+struct AlbumListCard: View {
+    @Environment(AppModel.self) private var model
+    let album: Album
+
+    var body: some View {
+        HStack(spacing: 12) {
+            CoverView(coverArt: album.coverArt, size: 160, corner: 8, serverId: model.serverId(of: album.id))
+                .frame(width: 52, height: 52)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(album.name).font(.body.weight(.medium)).lineLimit(1)
+                Text(album.artist ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+    }
+}
+
+struct PlaylistRowCard: View {
+    @Environment(AppModel.self) private var model
+    let playlist: Playlist
+
+    var body: some View {
+        HStack(spacing: 12) {
+            CoverView(coverArt: playlist.coverArt, size: 160, corner: 8, serverId: model.serverId(of: playlist.id))
+                .frame(width: 52, height: 52)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(playlist.name).font(.body.weight(.medium)).lineLimit(1)
+                Text("\(playlist.songCount) songs").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+    }
+}
+
+struct IOSShelfAllView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    let client: SubsonicClient
+    let type: String
+    let title: String
+    @State private var albums: [Album] = []
+
+    var body: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 14), count: sizeClass == .regular ? 4 : 2)
+        ScrollView {
+            LazyVGrid(columns: columns, spacing: 18) {
+                ForEach(albums, id: \.id) { album in
+                    NavigationLink(value: IOSRoute.album(album.id)) {
+                        AlbumTileCard(album: album)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, Metrics.pagePadding)
+            .padding(.bottom, 96)
+        }
+        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
+        .navigationTitle(title)
+        .task {
+            albums = (try? await client.albumList(type: type, size: 60, offset: 0)) ?? []
+        }
+    }
+}

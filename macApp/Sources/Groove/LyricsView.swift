@@ -1,4 +1,4 @@
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 /// Glass surface the lyrics card grows from; shares a geometry id with the player bar's lyric preview.

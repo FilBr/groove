@@ -1,4 +1,4 @@
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 /// Full-width bar at the bottom of the window, tinted with the current cover's colours.
