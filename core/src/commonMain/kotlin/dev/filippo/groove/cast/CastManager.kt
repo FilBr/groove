@@ -88,7 +88,9 @@ class CastManager internal constructor(
     fun setVolume(percent: Int) {
         val engine = engines.cast ?: return
         val current = engine.volume.value ?: return
-        engine.setVolume(minOf(percent, current + 15).coerceIn(0, 100))
+        val clamped = minOf(percent, current + 15).coerceIn(0, 100)
+        engine.setVolume(clamped)
+        _active.value?.let { rememberSpeakerVolume(it.id, clamped) }
     }
 
     /** DLNA renderers by target id; a speaker also known to Music Assistant is listed once, under its MA id. */
@@ -115,6 +117,26 @@ class CastManager internal constructor(
     var leavingHome: LeavingHome
         get() = LeavingHome.entries.firstOrNull { it.name == store.read("castLeavingHome") } ?: LeavingHome.PAUSE_HERE
         set(value) { store.write("castLeavingHome", value.name.takeIf { value != LeavingHome.PAUSE_HERE }) }
+
+    /** When on, starting a cast restores the speaker's last volume set from Groove (never raises it above its current level without user action). */
+    var rememberVolume: Boolean
+        get() = store.read("castRememberVolume") != "0"
+        set(value) { store.write("castRememberVolume", if (value) null else "0") }
+
+    private fun speakerVolumes(): MutableMap<String, Int> = store.read("castSpeakerVolumes").orEmpty().lines()
+        .filter { '\t' in it }
+        .mapNotNull { line -> line.substringAfter('\t').toIntOrNull()?.let { line.substringBefore('\t') to it.coerceIn(0, 100) } }
+        .toMap(mutableMapOf())
+
+    private fun savedVolume(targetId: String): Int? = speakerVolumes()[targetId]
+
+    private fun rememberSpeakerVolume(targetId: String, percent: Int) {
+        val map = speakerVolumes()
+        val clamped = percent.coerceIn(0, 100)
+        if (map[targetId] == clamped) return
+        map[targetId] = clamped
+        store.write("castSpeakerVolumes", map.entries.joinToString("\n") { "${it.key}\t${it.value}" }.ifEmpty { null })
+    }
 
     init {
         listOf("maUrl", "maToken", "maProvider").forEach { if (store.read(it) != null) store.write(it, null) }
@@ -224,7 +246,7 @@ class CastManager internal constructor(
                 val engine = engineFor(target)
                 val s = player.state.value
                 engines.switchTo(engine, s.index, player.positionNow(), s.playing)
-                activate(target, engine)
+                activate(target, engine, restoreVolume = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -286,13 +308,26 @@ class CastManager internal constructor(
         return true
     }
 
-    private fun activate(target: CastTarget, engine: CastEngine) {
+    private fun activate(target: CastTarget, engine: CastEngine, restoreVolume: Boolean = false) {
         current = engine
         _active.value = target
         store.write("castActive", target.id)
         store.write("castRoute", if (engine is DlnaEngine) "dlna" else "ha")
         volumeWatch?.cancel()
-        volumeWatch = scope.launch { engine.volume.collect { _volume.value = it } }
+        val remembered = if (restoreVolume && rememberVolume) savedVolume(target.id) else null
+        var restored = false
+        volumeWatch = scope.launch {
+            engine.volume.collect { reported ->
+                _volume.value = reported
+                if (!restored && remembered != null && reported != null) {
+                    restored = true
+                    if (reported > remembered) {
+                        println("GrooveCast capping ${target.name} volume $reported -> $remembered")
+                        engine.setVolume(remembered)
+                    }
+                }
+            }
+        }
     }
 
     /** Like Spotify Connect: a speaker left playing when the app quit is controlled again on the next launch. */

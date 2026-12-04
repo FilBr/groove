@@ -173,18 +173,60 @@ struct DownloadedLibrary: View {
             VStack(alignment: .leading, spacing: 28) {
                 switch kind {
                 case .albums:
+                    let layout = Appearance.shared.libraryLayout(for: .albums)
                     let albums = downloads.albums()
-                    PageHeader(kicker: "Library · Downloaded", title: "Albums") { DownloadedToggle() }
-                    if albums.isEmpty { empty("Albums") } else { TileRows(items: albums) { AlbumTile(album: $0, hovered: $1) } }
+                    PageHeader(kicker: "Library · Downloaded", title: "Albums") {
+                        HStack(spacing: 8) {
+                            LibraryLayoutMenu(kind: .albums)
+                            DownloadedToggle()
+                        }
+                    }
+                    if albums.isEmpty {
+                        empty("Albums")
+                    } else {
+                        switch layout {
+                        case .grid: TileRows(items: albums) { AlbumTile(album: $0, hovered: $1) }
+                        case .compact: TileRows(items: albums, minWidth: 140, spacing: 18, rowSpacing: 24) { AlbumTile(album: $0, hovered: $1) }
+                        case .list: LazyVStack(spacing: 4) { ForEach(albums, id: \.id) { AlbumListRow(album: $0) } }
+                        }
+                    }
                 case .artists:
+                    let layout = Appearance.shared.libraryLayout(for: .artists)
                     let pictures = model.client.map { c in Dictionary((c.cachedArtists() ?? []).map { ($0.id, $0.coverArt) }, uniquingKeysWith: { a, _ in a }) } ?? [:]
                     let artists = downloads.artists().map { a in Artist(id: a.id, name: a.name, albumCount: a.albumCount, coverArt: pictures[a.id] ?? nil, musicBrainzId: nil) }
-                    PageHeader(kicker: "Library · Downloaded", title: "Artists") { DownloadedToggle() }
-                    if artists.isEmpty { empty("Artists") } else { TileRows(items: artists, minWidth: 150) { ArtistTile(artist: $0, hovered: $1) } }
+                    PageHeader(kicker: "Library · Downloaded", title: "Artists") {
+                        HStack(spacing: 8) {
+                            LibraryLayoutMenu(kind: .artists)
+                            DownloadedToggle()
+                        }
+                    }
+                    if artists.isEmpty {
+                        empty("Artists")
+                    } else {
+                        switch layout {
+                        case .grid: TileRows(items: artists, minWidth: 150) { ArtistTile(artist: $0, hovered: $1) }
+                        case .compact: TileRows(items: artists, minWidth: 120, spacing: 18, rowSpacing: 24) { ArtistTile(artist: $0, hovered: $1) }
+                        case .list: LazyVStack(spacing: 4) { ForEach(artists, id: \.id) { ArtistListRow(artist: $0) } }
+                        }
+                    }
                 case .playlists:
+                    let layout = Appearance.shared.libraryLayout(for: .playlists)
                     let playlists = downloads.playlists()
-                    PageHeader(kicker: "Library · Downloaded", title: "Playlists") { DownloadedToggle() }
-                    if playlists.isEmpty { empty("Playlists") } else { TileRows(items: playlists) { PlaylistTile(playlist: $0, hovered: $1) } }
+                    PageHeader(kicker: "Library · Downloaded", title: "Playlists") {
+                        HStack(spacing: 8) {
+                            LibraryLayoutMenu(kind: .playlists)
+                            DownloadedToggle()
+                        }
+                    }
+                    if playlists.isEmpty {
+                        empty("Playlists")
+                    } else {
+                        switch layout {
+                        case .grid: TileRows(items: playlists) { PlaylistTile(playlist: $0, hovered: $1) }
+                        case .compact: TileRows(items: playlists, minWidth: 140, spacing: 18, rowSpacing: 24) { PlaylistTile(playlist: $0, hovered: $1) }
+                        case .list: LazyVStack(spacing: 4) { ForEach(playlists, id: \.id) { PlaylistListRow(playlist: $0) } }
+                        }
+                    }
                 }
             }
             .padding(Metrics.pagePadding)
@@ -317,26 +359,40 @@ struct DownloadsSettings: View {
 
     var body: some View {
         let state = model.downloads
+        let unfinished = Array(state.progress.values)
         Toggle(isOn: Binding(get: { model.offlineOnly }, set: { model.core.setOfflineOnly(on: $0) })) {
             Text("Offline mode")
             Text("Plays only what's downloaded and makes no requests to your server.")
         }
-        LabeledContent("Downloads") {
-            Text(state.collections.isEmpty ? "None" :
-                "\(state.collections.count) saved · \(ByteCountFormatter.string(fromByteCount: state.bytes, countStyle: .file))")
-        }
-        HStack {
-            Button("Show in Finder") { NSWorkspace.shared.open(AppModel.downloadsFolder) }
-            let unfinished = Array(state.progress.values)
-            if unfinished.contains(where: { !$0.paused }) {
-                Button("Pause all") { model.core.downloads.pauseAll() }
-            } else if unfinished.contains(where: { $0.paused }) {
-                Button("Resume all") { model.core.downloads.resumeAll() }
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Saved downloads")
+                Text(state.collections.isEmpty ? "None" :
+                    "\(state.collections.count) saved · \(ByteCountFormatter.string(fromByteCount: state.bytes, countStyle: .file))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            Button("Remove all downloads…", role: .destructive) { confirm = true }.disabled(state.collections.isEmpty)
+            Spacer(minLength: 8)
+            IconButton(title: "Show in Finder", systemImage: "folder") {
+                NSWorkspace.shared.open(AppModel.downloadsFolder)
+            }
+            if unfinished.contains(where: { !$0.paused }) {
+                IconButton(title: "Pause downloads", systemImage: "pause") {
+                    model.core.downloads.pauseAll()
+                }
+            } else if unfinished.contains(where: { $0.paused }) {
+                IconButton(title: "Resume downloads", systemImage: "play") {
+                    model.core.downloads.resumeAll()
+                }
+            }
+            IconButton(title: "Remove all downloads", systemImage: "trash", role: .destructive, enabled: !state.collections.isEmpty) {
+                confirm = true
+            }
         }
         .confirmationDialog("Remove all downloads?", isPresented: $confirm) {
             Button("Remove all", role: .destructive) { model.core.downloads.removeAll() }
+        } message: {
+            Text("You can still stream these albums and playlists while online.")
         }
     }
 }
@@ -351,9 +407,9 @@ struct SongCacheSettings: View {
 
     var body: some View {
         let state = model.downloads
-        LabeledContent("Cache size") { Text(Self.label(size)).monospacedDigit() }
+        LabeledContent("Cache limit") { Text(Self.label(size)).monospacedDigit() }
         Slider(value: $position, in: 0...Double(Self.sizes.count - 1), step: 1) {
-            Text("Cache size")
+            Text("Cache limit")
         } minimumValueLabel: {
             Text(Self.label(Self.sizes[0])).font(.caption).foregroundStyle(.secondary)
         } maximumValueLabel: {
@@ -362,18 +418,26 @@ struct SongCacheSettings: View {
             if !editing { model.core.setSongCacheLimit(bytes: size) }
         }
         .labelsHidden()
-        LabeledContent("Cached") {
-            Text(state.cached.isEmpty ? "Nothing" :
-                "\(state.cached.count) songs · \(ByteCountFormatter.string(fromByteCount: state.cacheBytes, countStyle: .file))")
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Cached songs")
+                Text(state.cached.isEmpty ? "Nothing cached" :
+                    "\(state.cached.count) songs · \(ByteCountFormatter.string(fromByteCount: state.cacheBytes, countStyle: .file))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            IconButton(title: "Clear song cache", systemImage: "trash", role: .destructive, enabled: !state.cached.isEmpty) {
+                confirmClear = true
+            }
         }
-        Button("Clear cache…") { confirmClear = true }.disabled(state.cached.isEmpty)
-            .confirmationDialog("Clear the song cache?", isPresented: $confirmClear) {
-                Button("Clear cache", role: .destructive) { model.core.downloads.clearCache() }
-            }
-            .onAppear {
-                let limit = (model.core.songCacheLimit.value as? KotlinLong)?.int64Value ?? 0
-                position = Double(Self.sizes.firstIndex(of: limit) ?? 0)
-            }
+        .confirmationDialog("Clear the song cache?", isPresented: $confirmClear) {
+            Button("Clear cache", role: .destructive) { model.core.downloads.clearCache() }
+        }
+        .onAppear {
+            let limit = (model.core.songCacheLimit.value as? KotlinLong)?.int64Value ?? 0
+            position = Double(Self.sizes.firstIndex(of: limit) ?? 0)
+        }
     }
 
     private var size: Int64 { Self.sizes[min(max(Int(position.rounded()), 0), Self.sizes.count - 1)] }

@@ -1,5 +1,6 @@
 package dev.filippo.groove.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -8,14 +9,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicSecureTextField
@@ -23,12 +25,21 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Podcasts
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -37,10 +48,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +62,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
@@ -58,7 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.filippo.groove.GrooveCore
+import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -71,75 +85,91 @@ enum class Tone(val color: Color) { Neutral(Color.White.copy(alpha = 0.38f)), Ok
 @Composable
 internal fun StatusLine(tone: Tone, text: String, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(tone.color))
+        Box(Modifier.size(7.dp).clip(CircleShape).background(tone.color))
         Text(text, style = body(13.sp, FontWeight.Medium, if (tone == Tone.Error) ErrorRed else Ink.secondary))
     }
 }
 
-/** A settings group: optional header, rows on one glass card, optional help below it. */
+/** Building block 1: a settings group with optional header, trailing header icon, glass card body, and footer. */
 @Composable
-internal fun SettingsGroup(title: String? = null, footer: String? = null, info: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsGroup(
+    title: String? = null,
+    footer: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(Modifier.fillMaxWidth()) {
-        if (title != null || info != null) Row(Modifier.padding(start = 6.dp, end = 2.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (title != null || trailing != null) Row(
+            Modifier.padding(start = 6.dp, end = 2.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             if (title != null) Kicker(title, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
-            if (info != null) Icon(
-                Icons.Outlined.Info, "Where to get the key",
-                Modifier.clip(CircleShape).tap(onClick = info).padding(4.dp).size(20.dp), tint = Ink.secondary,
-            )
+            trailing?.invoke()
         }
         Column(
-            Modifier.fillMaxWidth().glassCard(radius = 22.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            Modifier.fillMaxWidth().glassCard(radius = 18.dp).padding(horizontal = 14.dp, vertical = 4.dp),
             content = content,
         )
-        if (footer != null) Text(footer, Modifier.padding(start = 6.dp, end = 6.dp, top = 8.dp), style = body(12.sp, color = Ink.secondary))
+        if (footer != null) Text(footer, Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp), style = body(12.sp, color = Ink.secondary))
     }
 }
 
 /** Space between the rows' content and a group's edge, for content that isn't a row. */
 @Composable
 internal fun GroupContent(content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 
 @Composable
 internal fun RowDivider() = Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.hairline))
 
 @Composable
-private fun RowShell(onClick: (() -> Unit)?, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
+internal fun RowShell(onClick: (() -> Unit)?, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
             .then(if (onClick != null) Modifier.tap(enabled = enabled, onClick = onClick) else Modifier)
-            .alpha(if (enabled) 1f else 0.45f).padding(vertical = 8.dp),
+            .alpha(if (enabled) 1f else 0.45f).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) { content() }
 }
 
 @Composable
-private fun RowLabel(label: String, detail: String?, modifier: Modifier, color: Color = Ink.primary) {
+internal fun RowLabel(label: String, detail: String?, modifier: Modifier, color: Color = Ink.primary) {
     Column(modifier) {
         Text(label, style = body(15.sp, FontWeight.Medium, color))
-        detail?.let { Text(it, Modifier.padding(top = 1.dp), style = body(12.sp, color = Ink.secondary)) }
+        detail?.let { Text(it, Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary)) }
     }
 }
 
+/** Building block 2a: Toggle row. */
 @Composable
 internal fun ToggleRow(label: String, detail: String? = null, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     RowShell({ onChange(!checked) }, enabled) {
         RowLabel(label, detail, Modifier.weight(1f))
         Switch(
             checked, onChange, enabled = enabled,
-            colors = SwitchDefaults.colors(checkedTrackColor = Color.White, checkedThumbColor = Color.Black, uncheckedTrackColor = Ink.fill, uncheckedBorderColor = Ink.stroke, uncheckedThumbColor = Ink.secondary),
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Color.White, checkedThumbColor = Color.Black,
+                uncheckedTrackColor = Ink.fill, uncheckedBorderColor = Ink.stroke, uncheckedThumbColor = Ink.secondary,
+            ),
         )
     }
 }
 
-/** Label and current value; tapping opens a dialog with the options. */
+/** Building block 2b: Choice row (label + optional subtitle + current value; tapping opens picker dialog). */
 @Composable
-internal fun <T> ChoiceRow(label: String, options: List<T>, selected: T, title: (T) -> String, onPick: (T) -> Unit) {
+internal fun <T> ChoiceRow(
+    label: String,
+    options: List<T>,
+    selected: T,
+    title: (T) -> String,
+    detail: String? = null,
+    onPick: (T) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     RowShell({ open = true }) {
-        Text(label, Modifier.weight(1f), style = body(15.sp, FontWeight.Medium))
+        RowLabel(label, detail, Modifier.weight(1f))
         Text(title(selected), Modifier.widthIn(max = 220.dp), style = body(14.sp, color = Ink.secondary), textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = Ink.tertiary)
     }
@@ -149,37 +179,20 @@ internal fun <T> ChoiceRow(label: String, options: List<T>, selected: T, title: 
     )
 }
 
+/** Building block 2c: Value row (read-only key/value pair). */
 @Composable
-internal fun NavigationRow(label: String, value: String? = null, status: ConnectionStatus? = null, onClick: () -> Unit) {
-    RowShell(onClick) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = body(15.sp, FontWeight.Medium))
-            status?.let { StatusLine(it.tone, it.text, Modifier.padding(top = 4.dp)) }
-        }
-        value?.let { Text(it, style = body(14.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = Ink.tertiary)
-    }
-}
-
-/** A tappable action; [destructive] ones are red and should confirm. */
-@Composable
-internal fun ButtonRow(label: String, value: String? = null, destructive: Boolean = false, enabled: Boolean = true, external: Boolean = false, onClick: () -> Unit) {
-    RowShell(onClick, enabled) {
-        Text(label, Modifier.weight(1f), style = body(15.sp, FontWeight.SemiBold, if (destructive) ErrorRed else Color.White))
-        value?.let { Text(it, style = body(14.sp, color = Ink.secondary), maxLines = 1) }
-        if (external) Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp), tint = Ink.tertiary)
-    }
-}
-
-@Composable
-internal fun ValueRow(label: String, value: String) {
+internal fun ValueRow(label: String, value: String, detail: String? = null, trailing: (@Composable () -> Unit)? = null) {
     RowShell(null) {
-        Text(label, style = body(15.sp, FontWeight.Medium))
-        Text(value, Modifier.weight(1f), style = body(14.sp, color = Ink.secondary), textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        RowLabel(label, detail, Modifier.weight(1f))
+        if (trailing != null) {
+            trailing()
+        } else {
+            Text(value, Modifier.widthIn(max = 240.dp), style = body(14.sp, color = Ink.secondary), textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
-/** A slider over a few fixed values; [onPick] runs when the thumb is let go. */
+/** Building block 2d: Slider over fixed discrete values; [onPick] runs on release. */
 @Composable
 internal fun <T> SliderRow(title: String, values: List<T>, selected: T, label: (T) -> String, onPick: (T) -> Unit) {
     var position by remember(selected) { mutableFloatStateOf(values.indexOf(selected).coerceAtLeast(0).toFloat()) }
@@ -206,13 +219,100 @@ internal fun <T> SliderRow(title: String, values: List<T>, selected: T, label: (
     }
 }
 
-/** The page's one reset button; shown only when something on the page differs from its default. */
+/** Building block 3: Compact Immich-style summary row with icon, status/subtitle, and trailing icon actions. */
 @Composable
-internal fun ResetToDefaults(changed: Boolean, reset: () -> Unit) {
-    if (changed) OutlineButton("Reset to defaults", Icons.Default.Refresh, Modifier.padding(start = 2.dp), onClick = reset)
+internal fun SummaryActionRow(
+    title: String,
+    icon: ImageVector? = null,
+    subtitle: String? = null,
+    status: ConnectionStatus? = null,
+    configured: Boolean = false,
+    onEdit: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+    removeConfirmTitle: String = "Remove $title?",
+    removeConfirmMessage: String = "You can set it up again at any time.",
+    extraActions: (@Composable RowScope.() -> Unit)? = null,
+) {
+    var confirmRemove by remember { mutableStateOf(false) }
+    RowShell(onEdit) {
+        if (icon != null) Icon(icon, null, Modifier.size(20.dp), tint = Ink.secondary)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = body(15.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            when {
+                !configured && subtitle != null -> Text(subtitle, Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                status != null -> StatusLine(status.tone, status.text, Modifier.padding(top = 3.dp))
+                subtitle != null -> Text(subtitle, Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        extraActions?.invoke(this)
+        if (onEdit != null) {
+            RowIconButton(
+                icon = if (configured) Icons.Default.Edit else Icons.Default.Add,
+                contentDescription = if (configured) "Edit $title" else "Set up $title",
+                onClick = onEdit,
+            )
+        }
+        if (configured && onRemove != null) {
+            RowIconButton(
+                icon = Icons.Default.Delete,
+                contentDescription = "Remove $title",
+                tint = ErrorRed,
+                onClick = { confirmRemove = true },
+            )
+        }
+    }
+    if (confirmRemove && onRemove != null) {
+        ConfirmDialog(removeConfirmTitle, removeConfirmMessage, "Remove", onDismiss = { confirmRemove = false }) {
+            onRemove()
+        }
+    }
 }
 
-/** Labelled glass text field; [contentType] lets password managers autofill it. */
+@Composable
+internal fun RowIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color = Ink.secondary,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Icon(
+        icon, contentDescription,
+        Modifier.size(34.dp).clip(CircleShape).alpha(if (enabled) 1f else 0.35f)
+            .tap(enabled = enabled, onClick = onClick).padding(7.dp),
+        tint = tint,
+    )
+}
+
+/** Building block 4: Consistent tappable action row; [destructive] actions render red and should confirm. */
+@Composable
+internal fun ActionRow(
+    label: String,
+    detail: String? = null,
+    icon: ImageVector? = null,
+    value: String? = null,
+    destructive: Boolean = false,
+    enabled: Boolean = true,
+    external: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val color = if (destructive) ErrorRed else Color.White
+    RowShell(onClick, enabled) {
+        if (icon != null) Icon(icon, null, Modifier.size(18.dp), tint = if (destructive) ErrorRed else Ink.secondary)
+        if (detail != null) RowLabel(label, detail, Modifier.weight(1f), color)
+        else Text(label, Modifier.weight(1f), style = body(15.sp, FontWeight.SemiBold, color))
+        value?.let { Text(it, style = body(14.sp, color = Ink.secondary), maxLines = 1) }
+        if (external) Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(16.dp), tint = Ink.tertiary)
+    }
+}
+
+/** Building block 5: Header reset button; shown only when a page differs from defaults. */
+@Composable
+internal fun HeaderResetButton(changed: Boolean, reset: () -> Unit) {
+    if (changed) CircleIconButton(Icons.Default.RestartAlt, "Reset to defaults", size = 34.dp, onClick = reset)
+}
+
+/** Full-width labelled glass text field; [contentType] lets password managers autofill it. */
 @Composable
 fun GlassField(
     label: String,
@@ -227,21 +327,22 @@ fun GlassField(
     Column(modifier.fillMaxWidth()) {
         Kicker(label, Modifier.padding(start = 4.dp, bottom = 6.dp))
         Box(
-            Modifier.fillMaxWidth().heightIn(min = 46.dp).clip(RoundedCornerShape(14.dp))
-                .background(Color.Black.copy(alpha = 0.28f)).border(1.dp, Ink.stroke, RoundedCornerShape(14.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().heightIn(min = if (singleLine) 42.dp else 76.dp).clip(RoundedCornerShape(12.dp))
+                .background(Color.Black.copy(alpha = 0.28f)).border(1.dp, Ink.stroke, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
-            if (state.text.isEmpty()) Text(placeholder, style = body(15.sp, color = Ink.tertiary))
+            if (state.text.isEmpty()) Text(placeholder, style = body(15.sp, color = Ink.tertiary), maxLines = 1, overflow = TextOverflow.Ellipsis)
             val field = Modifier.fillMaxWidth().then(if (contentType != null) Modifier.semantics { this.contentType = contentType } else Modifier)
+            val style = body(15.sp)
             if (secret) {
                 BasicSecureTextField(
-                    state, field, textStyle = body(15.sp), cursorBrush = SolidColor(Color.White),
+                    state, field, textStyle = style, cursorBrush = SolidColor(Color.White),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 )
             } else {
                 BasicTextField(
-                    state, field, textStyle = body(15.sp), cursorBrush = SolidColor(Color.White),
+                    state, field, textStyle = style, cursorBrush = SolidColor(Color.White),
                     lineLimits = if (singleLine) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(minHeightInLines = 2),
                     keyboardOptions = KeyboardOptions(keyboardType = keyboard),
                 )
@@ -250,7 +351,7 @@ fun GlassField(
     }
 }
 
-/** A service's connection state, shown the same way for every service. */
+/** A service's connection state, shown uniformly across summary rows and editors. */
 sealed interface ConnectionStatus {
     data object NotSetUp : ConnectionStatus
     data object Checking : ConnectionStatus
@@ -269,187 +370,335 @@ internal val ConnectionStatus.text: String
     get() = when (this) {
         ConnectionStatus.NotSetUp -> "Not set up"
         ConnectionStatus.Checking -> "Checking…"
-        is ConnectionStatus.Connected -> if (detail.isEmpty()) "Connected" else "Connected · $detail"
-        is ConnectionStatus.Failed -> if (message.startsWith("Failed", ignoreCase = true)) message else "Failed: $message"
+        is ConnectionStatus.Connected -> detail.ifEmpty { "Connected" }
+        is ConnectionStatus.Failed -> message
     }
 
-class ConnectionField(
+class EditorFieldSpec(
     val label: String,
     val placeholder: String = "",
     val secret: Boolean = false,
     val keyboard: KeyboardType = KeyboardType.Text,
-    val read: () -> String,
+    val initial: String = "",
 )
 
-class KeyHelp(val title: String, val steps: String, val link: String?, val url: () -> String?)
+class KeyHelp(val title: String, val steps: String, val link: String? = null, val url: () -> String? = { null })
 
-/** A service Groove connects to: its fields, how to check and save them, and where its key comes from. */
-class Connection(
-    val name: String,
-    val fields: List<ConnectionField>,
-    val saved: () -> Boolean,
-    val detail: () -> String,
-    /** Returns a detail for the status line; throws when the check fails. */
-    val test: suspend (List<String>) -> String,
-    val save: (List<String>) -> Unit,
-    val remove: () -> Unit,
-    val action: String = "Connect",
-    val help: KeyHelp? = null,
-)
-
-/** Fields, status line, and Connect (checks, then saves only if it passes) / Remove… for a [Connection]. */
+/** Building block 6: Modal connection editor dialog with full-width fields, optional local URL, and inline help. */
 @Composable
-internal fun ConnectionRows(c: Connection, onChange: () -> Unit = {}) {
-    val fields = remember(c.name) { c.fields.map { TextFieldState(it.read()) } }
-    var saved by remember(c.name) { mutableStateOf(c.saved()) }
-    val app = LocalApp.current
-    val status = app.connectionStatus(c)
-    fun setStatus(value: ConnectionStatus) { app.connectionStatuses[c.name] = value }
-    var confirmRemove by remember { mutableStateOf(false) }
-    GroupContent {
-        c.fields.forEachIndexed { i, f -> GlassField(f.label, fields[i], placeholder = f.placeholder, secret = f.secret, keyboard = f.keyboard) }
-        StatusLine(status.tone, status.text)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val checking = status == ConnectionStatus.Checking
-            AccentButton(c.action, Icons.Default.Check, enabled = !checking && fields.all { it.text.isNotBlank() }) {
-                val values = fields.map { it.text.toString().trim() }
-                setStatus(ConnectionStatus.Checking)
-                // App scope: leaving the page doesn't cancel the check, and the result still lands in the summary.
-                app.core.scope.launch {
-                    setStatus(runCatching { c.test(values) }.fold(
-                        onSuccess = { detail ->
-                            c.save(values)
-                            saved = true
-                            onChange()
-                            ConnectionStatus.Connected(detail)
-                        },
-                        onFailure = { ConnectionStatus.Failed(it.message ?: "Couldn't connect") },
-                    ))
+internal fun ConnectionEditorDialog(
+    title: String,
+    subtitle: String? = null,
+    fields: List<EditorFieldSpec>,
+    localField: EditorFieldSpec? = null,
+    help: KeyHelp? = null,
+    actionLabel: String = "Connect",
+    onDismiss: () -> Unit,
+    onSave: suspend (primary: List<String>, local: String) -> Unit,
+) {
+    val primaryStates = remember(title) { fields.map { TextFieldState(it.initial) } }
+    val localState = rememberTextFieldState(localField?.initial.orEmpty())
+    val scope = rememberCoroutineScope()
+    val uri = LocalUriHandler.current
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var showHelp by remember { mutableStateOf(false) }
+    val canSave = !busy && primaryStates.all { it.text.isNotBlank() }
+
+    Dialog(onDismissRequest = { if (!busy) onDismiss() }) {
+        Column(
+            Modifier.widthIn(max = 440.dp).fillMaxWidth().dialogCard()
+                .verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = display(24.sp, FontWeight.Black))
+                if (subtitle != null) Text(subtitle, style = body(13.sp, color = Ink.secondary))
+            }
+
+            fields.forEachIndexed { i, spec ->
+                GlassField(spec.label, primaryStates[i], placeholder = spec.placeholder, secret = spec.secret, keyboard = spec.keyboard)
+            }
+
+            if (localField != null) {
+                RowDivider()
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    GlassField("${localField.label} (optional)", localState, placeholder = localField.placeholder, keyboard = localField.keyboard)
+                    Text("Used automatically when connected to your Home Wi-Fi.", style = body(12.sp, color = Ink.secondary))
                 }
             }
-            if (saved) OutlineButton("Remove…", null, enabled = !checking) { confirmRemove = true }
+
+            if (help != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(8.dp)).tap { showHelp = !showHelp }.padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Outlined.Info, null, Modifier.size(16.dp), tint = Ink.secondary)
+                        Text(help.title, style = body(13.sp, FontWeight.Medium, Ink.secondary))
+                    }
+                    AnimatedVisibility(showHelp) {
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.05f)).padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(help.steps, style = body(12.sp, color = Ink.secondary))
+                            val url = help.url()
+                            if (help.link != null && url != null) {
+                                Row(
+                                    Modifier.clip(RoundedCornerShape(8.dp)).tap { runCatching { uri.openUri(url) } }.padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(help.link, style = body(13.sp, FontWeight.SemiBold, Color.White))
+                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(14.dp), tint = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (busy) StatusLine(Tone.Neutral, "Testing connection…")
+            else error?.let { StatusLine(Tone.Error, it) }
+
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlineButton("Cancel", null, enabled = !busy, onClick = onDismiss)
+                AccentButton(actionLabel, Icons.Default.Check, enabled = canSave, busy = busy) {
+                    val primary = primaryStates.map { it.text.toString().trim() }
+                    val local = localState.text.toString().trim()
+                    busy = true
+                    error = null
+                    scope.launch {
+                        runCatching { onSave(primary, local) }
+                            .onSuccess { onDismiss() }
+                            .onFailure { error = it.message ?: "Couldn't connect" }
+                        busy = false
+                    }
+                }
+            }
         }
     }
-    if (confirmRemove) ConfirmDialog("Remove ${c.name}?", "You can connect it again any time.", "Remove", onDismiss = { confirmRemove = false }) {
-        c.remove()
-        fields.forEach { it.clearText() }
-        saved = false
-        setStatus(ConnectionStatus.NotSetUp)
-        onChange()
-    }
 }
 
-/** A group holding one [Connection], with ⓘ help when the service needs a key. */
+// MARK: - Specific Connection Summary Rows (Shared by Settings and Setup)
+
 @Composable
-internal fun ConnectionGroup(c: Connection, title: String? = c.name, footer: String? = null, below: @Composable ColumnScope.() -> Unit = {}) {
-    var help by remember { mutableStateOf(false) }
-    var revision by remember { mutableStateOf(0) }
-    SettingsGroup(title, footer, info = c.help?.let { { help = true } }) {
-        ConnectionRows(c) { revision++ }
-        // Rows that only apply once connected, e.g. a local address.
-        androidx.compose.runtime.key(revision) { if (c.saved()) below() }
-    }
-    val h = c.help
-    if (help && h != null) {
-        val uri = LocalUriHandler.current
-        val url = h.url()
-        if (h.link != null && url != null) ChoiceDialog(
-            h.title, h.steps, { help = false },
-            Choice("Close", null) {},
-            Choice(h.link, Icons.AutoMirrored.Filled.OpenInNew, primary = true) { runCatching { uri.openUri(url) } },
-        ) else ChoiceDialog(h.title, h.steps, { help = false }, Choice("Close", null, primary = true) {})
+internal fun LocalServerSummaryRow() {
+    val core = LocalApp.current.core
+    val localServer by core.localServer.collectAsState()
+    val usingLocal by core.usingLocal.collectAsState()
+    var editing by remember { mutableStateOf(false) }
+    val configured = localServer.isNotBlank()
+    val status = if (configured) {
+        ConnectionStatus.Connected("${if (usingLocal) "In use now" else "Used at home"} · ${host(localServer)}")
+    } else ConnectionStatus.NotSetUp
+
+    SummaryActionRow(
+        title = "Navidrome local address",
+        icon = Icons.Default.Dns,
+        status = status,
+        configured = configured,
+        onEdit = { editing = true },
+        onRemove = { core.saveLocalServer("") },
+    )
+    if (editing) {
+        ConnectionEditorDialog(
+            title = "Navidrome local address",
+            subtitle = "Stream straight from your server on your Home Wi-Fi.",
+            fields = listOf(EditorFieldSpec("Local address", "http://192.168.1.10:4533", keyboard = KeyboardType.Uri, initial = localServer)),
+            actionLabel = "Save",
+            onDismiss = { editing = false },
+        ) { primary, _ ->
+            core.testLocalServer(primary[0])
+            core.saveLocalServer(primary[0])
+        }
     }
 }
 
-private const val USED_AT_HOME = "used at home"
+@Composable
+internal fun HomeAssistantSummaryRow() {
+    val core = LocalApp.current.core
+    var rev by remember { mutableStateOf(0) }
+    val ha = remember(rev) { core.cast.homeAssistant }
+    val usingLocal by core.cast.haUsingLocal.collectAsState()
+    var editing by remember { mutableStateOf(false) }
+    val status = if (ha.configured) {
+        val h = host(ha.url)
+        val detail = when {
+            ha.localUrl.isBlank() -> h
+            usingLocal -> "$h · using local"
+            else -> "$h · local set"
+        }
+        ConnectionStatus.Connected(detail)
+    } else ConnectionStatus.NotSetUp
 
-internal fun localServerConnection(core: GrooveCore) = Connection(
-    name = "the local address",
-    fields = listOf(ConnectionField("Local address", "http://192.168.1.10:4533", keyboard = KeyboardType.Uri) { core.localServer.value }),
-    saved = { core.localServer.value.isNotBlank() },
-    detail = { USED_AT_HOME },
-    test = { core.testLocalServer(it[0]); USED_AT_HOME },
-    save = { core.saveLocalServer(it[0]) },
-    remove = { core.saveLocalServer("") },
-    action = "Save",
-)
+    SummaryActionRow(
+        title = "Home Assistant",
+        icon = Icons.Default.Home,
+        status = status,
+        configured = ha.configured,
+        onEdit = { editing = true },
+        onRemove = {
+            core.cast.saveHomeAssistant("", "")
+            core.cast.saveHomeAssistantLocal("")
+            rev++
+        },
+    )
+    if (editing) {
+        ConnectionEditorDialog(
+            title = "Home Assistant",
+            subtitle = "Adds Music Assistant speakers and lets you cast away from home.",
+            fields = listOf(
+                EditorFieldSpec("Public address", "https://home.example.com", keyboard = KeyboardType.Uri, initial = ha.url),
+                EditorFieldSpec("Long-lived access token", "Paste token", secret = true, initial = ha.token),
+            ),
+            localField = EditorFieldSpec("Local address", "http://192.168.1.20:8123", keyboard = KeyboardType.Uri, initial = ha.localUrl),
+            help = KeyHelp("Where to get a Home Assistant token", HA_STEPS, "Open Home Assistant") {
+                ha.url.ifBlank { null }?.trimEnd('/')?.plus("/profile/security")
+            },
+            actionLabel = "Connect",
+            onDismiss = { editing = false },
+        ) { primary, local ->
+            core.cast.testHomeAssistant(primary[0], primary[1])
+            core.cast.saveHomeAssistant(primary[0], primary[1])
+            if (local.isNotBlank()) core.cast.testHomeAssistantLocal(local)
+            core.cast.saveHomeAssistantLocal(local)
+            rev++
+        }
+    }
+}
 
-internal fun homeAssistantConnection(core: GrooveCore) = Connection(
-    name = "Home Assistant",
-    fields = listOf(
-        ConnectionField("Public address", "https://home.example.com", keyboard = KeyboardType.Uri) { core.cast.homeAssistant.url },
-        ConnectionField("Token", "Long-lived access token", secret = true) { core.cast.homeAssistant.token },
-    ),
-    saved = { core.cast.homeAssistant.configured },
-    detail = { "" },
-    test = { core.cast.testHomeAssistant(it[0], it[1]) },
-    save = { core.cast.saveHomeAssistant(it[0], it[1]) },
-    remove = { core.cast.saveHomeAssistant("", "") },
-    help = KeyHelp("Home Assistant token", HA_STEPS, "Open Home Assistant") {
-        core.cast.homeAssistant.url.ifBlank { null }?.trimEnd('/')?.plus("/profile/security")
-    },
-)
+@Composable
+internal fun SoulSyncSummaryRow(pitchSubtitle: Boolean = false) {
+    val app = LocalApp.current
+    val core = app.core
+    var rev by remember { mutableStateOf(0) }
+    val s = remember(rev, app.soulSync) { core.soulSyncSettings }
+    val usingLocal by core.soulSyncUsingLocal.collectAsState()
+    var editing by remember { mutableStateOf(false) }
+    val status = when {
+        !s.configured -> ConnectionStatus.NotSetUp
+        app.soulSyncUnavailable -> ConnectionStatus.Failed("Not reachable · ${host(s.url)}")
+        s.localUrl.isBlank() -> ConnectionStatus.Connected(host(s.url))
+        usingLocal -> ConnectionStatus.Connected("${host(s.url)} · using local")
+        else -> ConnectionStatus.Connected("${host(s.url)} · local set")
+    }
 
-internal fun homeAssistantLocalConnection(core: GrooveCore) = Connection(
-    name = "the Home Assistant local address",
-    fields = listOf(ConnectionField("Local address", "http://192.168.1.20:8123", keyboard = KeyboardType.Uri) { core.cast.homeAssistant.localUrl }),
-    saved = { core.cast.homeAssistant.localUrl.isNotBlank() },
-    detail = { USED_AT_HOME },
-    test = { core.cast.testHomeAssistantLocal(it[0]); USED_AT_HOME },
-    save = { core.cast.saveHomeAssistantLocal(it[0]) },
-    remove = { core.cast.saveHomeAssistantLocal("") },
-    action = "Save",
-)
+    SummaryActionRow(
+        title = "SoulSync",
+        icon = Icons.Default.AutoAwesome,
+        subtitle = if (pitchSubtitle) "Find and request music you don't own yet" else null,
+        status = status,
+        configured = s.configured,
+        onEdit = { editing = true },
+        onRemove = {
+            core.saveSoulSync("", "")
+            core.saveSoulSyncLocal("")
+            rev++
+        },
+    )
+    if (editing) {
+        ConnectionEditorDialog(
+            title = "SoulSync",
+            subtitle = "Shows releases you don't own yet on artist, album and search pages and lets you request them.",
+            fields = listOf(
+                EditorFieldSpec("Address", "https://soulsync.example.com", keyboard = KeyboardType.Uri, initial = s.url),
+                EditorFieldSpec("Admin API key", "Admin API key", secret = true, initial = s.apiKey),
+            ),
+            localField = EditorFieldSpec("Local address", "http://192.168.1.30:8008", keyboard = KeyboardType.Uri, initial = s.localUrl),
+            help = KeyHelp("Where to get a SoulSync API key", SOULSYNC_STEPS),
+            actionLabel = "Connect",
+            onDismiss = { editing = false },
+        ) { primary, local ->
+            core.testSoulSync(primary[0], primary[1])
+            core.saveSoulSync(primary[0], primary[1])
+            if (local.isNotBlank()) core.testSoulSyncLocal(local)
+            core.saveSoulSyncLocal(local)
+            rev++
+        }
+    }
+}
 
-internal fun soulSyncConnection(core: GrooveCore) = Connection(
-    name = "SoulSync",
-    fields = listOf(
-        ConnectionField("Address", "https://soulsync.example.com", keyboard = KeyboardType.Uri) { core.soulSyncSettings.url },
-        ConnectionField("API key", "Admin API key", secret = true) { core.soulSyncSettings.apiKey },
-    ),
-    saved = { core.soulSyncSettings.configured },
-    detail = { "" },
-    test = { core.testSoulSync(it[0], it[1]).let { v -> if (v.isEmpty()) "" else "SoulSync $v" } },
-    save = { core.saveSoulSync(it[0], it[1]) },
-    remove = { core.saveSoulSync("", "") },
-    help = KeyHelp("SoulSync API key", SOULSYNC_STEPS, null) { null },
-)
+@Composable
+internal fun SpotifySummaryRow(pitchSubtitle: Boolean = false) {
+    val core = LocalApp.current.core
+    var rev by remember { mutableStateOf(0) }
+    val configured = remember(rev) { core.spotifyConfigured }
+    var editing by remember { mutableStateOf(false) }
 
-internal fun soulSyncLocalConnection(core: GrooveCore) = Connection(
-    name = "the SoulSync local address",
-    fields = listOf(ConnectionField("Local address", "http://192.168.1.30:8008", keyboard = KeyboardType.Uri) { core.soulSyncSettings.localUrl }),
-    saved = { core.soulSyncSettings.localUrl.isNotBlank() },
-    detail = { USED_AT_HOME },
-    test = { core.testSoulSyncLocal(it[0]); USED_AT_HOME },
-    save = { core.saveSoulSyncLocal(it[0]) },
-    remove = { core.saveSoulSyncLocal("") },
-    action = "Save",
-)
+    SummaryActionRow(
+        title = "Spotify",
+        icon = Icons.Default.Podcasts,
+        subtitle = if (pitchSubtitle) "Share songs and albums as Spotify links" else null,
+        status = if (configured) ConnectionStatus.Connected("Connected") else ConnectionStatus.NotSetUp,
+        configured = configured,
+        onEdit = { editing = true },
+        onRemove = {
+            core.saveSpotify("", "")
+            rev++
+        },
+    )
+    if (editing) {
+        ConnectionEditorDialog(
+            title = "Spotify",
+            subtitle = "Share and open songs and albums as their own Spotify page instead of a search.",
+            fields = listOf(
+                EditorFieldSpec("Client ID", "From your Spotify app", initial = core.spotifyClientId),
+                EditorFieldSpec("Client secret", "From your Spotify app", secret = true, initial = core.spotifyClientSecret),
+            ),
+            help = KeyHelp("Where to get Spotify keys", SPOTIFY_STEPS, "Open Spotify Dashboard") { SPOTIFY_DASHBOARD },
+            actionLabel = "Connect",
+            onDismiss = { editing = false },
+        ) { primary, _ ->
+            core.testSpotify(primary[0], primary[1])
+            core.saveSpotify(primary[0], primary[1])
+            rev++
+        }
+    }
+}
 
-internal fun spotifyConnection(core: GrooveCore) = Connection(
-    name = "Spotify",
-    fields = listOf(
-        ConnectionField("Client ID") { core.spotifyClientId },
-        ConnectionField("Client secret", secret = true) { core.spotifyClientSecret },
-    ),
-    saved = { core.spotifyConfigured },
-    detail = { "" },
-    test = { core.testSpotify(it[0], it[1]); "" },
-    save = { core.saveSpotify(it[0], it[1]) },
-    remove = { core.saveSpotify("", "") },
-    help = KeyHelp("Spotify keys", SPOTIFY_STEPS, "Open dashboard") { SPOTIFY_DASHBOARD },
-)
+@Composable
+internal fun YouTubeSummaryRow(pitchSubtitle: Boolean = false) {
+    val core = LocalApp.current.core
+    var rev by remember { mutableStateOf(0) }
+    val configured = remember(rev) { core.youTubeConfigured }
+    var editing by remember { mutableStateOf(false) }
 
-internal fun youTubeConnection(core: GrooveCore) = Connection(
-    name = "YouTube Music",
-    fields = listOf(ConnectionField("API key", "YouTube Data API v3 key", secret = true) { core.youTubeApiKey }),
-    saved = { core.youTubeConfigured },
-    detail = { "" },
-    test = { core.testYouTube(it[0]); "" },
-    save = { core.saveYouTube(it[0]) },
-    remove = { core.saveYouTube("") },
-    help = KeyHelp("YouTube API key", YOUTUBE_STEPS, "Open Google Cloud") { YOUTUBE_CONSOLE },
-)
+    SummaryActionRow(
+        title = "YouTube Music",
+        icon = Icons.Default.PlayCircle,
+        subtitle = if (pitchSubtitle) "Share songs and albums as YouTube Music links" else null,
+        status = if (configured) ConnectionStatus.Connected("Connected") else ConnectionStatus.NotSetUp,
+        configured = configured,
+        onEdit = { editing = true },
+        onRemove = {
+            core.saveYouTube("")
+            rev++
+        },
+    )
+    if (editing) {
+        ConnectionEditorDialog(
+            title = "YouTube Music",
+            subtitle = "Share and open songs and albums as their own YouTube Music page instead of a search.",
+            fields = listOf(
+                EditorFieldSpec("API key", "YouTube Data API v3 key", secret = true, initial = core.youTubeApiKey),
+            ),
+            help = KeyHelp("Where to get a YouTube API key", YOUTUBE_STEPS, "Open Google Cloud") { YOUTUBE_CONSOLE },
+            actionLabel = "Connect",
+            onDismiss = { editing = false },
+        ) { primary, _ ->
+            core.testYouTube(primary[0])
+            core.saveYouTube(primary[0])
+            rev++
+        }
+    }
+}
 
 private const val HA_STEPS = """1. Open Home Assistant and click your profile (bottom left).
 2. Open the Security tab and scroll to Long-lived access tokens.

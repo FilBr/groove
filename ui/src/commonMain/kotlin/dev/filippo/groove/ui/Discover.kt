@@ -2,6 +2,8 @@ package dev.filippo.groove.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,8 +98,8 @@ private fun LazyListScope.discoverSections(page: DiscoverPage) {
         item { EmptyState("Nothing yet", "SoulSync hasn't built any recommendations yet. Open its Discover page to get it started.", Modifier.fillMaxWidth().padding(top = 40.dp)) }
         return
     }
-    if (page.made.isNotEmpty()) item(key = "made") { MixShelf("Made for you", page.made) }
-    if (page.releases.isNotEmpty()) item(key = "releases") { RemoteAlbumShelf("New releases", page.releases) }
+    if (page.made.isNotEmpty()) item(key = "made") { MixShelf("Made for you", page.made, section = HomeSection.Made) }
+    if (page.releases.isNotEmpty()) item(key = "releases") { RemoteAlbumShelf("New releases", page.releases, section = HomeSection.Releases) }
     if (page.fresh.isNotEmpty()) item(key = "fresh") { MixShelf("New for you", page.fresh) }
     if (page.artists.isNotEmpty()) item(key = "artists") { DiscoverArtistShelf("Artists for you", page.artists) }
     page.groups.forEach { group -> item(key = "because-${group.artist}") { BecauseGroup(group) } }
@@ -108,19 +110,6 @@ private fun LazyListScope.discoverSections(page: DiscoverPage) {
     }
     if (page.listenBrainz.isNotEmpty()) item(key = "listenbrainz") { MixShelf("ListenBrainz", page.listenBrainz) }
     if (page.editorial.isNotEmpty()) item(key = "editorial") { EditorialShelf(page.editorial) }
-}
-
-/** Home's slice of Discover: SoulSync's own mixes and new releases, linking to the Discover tab. */
-fun LazyListScope.homeDiscoverShelves(app: AppState) {
-    if (!app.discoverEnabled) return
-    item(key = "discover-home") {
-        val ss = app.soulSync ?: return@item
-        val page = (load(ss, cached = { ss.discovery.cachedPage }) { ss.discovery.page(false) }.value as? Load.Ok)?.value ?: return@item
-        Column(verticalArrangement = Arrangement.spacedBy(34.dp)) {
-            if (page.made.isNotEmpty()) MixShelf("Made for you", page.made) { app.select(Tab.Discover) }
-            if (page.releases.isNotEmpty()) RemoteAlbumShelf("New releases", page.releases, onTitle = { app.select(Tab.Discover) })
-        }
-    }
 }
 
 // Shelves
@@ -138,14 +127,53 @@ private fun <T> Shelf(title: String, items: List<T>, key: (T) -> Any, note: Stri
 }
 
 @Composable
-private fun MixShelf(title: String, mixes: List<DiscoverMix>, onTitle: (() -> Unit)? = null) =
-    Shelf(title, mixes, { it.key }, onTitle = onTitle) { mix, m -> MixTile(mix, m) }
+internal fun MixShelf(title: String, mixes: List<DiscoverMix>, section: HomeSection? = null, onTitle: (() -> Unit)? = null) {
+    val style = section?.let { LocalApp.current.prefs.shelfStyle(it) } ?: ShelfStyle.Tiles
+    val tileWidth = if (style == ShelfStyle.Compact) 124.dp else Metrics.tile
+    val spacing = if (style == ShelfStyle.Tiles) 16.dp else 12.dp
+    Column {
+        SectionHeader(title, Modifier.padding(horizontal = Metrics.page), size = 22.sp, onClick = onTitle) {
+            if (section != null) ShelfStyleButton(section)
+        }
+        Spacer(Modifier.height(14.dp))
+        when (style) {
+            ShelfStyle.List -> PagedListRow(mixes, key = { it.key }) { MixListRow(it) }
+            ShelfStyle.QuickGrid -> QuickGridRow(mixes, key = { it.key }) { mix, m -> MixQuickCell(mix, m) }
+            ShelfStyle.Cards -> LazyRow(contentPadding = PaddingValues(horizontal = Metrics.page), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(mixes, key = { it.key }) { MixCard(it, Modifier.width(248.dp)) }
+            }
+            else -> LazyRow(contentPadding = PaddingValues(horizontal = Metrics.page), horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                items(mixes, key = { it.key }) { MixTile(it, Modifier.width(tileWidth)) }
+            }
+        }
+    }
+}
 
 @Composable
-private fun RemoteAlbumShelf(title: String, albums: List<RemoteAlbum>, note: String? = null, onTitle: (() -> Unit)? = null) =
-    Shelf(title, albums, { it.id }, note, onTitle = onTitle) { album, m ->
-        RemoteAlbumTile(album, m, listOf(album.artist, album.typeLabel).filter { it.isNotEmpty() }.joinToString(" · "))
+internal fun RemoteAlbumShelf(title: String, albums: List<RemoteAlbum>, note: String? = null, section: HomeSection? = null, onTitle: (() -> Unit)? = null) {
+    val style = section?.let { LocalApp.current.prefs.shelfStyle(it) } ?: ShelfStyle.Tiles
+    val tileWidth = if (style == ShelfStyle.Compact) 124.dp else Metrics.tile
+    val spacing = if (style == ShelfStyle.Tiles) 16.dp else 12.dp
+    Column {
+        SectionHeader(title, Modifier.padding(horizontal = Metrics.page), size = 22.sp, onClick = onTitle) {
+            if (section != null) ShelfStyleButton(section)
+        }
+        if (!note.isNullOrEmpty()) Text(note, Modifier.padding(horizontal = Metrics.page).padding(top = 4.dp), style = body(12.sp, color = Ink.secondary), maxLines = 2)
+        Spacer(Modifier.height(14.dp))
+        when (style) {
+            ShelfStyle.List -> PagedListRow(albums, key = { it.id }) { RemoteAlbumListRow(it) }
+            ShelfStyle.QuickGrid -> QuickGridRow(albums, key = { it.id }) { album, m -> RemoteAlbumQuickCell(album, m) }
+            ShelfStyle.Cards -> LazyRow(contentPadding = PaddingValues(horizontal = Metrics.page), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(albums, key = { it.id }) { RemoteAlbumCard(it, Modifier.width(248.dp)) }
+            }
+            else -> LazyRow(contentPadding = PaddingValues(horizontal = Metrics.page), horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                items(albums, key = { it.id }) { album ->
+                    RemoteAlbumTile(album, Modifier.width(tileWidth), listOf(album.artist, album.typeLabel).filter { it.isNotEmpty() }.joinToString(" · "))
+                }
+            }
+        }
     }
+}
 
 @Composable
 private fun DiscoverArtistShelf(title: String, artists: List<DiscoverArtist>) =
@@ -205,6 +233,129 @@ private fun MixTile(mix: DiscoverMix, modifier: Modifier = Modifier) {
         Spacer(Modifier.height(10.dp))
         Text(mix.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (mix.blurb.isNotEmpty()) Text(mix.blurb, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun MixQuickCell(mix: DiscoverMix, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    Row(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, Ink.stroke, RoundedCornerShape(10.dp))
+            .clickable { app.navigate(Screen.DiscoverMix(mix.key)) }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Collage(mix.artwork, Modifier.size(44.dp), corner = 6.dp)
+        Column(Modifier.weight(1f)) {
+            Text(mix.name, style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (mix.blurb.isNotEmpty()) Text(mix.blurb, Modifier.padding(top = 1.dp), style = body(11.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun MixCard(mix: DiscoverMix, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    Row(
+        modifier
+            .glassCard(radius = 14.dp)
+            .tap { app.navigate(Screen.DiscoverMix(mix.key)) }
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Collage(mix.artwork, Modifier.size(56.dp), corner = 8.dp)
+        Column(Modifier.weight(1f)) {
+            Text(mix.name, style = display(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (mix.blurb.isNotEmpty()) Text(mix.blurb, Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun MixListRow(mix: DiscoverMix) {
+    val app = LocalApp.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { app.navigate(Screen.DiscoverMix(mix.key)) }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Collage(mix.artwork, Modifier.size(48.dp), corner = 8.dp)
+        Column(Modifier.weight(1f)) {
+            Text(mix.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (mix.blurb.isNotEmpty()) Text(mix.blurb, Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun RemoteAlbumQuickCell(album: RemoteAlbum, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val sub = listOf(album.artist, album.typeLabel).filter { it.isNotEmpty() }.joinToString(" · ")
+    Row(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, Ink.stroke, RoundedCornerShape(10.dp))
+            .clickable { app.navigate(Screen.RemoteAlbum(album)) }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Cover(null, Modifier.size(44.dp), size = 160, corner = 6.dp, url = album.imageUrl)
+        Column(Modifier.weight(1f)) {
+            Text(album.title, style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotEmpty()) Text(sub, Modifier.padding(top = 1.dp), style = body(11.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun RemoteAlbumCard(album: RemoteAlbum, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val sub = listOf(album.artist, album.typeLabel).filter { it.isNotEmpty() }.joinToString(" · ")
+    Row(
+        modifier
+            .glassCard(radius = 14.dp)
+            .tap { app.navigate(Screen.RemoteAlbum(album)) }
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Cover(null, Modifier.size(56.dp), size = 160, corner = 8.dp, url = album.imageUrl)
+        Column(Modifier.weight(1f)) {
+            Text(album.title, style = display(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotEmpty()) Text(sub, Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun RemoteAlbumListRow(album: RemoteAlbum) {
+    val app = LocalApp.current
+    val sub = listOf(album.artist, album.typeLabel).filter { it.isNotEmpty() }.joinToString(" · ")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { app.navigate(Screen.RemoteAlbum(album)) }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Cover(null, Modifier.size(48.dp), size = 160, corner = 8.dp, url = album.imageUrl)
+        Column(Modifier.weight(1f)) {
+            Text(album.title, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotEmpty()) Text(sub, Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

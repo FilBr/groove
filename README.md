@@ -10,7 +10,7 @@ All three share a Kotlin Multiplatform core that holds the Subsonic client, the 
 
 ## Features
 
-- Home shelves, albums, artists, playlists and search, using colours taken from the album art.
+- Home shelves, albums, artists, playlists and search, with curated UI presets (`Editorial`, `Quick Access`, `Collector`, `Minimalist`) and per-section style customization (Tiles, Compact, 2-row grid, Cards, List) directly on each section and in Settings.
 - Album and song ratings, favourites, and multi-select to add tracks to playlists.
 - Shuffle, repeat and autoplay. Autoplay queues similar songs through `getSimilarSongs` (AudioMuse-AI).
 - Synced lyrics.
@@ -49,6 +49,12 @@ gradlew.bat :desktopApp:packageMsi
 The Windows installer bundles `libmpv-2.dll`. Running the desktop app elsewhere needs libmpv installed (`brew install mpv` on the Mac).
 
 ## Tests
+
+Check cross-platform Settings parity against `settings-spec.json`:
+
+```sh
+python3 scripts/check-settings-parity.py
+```
 
 The Continuity integration test runs two simulated devices against a real Navidrome:
 

@@ -92,10 +92,12 @@ object Ink {
     val fill = Color.White.copy(alpha = 0.1f)
 }
 
-/** Serif display face for headlines, or the system face when serif headings are off. */
+/** Display face for headlines: serif in Editorial style, crisp sans in Modern and Minimal. */
 @Composable
-fun display(size: TextUnit, weight: FontWeight = FontWeight.Bold) =
-    TextStyle(fontFamily = if (activePrefs?.serif == false) FontFamily.Default else serifFamily(), fontWeight = weight, fontSize = size, lineHeight = size * 1.1f, letterSpacing = (-0.01).em, color = Ink.primary)
+fun display(size: TextUnit, weight: FontWeight = FontWeight.Bold): TextStyle {
+    val family = if ((activePrefs?.visualStyle ?: VisualStyle.Editorial) == VisualStyle.Editorial) serifFamily() else FontFamily.SansSerif
+    return TextStyle(fontFamily = family, fontWeight = weight, fontSize = size, lineHeight = size * 1.1f, letterSpacing = (-0.01).em, color = Ink.primary)
+}
 
 @Composable
 private fun serifFamily(): FontFamily = FontFamily(

@@ -112,6 +112,11 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
         mpv.mpv_set_property_string(handle, "volume", (level.coerceIn(0f, 1f) * 100).toString())
     }
 
+    /** ReplayGain mode: "no", "track", or "album". */
+    fun setReplayGain(mode: String) {
+        mpv.mpv_set_property_string(handle, "replaygain", mode)
+    }
+
     private fun command(vararg args: String) = mpv.mpv_command(handle, arrayOf(*args, null))
 
     private fun property(name: String): String? {

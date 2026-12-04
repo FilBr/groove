@@ -68,21 +68,29 @@ fun LoginScreen(app: AppState) {
     }
 }
 
+private enum class LoginAuthMode(val label: String) { Password("Password"), ApiKey("API key") }
+
 @Composable
 private fun LoginCard(app: AppState, modifier: Modifier) {
     val saved = remember { app.core.savedServer }
     val server = rememberTextFieldState(saved?.url.orEmpty())
     val user = rememberTextFieldState(saved?.username.orEmpty())
     val password = rememberTextFieldState()
+    val apiKey = rememberTextFieldState()
     val headers = rememberTextFieldState(saved?.headers.orEmpty())
+    var authMode by remember { mutableStateOf(LoginAuthMode.Password) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var showHeaders by remember { mutableStateOf(saved?.headers?.isNotBlank() == true) }
     var fromDevice by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val autofill = LocalAutofillManager.current
-    val usingKey = password.text.trim().startsWith(Credentials.API_KEY_PREFIX)
-    val canSubmit = server.text.isNotBlank() && password.text.isNotBlank() && (user.text.isNotBlank() || usingKey)
+    val usingKey = authMode == LoginAuthMode.ApiKey || password.text.trim().startsWith(Credentials.API_KEY_PREFIX)
+    val canSubmit = server.text.isNotBlank() && if (authMode == LoginAuthMode.ApiKey) {
+        apiKey.text.isNotBlank()
+    } else {
+        password.text.isNotBlank() && (user.text.isNotBlank() || usingKey)
+    }
 
     Column(modifier.fillMaxWidth().glassCard(radius = 24.dp, shadow = true).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column {
@@ -90,15 +98,32 @@ private fun LoginCard(app: AppState, modifier: Modifier) {
             Text("Connect to Navidrome", Modifier.padding(top = 8.dp), style = display(30.sp, FontWeight.Black))
         }
         GlassField("Server", server, placeholder = "https://music.example.com", keyboard = KeyboardType.Uri)
-        GlassField("Username", user, placeholder = "you", contentType = ContentType.Username)
-        GlassField("Password or API key", password, placeholder = "••••••••", secret = true, contentType = ContentType.Password)
-        Text("A Navidrome API key (Navidrome → Players → this device) is safer than your password; with one, the username can stay empty.", style = body(12.sp, color = Ink.secondary))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LoginAuthMode.entries.forEach { mode ->
+                FilterChip(mode.label, authMode == mode) {
+                    authMode = mode
+                    error = null
+                }
+            }
+        }
+        if (authMode == LoginAuthMode.Password) {
+            GlassField("Username", user, placeholder = "you", contentType = ContentType.Username)
+            GlassField("Password", password, placeholder = "••••••••", secret = true, contentType = ContentType.Password)
+        } else {
+            GlassField("API key", apiKey, placeholder = Credentials.API_KEY_PREFIX + "…", secret = true)
+            Text("Create one in Navidrome → Players → this device. Safer than your password and revocable per device.", style = body(12.sp, color = Ink.secondary))
+        }
         Disclosure("Custom headers", showHeaders) { showHeaders = !showHeaders }
         AnimatedVisibility(showHeaders) {
             GlassField("One per line (optional)", headers, placeholder = "Header-Name: value", singleLine = false)
         }
         error?.let { Text(it, style = body(13.sp, FontWeight.Medium, ErrorRed)) }
         AccentButton(if (busy) "Connecting…" else "Connect", Icons.AutoMirrored.Filled.ArrowForward, Modifier.fillMaxWidth(), enabled = canSubmit, busy = busy) {
+            val trimmedKey = apiKey.text.toString().trim()
+            if (authMode == LoginAuthMode.ApiKey && !trimmedKey.startsWith(Credentials.API_KEY_PREFIX)) {
+                error = "Navidrome API keys start with ${Credentials.API_KEY_PREFIX}"
+                return@AccentButton
+            }
             busy = true
             error = null
             scope.launch {
@@ -107,8 +132,10 @@ private fun LoginCard(app: AppState, modifier: Modifier) {
                         val i = l.indexOf(':')
                         if (i <= 0) null else l.substring(0, i).trim() to l.substring(i + 1).trim()
                     }.toMap()
-                    app.core.login(server.text.toString(), user.text.toString(), password.text.toString(), parsed)
-                    autofill?.commit()
+                    val loginUser = if (authMode == LoginAuthMode.ApiKey) "" else user.text.toString()
+                    val loginSecret = if (authMode == LoginAuthMode.ApiKey) trimmedKey else password.text.toString()
+                    app.core.login(server.text.toString(), loginUser, loginSecret, parsed)
+                    if (authMode == LoginAuthMode.Password) autofill?.commit()
                 } catch (e: Exception) {
                     error = e.message ?: "Couldn't connect"
                 } finally {
@@ -127,7 +154,7 @@ private fun LoginCard(app: AppState, modifier: Modifier) {
         }
         AnimatedVisibility(fromDevice) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("On a device that's already set up, open Settings → Devices → Add another device, then enter the code it shows. Both need to be on the same network.", style = body(12.sp, color = Ink.secondary))
+                Text("On a device that's already set up, open Settings → Devices → Pair a new device, then enter the code it shows. Both need to be on the same network.", style = body(12.sp, color = Ink.secondary))
                 JoinWithCode(cancel = false) { fromDevice = false }
             }
         }

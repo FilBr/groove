@@ -26,6 +26,8 @@ import dev.filippo.groove.player.AutoRadio
 import dev.filippo.groove.player.PlayerController
 import dev.filippo.groove.player.QueueMemory
 import dev.filippo.groove.player.RepeatMode
+import dev.filippo.groove.player.ReplayGainMode
+import dev.filippo.groove.player.StreamQuality
 import dev.filippo.groove.player.TrackVariant
 import dev.filippo.groove.player.VariantDisplay
 import dev.filippo.groove.search.SearchHistory
@@ -314,15 +316,53 @@ class GrooveCore(
         scope.launch { client.collect { if (it != null) runCatching { searchHistory.refresh() } } }
     }
 
-    val player = PlayerController(engines, { client.value }, scope) { downloads.localUrl(it) }
+    private val _mobileQuality = MutableStateFlow(
+        StreamQuality.entries.firstOrNull { it.name == store.read("mobileQuality") } ?: StreamQuality.ORIGINAL,
+    )
+    /** Streaming quality cap on metered (cellular) networks; Wi-Fi always streams original quality. */
+    val mobileQuality: StateFlow<StreamQuality> = _mobileQuality.asStateFlow()
 
-    private val _downloadsWifiOnly = MutableStateFlow(store.read("downloadsWifiOnly") == "1")
-    /** Hold downloads while the connection is metered (mobile data, metered hotspots). */
-    val downloadsWifiOnly: StateFlow<Boolean> = _downloadsWifiOnly.asStateFlow()
+    fun setMobileQuality(quality: StreamQuality) {
+        store.write("mobileQuality", quality.name.takeIf { quality != StreamQuality.ORIGINAL })
+        _mobileQuality.value = quality
+        if (_metered.value == true) player.refreshUrls(restartCurrent = false)
+    }
+
+    private val _scrobbling = MutableStateFlow(store.read("scrobbling") != "0")
+    /** Whether plays and now-playing updates are scrobbled to Navidrome. */
+    val scrobbling: StateFlow<Boolean> = _scrobbling.asStateFlow()
+
+    fun setScrobbling(on: Boolean) {
+        store.write("scrobbling", if (on) null else "0")
+        _scrobbling.value = on
+    }
+
+    private val _replayGain = MutableStateFlow(
+        ReplayGainMode.entries.firstOrNull { it.name == store.read("replayGain") } ?: ReplayGainMode.OFF,
+    )
+    /** ReplayGain mode (used on desktop libmpv). */
+    val replayGain: StateFlow<ReplayGainMode> = _replayGain.asStateFlow()
+
+    fun setReplayGain(mode: ReplayGainMode) {
+        store.write("replayGain", mode.name.takeIf { mode != ReplayGainMode.OFF })
+        _replayGain.value = mode
+    }
 
     private val _metered = MutableStateFlow<Boolean?>(null)
     /** Whether the current connection is metered; null where the platform doesn't report it. */
     val networkMetered: StateFlow<Boolean?> = _metered.asStateFlow()
+
+    val player = PlayerController(
+        engines,
+        { client.value },
+        scope,
+        localUrl = { downloads.localUrl(it) },
+        streamQuality = { if (_metered.value == true) _mobileQuality.value else StreamQuality.ORIGINAL },
+    )
+
+    private val _downloadsWifiOnly = MutableStateFlow(store.read("downloadsWifiOnly") == "1")
+    /** Hold downloads while the connection is metered (mobile data, metered hotspots). */
+    val downloadsWifiOnly: StateFlow<Boolean> = _downloadsWifiOnly.asStateFlow()
 
     fun setDownloadsWifiOnly(on: Boolean) {
         store.write("downloadsWifiOnly", if (on) "1" else null)
@@ -331,8 +371,12 @@ class GrooveCore(
     }
 
     fun meteredChanged(metered: Boolean) {
+        val changed = _metered.value != metered
         _metered.value = metered
         updateDownloadsAllowed()
+        if (changed && _mobileQuality.value != StreamQuality.ORIGINAL) {
+            player.refreshUrls(restartCurrent = false)
+        }
     }
 
     private val _songCacheLimit = MutableStateFlow(store.read("songCacheBytes")?.toLongOrNull() ?: DEFAULT_SONG_CACHE)
@@ -1026,7 +1070,7 @@ class GrooveCore(
             val song = s.current
             if (song?.id != lastId) {
                 val prev = lastId
-                if (prev != null && lastDurationMs > 30_000 && maxPosition >= minOf(lastDurationMs / 2, 240_000)) {
+                if (_scrobbling.value && prev != null && lastDurationMs > 30_000 && maxPosition >= minOf(lastDurationMs / 2, 240_000)) {
                     val play = ScrobbleQueue.Play(prev, lastStartMs)
                     launch {
                         val c = client.value
@@ -1034,7 +1078,7 @@ class GrooveCore(
                     }
                 }
                 lastStartMs = Clock.System.now().toEpochMilliseconds()
-                if (song != null) launch { runCatching { client.value?.scrobble(song.id, submission = false) } }
+                if (_scrobbling.value && song != null) launch { runCatching { client.value?.scrobble(song.id, submission = false) } }
                 lastId = song?.id
                 maxPosition = 0
             }

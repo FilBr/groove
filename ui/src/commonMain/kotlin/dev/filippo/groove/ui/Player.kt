@@ -252,7 +252,7 @@ private fun PlayerPages(song: Song, p: Palette, modifier: Modifier) {
         AnimatedContent(app.playerPage, transitionSpec = { fadeIn(tween(220, 60)) togetherWith fadeOut(tween(120)) }, label = "page") { page ->
             when (page) {
                 PlayerPage.Cover -> BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    val side = minOf(maxWidth, maxHeight) * app.prefs.coverSize.scale
+                    val side = minOf(maxWidth, maxHeight)
                     Cover(
                         song.coverArt,
                         Modifier.size(side)
