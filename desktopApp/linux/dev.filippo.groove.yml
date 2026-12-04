@@ -1,0 +1,43 @@
+id: dev.filippo.groove
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: groove
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --own-name=org.mpris.MediaPlayer2.groove
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.NetworkManager
+
+modules:
+  - name: groove
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/opt/groove /app/bin /app/lib
+      - cp -r groove-dist/* /app/opt/groove/
+      - |
+        cat <<'EOF' > /app/bin/groove
+        #!/bin/sh
+        exec /app/opt/groove/bin/groove "$@"
+        EOF
+      - chmod +x /app/bin/groove
+      - install -Dm644 dev.filippo.groove.desktop /app/share/applications/dev.filippo.groove.desktop
+      - install -Dm644 dev.filippo.groove.metainfo.xml /app/share/metainfo/dev.filippo.groove.metainfo.xml
+      - install -Dm644 groove.png /app/share/icons/hicolor/512x512/apps/dev.filippo.groove.png
+    sources:
+      - type: dir
+        path: ../build/compose/binaries/main-release/app/groove
+        dest: groove-dist
+      - type: file
+        path: dev.filippo.groove.desktop
+      - type: file
+        path: dev.filippo.groove.metainfo.xml
+      - type: file
+        path: ../../icons/groove.png

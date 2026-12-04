@@ -1,0 +1,105 @@
+name: Linux packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach packages to (or a branch, for a test build kept as artifacts)
+        required: true
+      release:
+        description: Release to attach to, if not the tag (e.g. packaging-only fixes to an existing release)
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Linux packaging & validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            dpkg-dev fakeroot desktop-file-utils appstream libfuse2 python3-yaml
+
+      - name: Bundle audio-only libmpv.so.2 (built by libmpv.yml)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p desktopApp/build/mpv/linux
+          if gh release download libmpv-audio-0.42.0 -p libmpv.so.2 -D desktopApp/build/mpv/linux; then
+            ls -lh desktopApp/build/mpv/linux
+          else
+            echo "::warning::libmpv.so.2 not yet published on libmpv-audio-0.42.0; falling back to distro libmpv2"
+            sudo apt-get install -y --no-install-recommends libmpv2
+            cp -L /usr/lib/x86_64-linux-gnu/libmpv.so.2 desktopApp/build/mpv/linux/libmpv.so.2
+          fi
+
+      - name: Build release distributable and .deb
+        run: ./gradlew :desktopApp:createReleaseDistributable :desktopApp:packageReleaseDeb --console=plain
+
+      - name: Validate Linux metadata and Flatpak manifest
+        run: |
+          desktop-file-validate desktopApp/linux/dev.filippo.groove.desktop
+          appstreamcli validate --no-net desktopApp/linux/dev.filippo.groove.metainfo.xml
+          python3 - <<'PY'
+          import yaml
+          with open("desktopApp/linux/dev.filippo.groove.yml", "r", encoding="utf-8") as f:
+              manifest = yaml.safe_load(f)
+          assert manifest["id"] == "dev.filippo.groove", manifest
+          finish = set(manifest["finish-args"])
+          for required in (
+              "--own-name=org.mpris.MediaPlayer2.groove",
+              "--talk-name=org.freedesktop.secrets",
+              "--talk-name=org.kde.StatusNotifierWatcher",
+          ):
+              assert required in finish, f"Missing Flatpak permission: {required}"
+          print("Flatpak manifest validated:", manifest["id"])
+          PY
+
+      - name: Build self-contained AppImage
+        env:
+          TAG: ${{ inputs.release || inputs.tag }}
+        run: |
+          version=${TAG#v}; [[ $version =~ ^[0-9.]+$ ]] || version=0.2.0
+          mkdir -p out AppDir/usr/lib AppDir/usr/share/metainfo
+          cp -r desktopApp/build/compose/binaries/main-release/app/groove AppDir/usr/groove
+          cp desktopApp/build/mpv/linux/libmpv.so.2 AppDir/usr/lib/libmpv.so.2
+          cp desktopApp/linux/dev.filippo.groove.desktop AppDir/dev.filippo.groove.desktop
+          cp desktopApp/linux/dev.filippo.groove.metainfo.xml AppDir/usr/share/metainfo/dev.filippo.groove.metainfo.xml
+          cp icons/groove.png AppDir/dev.filippo.groove.png
+          cat <<'EOF' > AppDir/AppRun
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          export APPDIR="$HERE"
+          export LD_LIBRARY_PATH="$HERE/usr/lib:${LD_LIBRARY_PATH:-}"
+          exec "$HERE/usr/groove/bin/groove" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool AppDir "out/Groove-${version}-x86_64.AppImage"
+          cp desktopApp/build/compose/binaries/main-release/deb/*.deb "out/Groove-${version}-amd64.deb"
+          ls -lh out
+
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release || inputs.tag }}
+        if: startsWith(inputs.release || inputs.tag, 'v')
+        run: |
+          gh release upload "$TAG" out/*.deb out/*.AppImage --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: out/*

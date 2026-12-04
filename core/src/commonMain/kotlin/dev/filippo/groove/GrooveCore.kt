@@ -1516,15 +1516,18 @@ class GrooveCore internal constructor(
         control(RemoteCommand("load", 0, list)) { player.load(list, 0, original = songs) }
     }
 
-    fun toggleShuffle() {
-        val on = !nowPlaying.value.shuffle
+    fun toggleShuffle() = setShuffle(!nowPlaying.value.shuffle)
+
+    fun setShuffle(on: Boolean) {
         control(RemoteCommand("shuffle", if (on) 1 else 0)) { player.setShuffle(on) }
     }
 
     /** Off → all → one → off. */
-    fun cycleRepeat() {
-        val mode = (nowPlaying.value.repeat + 1) % 3
-        control(RemoteCommand("repeat", mode.toLong())) { player.setRepeat(mode) }
+    fun cycleRepeat() = setRepeat((nowPlaying.value.repeat + 1) % 3)
+
+    fun setRepeat(mode: Int) {
+        val normalized = mode.coerceIn(RepeatMode.OFF, RepeatMode.ONE)
+        control(RemoteCommand("repeat", normalized.toLong())) { player.setRepeat(normalized) }
     }
 
     fun toggle() = control(RemoteCommand("toggle")) { player.toggle() }

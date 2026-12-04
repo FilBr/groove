@@ -110,14 +110,14 @@ def main() -> int:
                 if re.search(ctrl["composePattern"], mac_text):
                     errors.append(f"Phone-only control '{cid}' leaked into macApp.")
 
-            if "android" in ctrl["platforms"] or "windows" in ctrl["platforms"]:
+            if any(p in ctrl["platforms"] for p in ("android", "windows", "linux")):
                 pat = ctrl.get("composePattern")
                 if pat and not re.search(pat, compose_text):
                     errors.append(f"Control '{cid}' missing in Compose ui (expected pattern `{pat}`).")
 
     # Verify phone-only swipe settings are gated behind !LocalWide.current in Compose
     if "swipeLeft" in compose_text and "!LocalWide.current" not in compose_text:
-        errors.append("Compose swipe controls must be gated behind `!LocalWide.current` so Windows hides them.")
+        errors.append("Compose swipe controls must be gated behind `!LocalWide.current` so desktop hides them.")
 
     # 4. Every persisted UI preference key in Prefs.kt and Appearance.swift is accounted for
     compose_pref_keys = set(
