@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -196,7 +197,7 @@ fun ConfirmDialog(title: String, message: String, action: String, onDismiss: () 
 
 class Choice(val title: String, val icon: ImageVector?, val primary: Boolean = false, val onClick: () -> Unit)
 
-/** Dialog with a title, a line of explanation and a row of pill actions; each closes it. */
+/** Dialog with a title, an optional line of explanation and pill actions that wrap; each closes it. */
 @Composable
 fun ChoiceDialog(title: String, message: String, onDismiss: () -> Unit, vararg choices: Choice) {
     Dialog(onDismissRequest = onDismiss) {
@@ -205,8 +206,8 @@ fun ChoiceDialog(title: String, message: String, onDismiss: () -> Unit, vararg c
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(title, style = display(24.sp, FontWeight.Black))
-            Text(message, style = body(14.sp, color = Ink.secondary))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (message.isNotEmpty()) Text(message, style = body(14.sp, color = Ink.secondary))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 choices.forEach { c ->
                     val click = { onDismiss(); c.onClick() }
                     if (c.primary) AccentButton(c.title, c.icon, onClick = click) else OutlineButton(c.title, c.icon, onClick = click)

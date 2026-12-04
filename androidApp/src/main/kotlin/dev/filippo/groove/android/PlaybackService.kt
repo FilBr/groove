@@ -55,6 +55,7 @@ class PlaybackService : MediaSessionService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) systemRoutes = SystemRoutes(this) { player.refreshDevice() }
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
+            .setBitmapLoader(CoverLoader(this, core, scope))
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo) =
                     MediaSession.ConnectionResult.AcceptedResultBuilder(session)

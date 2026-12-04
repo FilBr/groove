@@ -3,9 +3,11 @@ package dev.filippo.groove.continuity
 import dev.filippo.groove.platform.KeyValueStore
 import dev.filippo.groove.player.PlayerController
 import dev.filippo.groove.player.QueueMemory
-import dev.filippo.groove.subsonic.CONTINUITY_MARKER
+import dev.filippo.groove.player.SavedQueue
 import dev.filippo.groove.subsonic.Song
 import dev.filippo.groove.subsonic.SubsonicClient
+import dev.filippo.groove.subsonic.redact
+import dev.filippo.groove.sync.SettingsSync
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
@@ -26,9 +28,9 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.random.Random
@@ -36,14 +38,16 @@ import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 import kotlin.time.TimeSource
 
-/** What each device publishes in the comment of its own hidden playlist. */
+/** What each device tells the others on the home network. */
 @Serializable
 internal data class DeviceStatus(
     val id: String,
     val name: String,
     val platform: String,
-    /** Wall-clock ms of this write; devices not seen for [ONLINE_MS] are offline. */
-    val seen: Long,
+    /** The Navidrome account this device is signed in to; others ignore statuses from a different one. */
+    val user: Identity = Identity(),
+    /** Local time this status arrived; devices not heard from for [ONLINE_MS] are offline. Not sent. */
+    val seen: Long = 0,
     /** When this device last started playing; the latest claim holds the session. */
     val claim: Long = 0,
     val playing: Boolean = false,
@@ -55,14 +59,28 @@ internal data class DeviceStatus(
     val song: Song? = null,
     /** Bumped whenever this device saved a different song list to the server play queue. */
     val queueRev: Long = 0,
-    /** The user has the app on screen and may send commands any moment. */
-    val focus: Boolean = false,
     val shuffle: Boolean = false,
     val repeat: Int = 0,
     /** Speaker this device is casting to. */
     val speaker: String? = null,
+    /** Going away (app quitting or signing out). */
+    val bye: Boolean = false,
     val cmds: List<ServerCommand> = emptyList(),
 )
+
+/** Navidrome user and the addresses of their server, compared case-insensitively. */
+@Serializable
+internal data class Identity(val username: String = "", val servers: List<String> = emptyList()) {
+    fun matches(other: Identity): Boolean =
+        username.isNotEmpty() && username.equals(other.username, ignoreCase = true) && servers.any { it in other.servers }
+
+    companion object {
+        fun of(username: String, vararg urls: String?) = Identity(
+            username.lowercase(),
+            urls.mapNotNull { url -> url?.substringAfter("://")?.substringBefore('/')?.lowercase()?.takeIf { it.isNotBlank() } }.distinct(),
+        )
+    }
+}
 
 /** Last known state of the other devices, so the active one shows right away at launch. */
 @Serializable
@@ -91,22 +109,31 @@ internal data class ServerCommand(
 )
 
 /**
- * Continuity through Navidrome alone: each device writes its status (and commands for others) into the
- * comment of its own hidden playlist, polls everyone else's, and the session queue lives in the play queue.
+ * Continuity without anything extra on the server:
+ * - At home, paired devices (settings sync) send each other their status and commands directly, encrypted, the moment
+ *   something changes: Spotify Connect–style control.
+ * - Anywhere, the Navidrome play queue carries the session: a device that isn't reachable directly shows up as
+ *   [elsewhere] ("Continue here"), and a device that notices its queue was taken over pauses.
  */
 @OptIn(ExperimentalTime::class, FlowPreview::class)
-class ServerContinuity internal constructor(
+class GrooveContinuity internal constructor(
     private val scope: CoroutineScope,
     private val player: PlayerController,
     private val queueMemory: QueueMemory,
     private val client: () -> SubsonicClient?,
     private val store: KeyValueStore,
+    private val sync: SettingsSync?,
+    private val identity: () -> Identity,
     override val deviceId: String,
     private val deviceName: String,
     private val platform: String,
     private val foreground: StateFlow<Boolean>,
     private val focused: StateFlow<Boolean> = foreground,
     private val speaker: StateFlow<String?> = MutableStateFlow(null),
+    /** Relays the same messages between this user's devices away from home, when the server has one. */
+    private val sidecar: SidecarLink? = null,
+    /** Stops playback here for another device; a casting device also lets go of its speaker. */
+    private val stopHere: suspend () -> Unit = { player.pause() },
 ) : Continuity {
     private val _connected = MutableStateFlow(false)
     override val connected: StateFlow<Boolean> = _connected.asStateFlow()
@@ -123,47 +150,66 @@ class ServerContinuity internal constructor(
     private val _remote = MutableStateFlow<RemoteSession?>(null)
     override val remote: StateFlow<RemoteSession?> = _remote.asStateFlow()
 
+    private val _elsewhere = MutableStateFlow<Elsewhere?>(null)
+    override val elsewhere: StateFlow<Elsewhere?> = _elsewhere.asStateFlow()
+
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val jobs = mutableListOf<Job>()
-    private val writeLock = Mutex()
+    private val stateLock = Mutex()
     private val publishRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val statusArrived = MutableSharedFlow<DeviceStatus>(extraBufferCapacity = 16)
 
     private var claim = 0L
     private var pausedAt = 0L
     private var wasPlaying = false
+    private var statuses: Map<String, DeviceStatus> = emptyMap()
     private var online: Map<String, DeviceStatus> = emptyMap()
     private var outbox: List<ServerCommand> = emptyList()
-    private val executed = mutableSetOf<String>()
-    private var cleaned = false
+    private val executed = LinkedHashSet<String>()
 
     private var remoteKey: Any? = null
     private var queueCache: Pair<String, Long>? = null
     private var queueSongs: List<Song> = emptyList()
+    private var serverQueue: SavedQueue? = null
 
-    private val playlistKey get() = client()?.credentials?.let { "continuityPlaylist@${it.serverUrl}|${it.username}" }
-    private val playlistName get() = "Groove · $deviceName"
     private val cacheKey get() = client()?.credentials?.let { "continuityCache@${it.serverUrl}|${it.username}" }
 
     init {
-        queueMemory.canPush = { player.state.value.playing || online.values.none { it.claim > claim } }
+        queueMemory.canPush = { player.state.value.playing || (online.values.none { it.claim > claim } && _elsewhere.value == null) }
     }
 
     override fun start() {
-        jobs += scope.launch { pollLoop() }
+        restoreCache()
+        sync?.onMessage = { from, kind, body -> if (kind == KIND) scope.launch { receive(from, body) } }
+        sync?.onPeerFound = { publishRequests.tryEmit(Unit) }
+        sidecar?.onMessage = { from, kind, body -> if (kind == KIND) scope.launch { receive(from, body) } }
+        jobs += scope.launch { sidecar?.ready?.collect { publishRequests.tryEmit(Unit) } }
+        queueMemory.onTakenOver = { takenOver(it) }
         jobs += scope.launch { publishLoop() }
+        jobs += scope.launch { expireLoop() }
+        jobs += scope.launch { elsewhereLoop() }
         jobs += scope.launch {
             player.state.map { it.playing }.distinctUntilChanged().collect { playing ->
-                if (playing && !wasPlaying) claim = now()
+                if (playing && !wasPlaying) {
+                    claim = now()
+                    _elsewhere.value = null
+                }
                 if (!playing && wasPlaying) pausedAt = now()
                 wasPlaying = playing
             }
         }
+        _connected.value = true
+        removeLegacyMailboxes()
     }
 
     override fun stop() {
         jobs.forEach { it.cancel() }
         jobs.clear()
+        sync?.onMessage = null
+        sync?.onPeerFound = null
+        sidecar?.onMessage = null
         queueMemory.canPush = { true }
+        queueMemory.onTakenOver = null
         _connected.value = false
     }
 
@@ -176,13 +222,24 @@ class ServerContinuity internal constructor(
         }
     }
 
+    override fun continueHere() {
+        val session = _elsewhere.value ?: return
+        val queue = serverQueue ?: return
+        _elsewhere.value = null
+        claim = now()
+        queueMemory.adopt(queue)
+        queueMemory.tookOver()
+        val index = queue.index.coerceIn(queue.songs.indices)
+        player.load(queue.songs, index, session.positionNow(), play = true)
+    }
+
     override fun command(target: String, command: RemoteCommand) {
         val session = _remote.value
         when (command.action) {
             "load" -> scope.launch {
                 val queue = command.queue ?: return@launch
                 val index = (command.value ?: 0).toInt().coerceIn(queue.indices)
-                runCatching { saveQueue(queue, index) }.onFailure { _lastError.value = it.message; return@launch }
+                runCatching { saveQueue(queue, index) }.onFailure { _lastError.value = redact(it.message); return@launch }
                 send(ServerCommand(newId(), target, "load", now(), songId = queue[index].id))
             }
             "skipTo" -> {
@@ -196,7 +253,7 @@ class ServerContinuity internal constructor(
             }
             else -> send(ServerCommand(newId(), target, command.action, now(), command.value))
         }
-        // Reflects the change right away instead of waiting for the next poll.
+        // Reflects the change right away instead of waiting for the device to answer.
         if (session != null) {
             val st = session.state
             val optimistic = when (command.action) {
@@ -225,9 +282,9 @@ class ServerContinuity internal constructor(
     private fun handOff(target: String) {
         val song = player.state.value.current ?: return
         scope.launch {
-            runCatching { queueMemory.pushNow() }.onFailure { _lastError.value = it.message; return@launch }
-            player.pause()
+            stopHere()
             val pos = player.positionNow()
+            runCatching { queueMemory.handOver(pos) }.onFailure { player.play(); _lastError.value = redact(it.message); return@launch }
             val s = player.state.value
             send(ServerCommand(newId(), target, "takeover", now(), pos, song.id, shuffle = s.shuffle, repeat = s.repeat))
         }
@@ -235,12 +292,15 @@ class ServerContinuity internal constructor(
 
     /** Tells the active remote device to stop and, once it has (or after [RELEASE_WAIT_MS]), starts its session here where it stopped. */
     private fun pull() {
-        val from = _activeDeviceId.value?.let { online[it] } ?: return
+        val from = _activeDeviceId.value?.let { online[it] } ?: return continueHere()
         val song = from.song ?: return
         scope.launch {
             claim = now()
             send(ServerCommand(newId(), from.id, "release", now()))
-            val queue = runCatching { client()?.playQueue()?.songs }.getOrNull().orEmpty()
+            val saved = runCatching { client()?.playQueue() }.getOrNull()
+            saved?.let(queueMemory::adopt)
+            queueMemory.tookOver()
+            val queue = saved?.songs.orEmpty()
             val (songs, index) = queue.indexOfFirst { it.id == song.id }.let { if (it >= 0) queue to it else listOf(song) to 0 }
             val stopped = if (from.playing) awaitStopped(from.id) else from
             val stoppedOnSong = stopped?.takeIf { it.song?.id == song.id }
@@ -250,18 +310,9 @@ class ServerContinuity internal constructor(
         }
     }
 
-    /** The device's status once it reports being paused, read straight from its mailbox; null if it doesn't in time. */
+    /** The device's status once it reports being paused; null if it doesn't in time. */
     private suspend fun awaitStopped(id: String): DeviceStatus? = withTimeoutOrNull(RELEASE_WAIT_MS) {
-        while (true) {
-            delay(250)
-            val status = runCatching {
-                client()?.allPlaylists()?.filter { it.isContinuity }?.firstNotNullOfOrNull { p ->
-                    runCatching { json.decodeFromString(DeviceStatus.serializer(), p.comment!!.removePrefix(CONTINUITY_MARKER)) }.getOrNull()?.takeIf { it.id == id }
-                }
-            }.getOrNull()
-            if (status != null && !status.playing) return@withTimeoutOrNull status
-        }
-        @Suppress("UNREACHABLE_CODE") null
+        statusArrived.first { it.id == id && !it.playing }
     }
 
     /** Once playback has really started (after buffering), seeks once if it lags [target] noticeably. */
@@ -286,73 +337,52 @@ class ServerContinuity internal constructor(
         publishRequests.tryEmit(Unit)
     }
 
-    private suspend fun pollLoop() {
-        restoreCache()
+    private suspend fun receive(from: String, body: String) {
+        val status = runCatching { json.decodeFromString(DeviceStatus.serializer(), body) }.getOrNull() ?: return
+        // Only this user's devices count, even inside the same sync group.
+        if (status.id != from || status.id == deviceId || !status.user.matches(me())) return
+        val isNew: Boolean
+        val due: List<ServerCommand>
+        stateLock.withLock {
+            // The same status can come both directly and through the sidecar, in any order.
+            if (!status.bye && (statuses[from]?.at ?: 0) > status.at) return
+            isNew = from !in online
+            statuses = if (status.bye) statuses - from else statuses + (from to status.copy(seen = now()))
+            refresh()
+            due = status.cmds.filter { it.to == deviceId && it.id !in executed && now() - it.at < COMMAND_TTL_MS }
+            executed += due.map { it.id }
+            while (executed.size > MAX_EXECUTED) executed.remove(executed.first())
+        }
+        statusArrived.tryEmit(status)
+        // Lets a device that just appeared learn about this one right away.
+        if (isNew && !status.bye) publishRequests.tryEmit(Unit)
+        due.forEach(::execute)
+    }
+
+    /** Drops devices that went quiet. */
+    private suspend fun expireLoop() {
         while (true) {
-            // Keeps following a playing remote device in the background, so the notification stays current.
-            val awake = combine(foreground, player.state.map { it.playing }, _remote.map { it != null }) { fg, local, remote ->
-                fg || local || remote
-            }
-            // A device that just stopped (e.g. handed off) keeps following for a while, like Spotify.
-            // Idle devices still look now and then, so one that starts playing elsewhere shows up.
-            if (!awake.first() && now() - pausedAt > PAUSED_ACTIVE_MS) withTimeoutOrNull(IDLE_POLL_MS) { awake.first { it } }
-            try {
-                poll()
-                _connected.value = true
-                _lastError.value = null
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                _connected.value = false
-                _lastError.value = e.message ?: e::class.simpleName
-            }
-            val interacting = online.values.any { it.focus } || (focused.value && _activeDeviceId.value != deviceId)
-            val interval = when {
-                interacting -> FAST_POLL_MS
-                // Playing here with other devices around: a hand-off to elsewhere should silence this one soon.
-                _activeDeviceId.value == deviceId && player.state.value.playing && online.keys.any { it != deviceId } -> PLAYING_POLL_MS
-                foreground.value && focused.value -> POLL_MS
-                else -> BACKGROUND_POLL_MS
-            }
-            // Wakes early when this device gains focus so its controls feel live right away.
-            withTimeoutOrNull(interval) { focused.drop(1).first { it } }
+            delay(EXPIRE_EVERY_MS)
+            stateLock.withLock { refresh() }
         }
     }
 
-    private suspend fun poll() {
-        val c = client() ?: return
-        val playlists = c.allPlaylists().filter { it.isContinuity }
+    private suspend fun refresh() {
         val now = now()
-        val statuses = playlists.mapNotNull { p ->
-            val status = runCatching { json.decodeFromString(DeviceStatus.serializer(), p.comment!!.removePrefix(CONTINUITY_MARKER)) }.getOrNull()
-            status?.let { p to it }
-        }
-        statuses.firstOrNull { it.second.id == deviceId }?.let { (p, _) ->
-            playlistKey?.let { store.write(it, p.id) }
-            if (p.name != playlistName) runCatching { c.updatePlaylist(p.id, name = playlistName) }
-        }
-        if (!cleaned) {
-            cleaned = true
-            statuses.filter { now - it.second.seen > STALE_MS && it.second.id != deviceId }
-                .forEach { runCatching { c.deletePlaylist(it.first.id) } }
-        }
-        online = statuses.map { it.second }.filter { it.id != deviceId && now - it.seen < ONLINE_MS }.associateBy { it.id }
+        statuses = statuses.filterValues { now - it.seen < ONLINE_MS }
+        online = statuses
         _devices.value = listOf(DeviceInfo(deviceId, deviceName, platform)) +
             online.values.sortedBy { it.name }.map { DeviceInfo(it.id, it.name, it.platform) }
         updateActive(now)
         saveCache()
-        online.values.forEach { status ->
-            status.cmds.filter { it.to == deviceId && it.id !in executed && now - it.at < COMMAND_TTL_MS }.forEach {
-                executed += it.id
-                execute(it)
-            }
-        }
     }
 
-    private suspend fun restoreCache() {
+    private fun restoreCache() {
         val key = cacheKey ?: return
         val cache = store.read(key)?.let { runCatching { json.decodeFromString(ContinuityCache.serializer(), it) }.getOrNull() } ?: return
         val now = now()
-        online = cache.statuses.filter { it.id != deviceId && now - it.seen < ONLINE_MS }.associateBy { it.id }
+        statuses = cache.statuses.filter { it.id != deviceId && now - it.seen < ONLINE_MS }.associateBy { it.id }
+        online = statuses
         if (online.isEmpty()) return
         _devices.value = listOf(DeviceInfo(deviceId, deviceName, platform)) +
             online.values.sortedBy { it.name }.map { DeviceInfo(it.id, it.name, it.platform) }
@@ -360,7 +390,7 @@ class ServerContinuity internal constructor(
             queueCache = cache.queueOwner to cache.queueRev
             queueSongs = cache.queue
         }
-        updateActive(now)
+        scope.launch { stateLock.withLock { updateActive(now) } }
     }
 
     private fun saveCache() {
@@ -396,6 +426,8 @@ class ServerContinuity internal constructor(
             _remote.value = null
             return
         }
+        // A device under direct control isn't "elsewhere".
+        _elsewhere.value = null
         val song = active.song ?: return
         if (active.queueRev > 0 && queueCache != active.id to active.queueRev) {
             queueSongs = runCatching { client()?.playQueue()?.songs }.getOrNull().orEmpty()
@@ -412,7 +444,8 @@ class ServerContinuity internal constructor(
     private fun execute(command: ServerCommand) {
         when (command.action) {
             "play" -> player.play()
-            "pause", "release" -> player.pause()
+            "pause" -> player.pause()
+            "release" -> scope.launch { stopHere() }
             "toggle" -> player.toggle()
             "next" -> player.next()
             "previous" -> player.previous()
@@ -437,10 +470,13 @@ class ServerContinuity internal constructor(
                 if (command.action == "remove") player.remove(from) else command.index?.let { player.move(from, it) }
             }
             "load", "takeover" -> scope.launch {
-                val queue = runCatching { client()?.playQueue()?.songs }.getOrNull() ?: return@launch
+                val saved = runCatching { client()?.playQueue() }.getOrNull() ?: return@launch
+                queueMemory.adopt(saved)
+                val queue = saved.songs
                 val index = queue.indexOfFirst { it.id == command.songId }
                 if (index < 0) return@launch
                 claim = now()
+                queueMemory.tookOver()
                 val position = if (command.action == "takeover") command.value ?: 0 else 0
                 player.load(queue, index, position, play = true)
                 if (command.shuffle != null && command.repeat != null) player.adoptModes(command.shuffle, command.repeat)
@@ -449,28 +485,68 @@ class ServerContinuity internal constructor(
         }
     }
 
+    /** Another client saved the play queue while this device was playing: it took the session, so stop here. */
+    private fun takenOver(remote: SavedQueue) {
+        scope.launch { stopHere() }
+        serverQueue = remote
+        _elsewhere.value = remote.toElsewhere()
+    }
+
+    /** Watches the server play queue for a session going on somewhere this device can't reach directly. */
+    private suspend fun elsewhereLoop() {
+        val watching = combine(foreground, player.state.map { it.playing }) { fg, playing -> fg && !playing }.distinctUntilChanged()
+        while (true) {
+            watching.first { it }
+            checkElsewhere()
+            withTimeoutOrNull(ELSEWHERE_POLL_MS) { focused.drop(1).first { it } }
+        }
+    }
+
+    private suspend fun checkElsewhere() {
+        val c = client() ?: return
+        val remote = runCatching { c.playQueue() }.getOrNull()
+        serverQueue = remote
+        val fresh = remote != null && remote.songs.isNotEmpty() && !queueMemory.isOurs(remote) && now() - remote.savedAtMs < ELSEWHERE_MS
+        val directlyVisible = online.values.any { it.playing || now() - it.pausedAt < ELSEWHERE_MS }
+        _elsewhere.value = if (fresh && !directlyVisible && !player.state.value.playing) remote!!.toElsewhere() else null
+    }
+
+    private fun SavedQueue.toElsewhere(): Elsewhere {
+        val song = songs[index.coerceIn(songs.indices)]
+        val age = (now() - savedAtMs).coerceAtLeast(0)
+        // Playing devices save every few seconds, so a fresh save means it's most likely still playing.
+        val playing = age < PLAYING_SAVE_MS
+        val duration = song.duration * 1000L
+        val position = (positionMs + if (playing) age else 0).let { if (duration > 0) it.coerceAtMost(duration) else it }
+        return Elsewhere(song, position, playing, changedBy.takeIf { !it.equals(CLIENT_NAME, ignoreCase = true) }, TimeSource.Monotonic.markNow())
+    }
+
     private suspend fun publishLoop() {
         val heartbeat = flow {
             while (true) {
                 delay(HEARTBEAT_MS)
-                if (foreground.value || player.state.value.playing) emit(Unit)
+                if (foreground.value || player.state.value.playing) {
+                    sync?.announce()
+                    emit(Unit)
+                }
             }
         }
         val changes = player.state.map { listOf(it.current?.id, it.playing, it.index, it.buffering, it.shuffle, it.repeat) }.distinctUntilChanged().drop(1).map { }
         val focusChanges = combine(focused, foreground) { f, fg -> f && fg }.distinctUntilChanged().drop(1).map { }
+        sync?.announce()
         merge(flow { emit(Unit) }, changes, focusChanges, player.userActions, queueMemory.queueRev.drop(1).map { }, speaker.drop(1).map { }, publishRequests, heartbeat)
-            .debounce(300)
-            .collect { runCatching { publish() }.onFailure { if (it is CancellationException) throw it; _lastError.value = it.message } }
+            .debounce(150)
+            .collect { runCatching { publish() }.onFailure { if (it is CancellationException) throw it; _lastError.value = redact(it.message) } }
     }
 
-    /** Marks this device offline right away, e.g. when the app quits. */
+    /** Tells the other devices right away that this one is going, e.g. when the app quits or signs out. */
     internal suspend fun leave() {
         stop()
-        withTimeoutOrNull(2_000) { runCatching { publish(offline = true) } }
+        withTimeoutOrNull(2_000) { runCatching { publish(bye = true) } }
     }
 
-    private suspend fun publish(offline: Boolean = false): Unit = writeLock.withLock {
-        val c = client() ?: return
+    private suspend fun publish(bye: Boolean = false) {
+        if (sync == null && sidecar == null) return
         val s = player.state.value
         val now = now()
         outbox = outbox.filter { now - it.at < COMMAND_TTL_MS }
@@ -478,56 +554,65 @@ class ServerContinuity internal constructor(
             id = deviceId,
             name = deviceName,
             platform = platform,
-            seen = if (offline) 0 else now,
+            user = me(),
             claim = claim,
-            playing = s.playing && !offline,
+            playing = s.playing && !bye,
             pausedAt = pausedAt,
             pos = player.positionNow(),
             at = now,
             song = s.current?.slim(),
             queueRev = queueMemory.queueRev.value,
-            focus = focused.value && foreground.value && !offline,
             shuffle = s.shuffle,
             repeat = s.repeat,
-            speaker = speaker.value.takeIf { !offline },
+            speaker = speaker.value.takeIf { !bye },
+            bye = bye,
             cmds = outbox,
         )
-        val comment = CONTINUITY_MARKER + json.encodeToString(DeviceStatus.serializer(), status)
-        val key = playlistKey ?: return
-        val id = store.read(key) ?: c.createPlaylist(playlistName).also { store.write(key, it) }
-        try {
-            c.updatePlaylist(id, comment = comment)
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            // The playlist was deleted elsewhere: start a new one.
-            val fresh = c.createPlaylist(playlistName)
-            store.write(key, fresh)
-            c.updatePlaylist(fresh, comment = comment)
+        val text = json.encodeToString(DeviceStatus.serializer(), status)
+        sidecar?.send(KIND, text)
+        sync?.sendToPeers(KIND, text)
+    }
+
+    /** Older builds kept a hidden "Groove · <device>" playlist per device: remove this user's. */
+    private fun removeLegacyMailboxes() {
+        if (store.read(LEGACY_CLEANED) == client()?.credentials?.username) return
+        scope.launch {
+            val c = client() ?: return@launch
+            val me = c.credentials.username
+            val mailboxes = runCatching { c.allPlaylists() }.getOrNull()?.filter { it.isContinuity && it.owner.equals(me, ignoreCase = true) } ?: return@launch
+            val failed = mailboxes.count { runCatching { c.deletePlaylist(it.id) }.isFailure }
+            if (failed == 0) store.write(LEGACY_CLEANED, me)
         }
     }
+
+    private var lastIdentity = Identity()
+
+    /** Still known while signing out, so the goodbye reaches the other devices. */
+    private fun me(): Identity = identity().takeIf { it.username.isNotEmpty() }?.also { lastIdentity = it } ?: lastIdentity
 
     private fun livePosition(status: DeviceStatus): Long =
         if (status.playing) (status.pos + now() - status.at).coerceAtLeast(0) else status.pos
 
     private fun Song.slim() = Song(id, title, artist, album, albumId, coverArt, duration, artistId = artistId)
 
-
     private fun now() = Clock.System.now().toEpochMilliseconds()
 
     private fun newId() = "$deviceId-${now()}-${Random.nextInt(1000)}"
 
     private companion object {
+        const val KIND = "continuity"
+        const val CLIENT_NAME = "groove"
+        const val LEGACY_CLEANED = "continuityLegacyCleaned"
         const val CATCH_UP_MS = 400L
-        const val FAST_POLL_MS = 1_000L
-        const val POLL_MS = 3_000L
-        const val PLAYING_POLL_MS = 2_000L
         const val RELEASE_WAIT_MS = 3_000L
-        const val BACKGROUND_POLL_MS = 5_000L
-        const val IDLE_POLL_MS = 60_000L
         const val HEARTBEAT_MS = 30_000L
         const val ONLINE_MS = 75_000L
+        const val EXPIRE_EVERY_MS = 15_000L
         const val COMMAND_TTL_MS = 20_000L
+        const val MAX_EXECUTED = 500
         const val PAUSED_ACTIVE_MS = 10 * 60_000L
-        const val STALE_MS = 30L * 24 * 60 * 60_000
+        const val ELSEWHERE_POLL_MS = 15_000L
+        const val ELSEWHERE_MS = 2 * 60_000L
+        const val PLAYING_SAVE_MS = 20_000L
     }
 }

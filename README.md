@@ -10,7 +10,7 @@ All three share a Kotlin Multiplatform core that holds the Subsonic client, the 
 
 ## Features
 
-- Home shelves, albums, artists, playlists and search, using colours taken from the album art.
+- Home shelves, albums, artists, playlists and search, with curated UI presets (`Editorial`, `Quick Access`, `Collector`, `Minimalist`) and per-section style customization (Tiles, Compact, 2-row grid, Cards, List) directly on each section and in Settings.
 - Album and song ratings, favourites, and multi-select to add tracks to playlists.
 - Shuffle, repeat and autoplay. Autoplay queues similar songs through `getSimilarSongs` (AudioMuse-AI).
 - Synced lyrics.
@@ -27,7 +27,7 @@ All three share a Kotlin Multiplatform core that holds the Subsonic client, the 
 | `androidApp` | Android app: ExoPlayer engine, media session service                                   |
 | `desktopApp` | Desktop (Windows) app: libmpv engine (JNA)                                             |
 | `macApp`     | SwiftUI app (SwiftPM) on top of `GrooveCore`                                             |
-| `hub`        | Optional Ktor relay for instant Continuity (not deployed; polling is used instead)     |
+| `hub`        | Optional sidecar next to Navidrome (`<server>/groove/`): Continuity and search history away from home, per user. See `hub/deploy/` |
 
 ## Building
 
@@ -50,6 +50,12 @@ The Windows installer bundles `libmpv-2.dll`. Running the desktop app elsewhere 
 
 ## Tests
 
+Check cross-platform Settings parity against `settings-spec.json`:
+
+```sh
+python3 scripts/check-settings-parity.py
+```
+
 The Continuity integration test runs two simulated devices against a real Navidrome:
 
 ```sh
@@ -60,3 +66,7 @@ GROOVE_IT_SERVER=http://localhost:4533 ./gradlew :core:desktopTest --tests '*Ser
 ## Status
 
 This is a personal project: it isn't distributed, signed or published to any store. See `ROADMAP.md` for what's done and what's next.
+
+## Licence
+
+Groove is free software under the [GNU General Public License v3.0](LICENSE): you can use, study, share and change it, and anything you distribute based on it must stay under the same licence. The Windows build bundles libmpv, which is GPL/LGPL.

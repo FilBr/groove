@@ -29,8 +29,9 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let client = model.client {
-            MainView(client: client)
+        // Launching with `-GrooveShowLogin YES` shows sign-in without signing out, for screenshots.
+        if let client = model.client, !UserDefaults.standard.bool(forKey: "GrooveShowLogin") {
+            if model.setupDone { MainView(client: client) } else { SetupView() }
         } else {
             LoginView()
         }
@@ -40,7 +41,7 @@ struct RootView: View {
 struct MainView: View {
     @Environment(AppModel.self) private var model
     let client: SubsonicClient
-    @State private var selection: SidebarItem = (StartPage(rawValue: UserDefaults.standard.string(forKey: UIKey.startPage) ?? "") ?? .home).item
+    @State private var selection: SidebarItem = .home
     @AppStorage(UIKey.albumSort) private var albumSort = AlbumSort.alphabeticalByName.rawValue
     @State private var path: [Route] = []
     /// Browser-style history: places behind (⌘[) and ahead (⌘]), most recent last.

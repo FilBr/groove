@@ -1,14 +1,18 @@
 package dev.filippo.groove
 
+import dev.filippo.groove.setup.SetupStep
+import dev.filippo.groove.subsonic.redact
 import kotlin.time.Clock
 import dev.filippo.groove.subsonic.ScrobbleQueue
 import dev.filippo.groove.cast.CastManager
 import dev.filippo.groove.cast.SwitchingEngine
 import dev.filippo.groove.continuity.Continuity
-import dev.filippo.groove.continuity.ContinuityClient
-import dev.filippo.groove.continuity.ServerContinuity
+import dev.filippo.groove.continuity.Elsewhere
+import dev.filippo.groove.continuity.GrooveContinuity
+import dev.filippo.groove.continuity.Identity
 import dev.filippo.groove.continuity.RemoteCommand
 import dev.filippo.groove.continuity.RemoteSession
+import dev.filippo.groove.continuity.SidecarLink
 import dev.filippo.groove.discover.DiscoverTrack
 import dev.filippo.groove.discover.Names
 import dev.filippo.groove.discover.SoulSyncClient
@@ -22,6 +26,8 @@ import dev.filippo.groove.player.AutoRadio
 import dev.filippo.groove.player.PlayerController
 import dev.filippo.groove.player.QueueMemory
 import dev.filippo.groove.player.RepeatMode
+import dev.filippo.groove.player.ReplayGainMode
+import dev.filippo.groove.player.StreamQuality
 import dev.filippo.groove.player.TrackVariant
 import dev.filippo.groove.player.VariantDisplay
 import dev.filippo.groove.search.SearchHistory
@@ -33,6 +39,7 @@ import dev.filippo.groove.subsonic.SubsonicClient
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.websocket.WebSockets
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -106,6 +113,7 @@ class GrooveCore(
         this(store, engine, platform, defaultDeviceName, MainScope(), cache)
 
     private val store = SyncedStore(store)
+    private val scrobbles = ScrobbleQueue(this.store)
 
     val http = HttpClient {
         install(WebSockets) { pingIntervalMillis = 20.seconds.inWholeMilliseconds }
@@ -114,6 +122,32 @@ class GrooveCore(
 
     private val _credentials = MutableStateFlow(loadCredentials())
     val credentials: StateFlow<Credentials?> = _credentials.asStateFlow()
+
+    private val _setupDone = MutableStateFlow(
+        // "1" done, "0" pending; installs signed in before setup existed skip it.
+        (store.read("setupDone") ?: (if (_credentials.value != null) "1" else "0").also { store.write("setupDone", it) }) == "1",
+    )
+    /** Whether this device has finished (or skipped) the setup shown after signing in. Per device. */
+    val setupDone: StateFlow<Boolean> = _setupDone.asStateFlow()
+
+    fun finishSetup() {
+        store.write("setupDone", "1")
+        _setupDone.value = true
+    }
+
+    /** Shows setup again on this device; signing out does this too. */
+    fun restartSetup() {
+        store.write("setupDone", "0")
+        _setupDone.value = false
+    }
+
+    /** Whether a setup step already has something set up, e.g. after joining with a code. */
+    fun isSetUp(step: SetupStep): Boolean = when (step) {
+        SetupStep.HOME -> homeWifi.value.isNotEmpty() || localServer.value.isNotBlank()
+        SetupStep.SPEAKERS -> cast.homeAssistant.configured
+        SetupStep.DISCOVER -> soulSyncSettings.configured || spotifyConfigured || youTubeConfigured
+        SetupStep.DEVICES -> sync.state.value.paired
+    }
 
     private var lastClient: SubsonicClient? = null
 
@@ -234,17 +268,22 @@ class GrooveCore(
             store.write("usingLocal", if (reachable) "1" else null)
             val base = baseUrl(c, reachable)
             client.first { it?.baseUrl == base }
-            // Leaving home breaks the local stream, so the playing song moves over too.
-            player.refreshUrls(restartCurrent = leavingLocal && player.state.value.current != null)
+            // Leaving home breaks the local stream, so the playing song moves over too (a DLNA cast moves to Music Assistant).
+            if (!(leavingLocal && cast.leftHome())) player.refreshUrls(restartCurrent = leavingLocal && player.state.value.current != null)
         }
     }
 
+    /** The signed-in server's name and version for About, e.g. "Navidrome 0.65.0"; null if unknown or unreachable. */
+    @Throws(Exception::class)
+    suspend fun serverVersion(): String? = runCatching { client.value?.serverVersion() }.getOrNull()
+
+    /** Checks a local address with the saved login, or throws why it failed. */
     @Throws(Exception::class)
     suspend fun testLocalServer(url: String): String {
-        val c = _credentials.value ?: return "Sign in first"
+        val c = _credentials.value ?: throw Exception("Sign in first")
         val base = url.trim().trimEnd('/').let { if ("://" in it) it else "http://$it" }
         return runCatching { withTimeout(4_000) { SubsonicClient(http, c, null, base).ping() }; "Reachable" }
-            .getOrElse { "Not reachable: ${it.message ?: it::class.simpleName}" }
+            .getOrElse { throw Exception("Not reachable: ${redact(it.message) ?: it::class.simpleName}") }
     }
 
     fun saveLocalServer(url: String) {
@@ -270,22 +309,60 @@ class GrooveCore(
     /** Albums and playlists saved for offline listening; the app calls `downloads.enable(folder)` to turn it on. */
     val downloads = Downloads(http, scope) { client.value }
 
-    /** Recent searches, shown when the search field is empty; shared with the other devices through the server. */
-    val searchHistory = SearchHistory(store, scope) { client.value }
+    /** Recent searches, shown when the search field is empty; shared with paired devices through settings sync. */
+    val searchHistory = SearchHistory(store) { client.value }
 
     init {
         scope.launch { client.collect { if (it != null) runCatching { searchHistory.refresh() } } }
     }
 
-    val player = PlayerController(engines, { client.value }, scope) { downloads.localUrl(it) }
+    private val _mobileQuality = MutableStateFlow(
+        StreamQuality.entries.firstOrNull { it.name == store.read("mobileQuality") } ?: StreamQuality.ORIGINAL,
+    )
+    /** Streaming quality cap on metered (cellular) networks; Wi-Fi always streams original quality. */
+    val mobileQuality: StateFlow<StreamQuality> = _mobileQuality.asStateFlow()
 
-    private val _downloadsWifiOnly = MutableStateFlow(store.read("downloadsWifiOnly") == "1")
-    /** Hold downloads while the connection is metered (mobile data, metered hotspots). */
-    val downloadsWifiOnly: StateFlow<Boolean> = _downloadsWifiOnly.asStateFlow()
+    fun setMobileQuality(quality: StreamQuality) {
+        store.write("mobileQuality", quality.name.takeIf { quality != StreamQuality.ORIGINAL })
+        _mobileQuality.value = quality
+        if (_metered.value == true) player.refreshUrls(restartCurrent = false)
+    }
+
+    private val _scrobbling = MutableStateFlow(store.read("scrobbling") != "0")
+    /** Whether plays and now-playing updates are scrobbled to Navidrome. */
+    val scrobbling: StateFlow<Boolean> = _scrobbling.asStateFlow()
+
+    fun setScrobbling(on: Boolean) {
+        store.write("scrobbling", if (on) null else "0")
+        _scrobbling.value = on
+    }
+
+    private val _replayGain = MutableStateFlow(
+        ReplayGainMode.entries.firstOrNull { it.name == store.read("replayGain") } ?: ReplayGainMode.OFF,
+    )
+    /** ReplayGain mode (used on desktop libmpv). */
+    val replayGain: StateFlow<ReplayGainMode> = _replayGain.asStateFlow()
+
+    fun setReplayGain(mode: ReplayGainMode) {
+        store.write("replayGain", mode.name.takeIf { mode != ReplayGainMode.OFF })
+        _replayGain.value = mode
+    }
 
     private val _metered = MutableStateFlow<Boolean?>(null)
     /** Whether the current connection is metered; null where the platform doesn't report it. */
     val networkMetered: StateFlow<Boolean?> = _metered.asStateFlow()
+
+    val player = PlayerController(
+        engines,
+        { client.value },
+        scope,
+        localUrl = { downloads.localUrl(it) },
+        streamQuality = { if (_metered.value == true) _mobileQuality.value else StreamQuality.ORIGINAL },
+    )
+
+    private val _downloadsWifiOnly = MutableStateFlow(store.read("downloadsWifiOnly") == "1")
+    /** Hold downloads while the connection is metered (mobile data, metered hotspots). */
+    val downloadsWifiOnly: StateFlow<Boolean> = _downloadsWifiOnly.asStateFlow()
 
     fun setDownloadsWifiOnly(on: Boolean) {
         store.write("downloadsWifiOnly", if (on) "1" else null)
@@ -294,8 +371,12 @@ class GrooveCore(
     }
 
     fun meteredChanged(metered: Boolean) {
+        val changed = _metered.value != metered
         _metered.value = metered
         updateDownloadsAllowed()
+        if (changed && _mobileQuality.value != StreamQuality.ORIGINAL) {
+            player.refreshUrls(restartCurrent = false)
+        }
     }
 
     private val _songCacheLimit = MutableStateFlow(store.read("songCacheBytes")?.toLongOrNull() ?: DEFAULT_SONG_CACHE)
@@ -414,13 +495,13 @@ class GrooveCore(
         recheckSoulSync()
     }
 
-    /** Checks a local address with the saved key. */
+    /** Checks a local address with the saved key, or throws why it failed. */
     @Throws(Exception::class)
     suspend fun testSoulSyncLocal(url: String): String {
-        val settings = soulSyncSettings.takeIf { it.configured } ?: return "Set up SoulSync first"
+        val settings = soulSyncSettings.takeIf { it.configured } ?: throw Exception("Connect SoulSync first")
         val base = url.trim().let { if ("://" in it) it else "http://$it" }
         return runCatching { withTimeout(4_000) { SoulSyncClient(http, settings.copy(url = base)).check() }; "SoulSync answers here" }
-            .getOrElse { "Not reachable from here: ${it.message ?: it::class.simpleName}" }
+            .getOrElse { throw Exception("Not reachable from here: ${redact(it.message) ?: it::class.simpleName}") }
     }
 
     /** Uses a SoulSync instance for this run only, without saving it (screenshot testing). */
@@ -575,8 +656,29 @@ class GrooveCore(
     private val _hub = MutableStateFlow(loadHub())
     val hub: StateFlow<HubSettings> = _hub.asStateFlow()
 
+    private var pendingSidecarHistory: String? = null
+
     /** Shares sign-in, integrations, hidden speakers and version settings with this user's other devices. */
-    val sync = SettingsSync(this.store, deviceId, { _hub.value.deviceName }, scope, { foregroundFlow.value }) { applySynced(it) }
+    val sync = SettingsSync(this.store, deviceId, { _hub.value.deviceName }, scope, { foregroundFlow.value }) { applySynced(it) }.also { sync ->
+        sync.share("searchHistory", searchHistory::exportDoc, searchHistory::importDoc)
+        searchHistory.onChange = {
+            sync.changed()
+            pushSidecarHistory()
+        }
+        searchHistory.onRefresh = sync::syncNow
+    }
+
+    private fun pushSidecarHistory() {
+        val sidecar = _sidecar.value ?: return
+        scope.launch { sync.sealForGroup(searchHistory.exportDoc())?.let { sidecar.sendDoc(SEARCH_HISTORY_DOC, it) } }
+    }
+
+    private fun receiveSidecarHistory(body: String) {
+        pendingSidecarHistory = body
+        scope.launch {
+            if (sync.openFromGroup(body)?.let { searchHistory.importDoc(it); true } == true) pendingSidecarHistory = null
+        }
+    }
 
     private val _syncRevision = MutableStateFlow(0)
     /** Bumps whenever another device changed a synced setting here, so open settings screens can reload. */
@@ -662,7 +764,25 @@ class GrooveCore(
     private val continuityForeground = combine(foregroundFlow, pickerFlow) { fg, p -> fg || p }.stateIn(scope, SharingStarted.Eagerly, true)
     private val continuityFocus = combine(focusedFlow, foregroundFlow, pickerFlow) { f, fg, p -> (f && fg) || p }.stateIn(scope, SharingStarted.Eagerly, true)
 
+    private val _sidecar = MutableStateFlow<SidecarLink?>(null)
+
+    /** Connected to the optional Groove sidecar on the server, which adds Continuity and search history away from home. */
+    val sidecarConnected: StateFlow<Boolean> = _sidecar.flatMapLatest { it?.connected ?: flowOf(false) }
+        .stateIn(scope, SharingStarted.Eagerly, false)
+
+    private val sidecarWanted = combine(continuityForeground, player.state.map { it.playing }.distinctUntilChanged()) { fg, playing -> fg || playing }
+        .stateIn(scope, SharingStarted.Eagerly, true)
+
     private val castingTo: StateFlow<String?> = cast.active.map { it?.name }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** A session on a device this one can't reach directly (another network, or another app), offered as "Continue here". */
+    val elsewhere: StateFlow<Elsewhere?> = _continuity.flatMapLatest { it?.elsewhere ?: flowOf(null) }
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** Picks up [elsewhere] here; the other device pauses once it notices. */
+    fun continueHere() {
+        _continuity.value?.continueHere()
+    }
 
     private val remoteInfo = _continuity.flatMapLatest { c ->
         if (c == null) flowOf(null)
@@ -698,6 +818,14 @@ class GrooveCore(
         }
         updateDownloadsAllowed()
         downloads.cache.limit = _songCacheLimit.value
+        scope.launch {
+            sync.state.map { it.paired }.distinctUntilChanged().drop(1).collect { paired ->
+                if (paired) {
+                    pendingSidecarHistory?.let { body -> sync.openFromGroup(body)?.let(searchHistory::importDoc); pendingSidecarHistory = null }
+                    pushSidecarHistory()
+                }
+            }
+        }
         scope.launch { offline.collect { downloads.cache.setAllowed(!it) } }
         scope.launch {
             // The playing song and the next two; on mobile data the playing one is already streaming, so only what's next is fetched.
@@ -730,23 +858,53 @@ class GrooveCore(
     val savedServer: SavedServer?
         get() = store.read("lastServer")?.let { SavedServer(it, store.read("lastUsername").orEmpty(), store.read("lastHeaders").orEmpty()) }
 
+    /** Signs in with a password, or with a Navidrome API key typed in the password field (the username is then optional). */
     @Throws(Exception::class)
     suspend fun login(serverUrl: String, username: String, password: String, headers: Map<String, String>) {
         val url = serverUrl.trim().let { if ("://" in it) it else "https://$it" }
-        val creds = Credentials.fromPassword(url, username.trim(), password, headers)
-        SubsonicClient(http, creds).ping()
+        val creds = if (password.trim().startsWith(Credentials.API_KEY_PREFIX)) {
+            keyCredentials(url, password, headers)
+        } else {
+            Credentials.fromPassword(url, username.trim(), password, headers).also { SubsonicClient(http, it).ping() }
+        }
         store.write("lastServer", creds.serverUrl)
         store.write("lastUsername", creds.username)
         store.write("lastHeaders", headers.entries.joinToString("\n") { "${it.key}: ${it.value}" }.ifEmpty { null })
-        store.write("server", creds.serverUrl)
-        store.write("username", creds.username)
-        store.write("token", creds.token)
-        store.write("salt", creds.salt)
-        store.write("headers", headers.entries.joinToString("\n") { "${it.key}: ${it.value}" }.ifEmpty { null })
+        saveCredentials(creds)
         _credentials.value = creds
         client.first { it?.credentials == creds }
         restartContinuity()
         if (resuming) queueMemory.restore()
+    }
+
+    /** Whether this device signs in with an API key rather than a password token. */
+    val usesApiKey: Boolean get() = _credentials.value?.usesApiKey == true
+
+    /** Switches the signed-in account to a Navidrome API key, keeping the server and its headers. */
+    @Throws(Exception::class)
+    suspend fun useApiKey(key: String) {
+        val current = _credentials.value ?: throw IllegalStateException("Sign in first")
+        if (!key.trim().startsWith(Credentials.API_KEY_PREFIX)) throw IllegalArgumentException("Navidrome API keys start with ${Credentials.API_KEY_PREFIX}")
+        val creds = keyCredentials(current.serverUrl, key, current.headers)
+        saveCredentials(creds)
+        store.write("lastUsername", creds.username)
+        _credentials.value = creds
+        client.first { it?.credentials == creds }
+        restartContinuity()
+    }
+
+    private suspend fun keyCredentials(url: String, key: String, headers: Map<String, String>): Credentials {
+        val probe = Credentials.fromApiKey(url, "", key, headers)
+        return probe.copy(username = SubsonicClient(http, probe).tokenUsername())
+    }
+
+    private fun saveCredentials(creds: Credentials) {
+        store.write("server", creds.serverUrl)
+        store.write("username", creds.username)
+        store.write("token", creds.token.ifEmpty { null })
+        store.write("salt", creds.salt.ifEmpty { null })
+        store.write("apiKey", creds.apiKey.ifEmpty { null })
+        store.write("headers", creds.headers.entries.joinToString("\n") { "${it.key}: ${it.value}" }.ifEmpty { null })
     }
 
     /** Reloads the last queue (paused, at its saved position) and keeps saving it from now on. */
@@ -758,14 +916,21 @@ class GrooveCore(
     @Throws(Exception::class)
     suspend fun saveSession() {
         queueMemory.saveNow()
-        (_continuity.value as? ServerContinuity)?.leave()
+        (_continuity.value as? GrooveContinuity)?.leave()
     }
 
     fun logout() {
         queueMemory.stop()
         player.pause()
-        listOf("server", "username", "token", "salt", "headers").forEach { store.write(it, null) }
+        val leaving = _continuity.value as? GrooveContinuity
+        // Paired devices belong to one Navidrome user; signing out leaves the group (after saying goodbye).
+        scope.launch {
+            leaving?.leave()
+            sync.leave()
+        }
+        LOGIN_KEYS.forEach { store.write(it, null) }
         _credentials.value = null
+        restartSetup()
         restartContinuity()
     }
 
@@ -854,36 +1019,45 @@ class GrooveCore(
     fun playOn(targetDeviceId: String) {
         if (cast.active.value != null) {
             // Leaving a speaker: stop it quietly before handing the session to the chosen device.
-            if (targetDeviceId != deviceId) player.pause()
-            cast.stopCasting { if (targetDeviceId != deviceId) _continuity.value?.transferTo(targetDeviceId) }
+            val leaving = targetDeviceId != deviceId
+            cast.stopCasting(resume = !leaving) { if (leaving) _continuity.value?.transferTo(targetDeviceId) }
             return
         }
         _continuity.value?.transferTo(targetDeviceId)
     }
 
+    /** Who this device is signed in as, so Continuity only pairs up with the same user's devices. */
+    private fun identity(): Identity {
+        val creds = _credentials.value ?: return Identity()
+        return Identity.of(creds.username, creds.serverUrl, _localServer.value)
+    }
+
     private fun restartContinuity() {
         _continuity.value?.stop()
         _continuity.value = null
-        val hub = _hub.value
-        if (_credentials.value == null) return
-        if (hub.url.isBlank() || hub.token.isBlank()) {
-            _continuity.value = ServerContinuity(scope, player, queueMemory, { client.value }, store, deviceId, hub.deviceName, platform, continuityForeground, continuityFocus, castingTo)
-                .also { it.start() }
-            return
+        _sidecar.value?.let { old ->
+            // Gives a signing-out device's goodbye time to go out first.
+            scope.launch { delay(3_000); old.stop() }
         }
-        _continuity.value = ContinuityClient(
-            http = http,
-            scope = scope,
-            player = player,
-            deviceId = deviceId,
-            deviceName = hub.deviceName,
-            platform = platform,
-            hubUrl = hub.url,
-            hubToken = hub.token,
+        _sidecar.value = null
+        if (_credentials.value == null) return
+        val sidecar = SidecarLink(http, scope, { _credentials.value }, deviceId, sidecarWanted).apply {
+            onDoc = { name, body -> if (name == SEARCH_HISTORY_DOC) receiveSidecarHistory(body) }
+            onReady = ::pushSidecarHistory
+            start()
+        }
+        _sidecar.value = sidecar
+        _continuity.value = GrooveContinuity(
+            scope, player, queueMemory, { client.value }, store, sync, ::identity,
+            deviceId, _hub.value.deviceName, platform, continuityForeground, continuityFocus, castingTo, sidecar,
+            stopHere = {
+                if (cast.active.value == null) player.pause()
+                else CompletableDeferred<Unit>().also { done -> cast.stopCasting(resume = false) { done.complete(Unit) } }.await()
+            },
         ).also { it.start() }
     }
 
-    private val scrobbles = ScrobbleQueue(store)
+
 
     private fun watchScrobbles() = scope.launch {
         // Back online: send what was played meanwhile.
@@ -896,7 +1070,7 @@ class GrooveCore(
             val song = s.current
             if (song?.id != lastId) {
                 val prev = lastId
-                if (prev != null && lastDurationMs > 30_000 && maxPosition >= minOf(lastDurationMs / 2, 240_000)) {
+                if (_scrobbling.value && prev != null && lastDurationMs > 30_000 && maxPosition >= minOf(lastDurationMs / 2, 240_000)) {
                     val play = ScrobbleQueue.Play(prev, lastStartMs)
                     launch {
                         val c = client.value
@@ -904,7 +1078,7 @@ class GrooveCore(
                     }
                 }
                 lastStartMs = Clock.System.now().toEpochMilliseconds()
-                if (song != null) launch { runCatching { client.value?.scrobble(song.id, submission = false) } }
+                if (_scrobbling.value && song != null) launch { runCatching { client.value?.scrobble(song.id, submission = false) } }
                 lastId = song?.id
                 maxPosition = 0
             }
@@ -924,9 +1098,11 @@ class GrooveCore(
             val i = line.indexOf(':')
             if (i <= 0) null else line.substring(0, i).trim() to line.substring(i + 1).trim()
         }.toMap()
+        val username = store.read("username") ?: return null
+        store.read("apiKey")?.takeIf { it.isNotEmpty() }?.let { return Credentials.fromApiKey(server, username, it, headers) }
         return Credentials(
             serverUrl = server,
-            username = store.read("username") ?: return null,
+            username = username,
             token = store.read("token") ?: return null,
             salt = store.read("salt") ?: return null,
             headers = headers,
@@ -939,3 +1115,5 @@ class GrooveCore(
         deviceName = store.read("deviceName") ?: defaultDeviceName,
     )
 }
+
+private const val SEARCH_HISTORY_DOC = "searchHistory"

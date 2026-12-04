@@ -28,9 +28,10 @@ internal class SwitchingEngine(private val local: AudioEngine) : AudioEngine {
     }
 
     /** Moves playback to [engine] (null for this device) at [index]/[positionMs]. */
-    fun switchTo(engine: CastEngine?, index: Int, positionMs: Long, playing: Boolean, adopt: Boolean = false) {
+    fun switchTo(engine: CastEngine?, index: Int, positionMs: Long, playing: Boolean, adopt: Boolean = false, freshItems: List<EngineItem>? = null) {
         val next = engine ?: local
         if (next === active) return
+        if (freshItems != null) items = freshItems
         val previous = active
         previous.pause()
         (previous as? CastEngine)?.release()

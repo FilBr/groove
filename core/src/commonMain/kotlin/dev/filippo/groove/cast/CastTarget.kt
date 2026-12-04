@@ -27,6 +27,13 @@ data class CastTarget(
     }
 }
 
+/** What a DLNA cast does when this device leaves the home network, where the speaker can no longer reach it. */
+enum class LeavingHome(val label: String) {
+    PAUSE_HERE("Pause and bring it here"),
+    /** Through Music Assistant; DLNA-only speakers pause and come back here either way. */
+    KEEP_PLAYING("Keep playing on the speaker"),
+}
+
 /** An engine that plays on a cast target; released when casting stops or moves elsewhere. */
 interface CastEngine : AudioEngine {
     val target: CastTarget
