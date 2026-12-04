@@ -39,6 +39,8 @@ import dev.filippo.groove.player.StreamQuality
 import dev.filippo.groove.player.TrackVariant
 import dev.filippo.groove.player.VariantDisplay
 import dev.filippo.groove.provider.CanonicalId
+import dev.filippo.groove.provider.LmsProvider
+import dev.filippo.groove.provider.LocalFilesProvider
 import dev.filippo.groove.provider.MusicProvider
 import dev.filippo.groove.provider.OpenSubsonicProvider
 import dev.filippo.groove.provider.ProviderFactory
@@ -46,6 +48,8 @@ import dev.filippo.groove.provider.ProviderType
 import dev.filippo.groove.provider.ServerAuth
 import dev.filippo.groove.provider.ServerConfig
 import dev.filippo.groove.provider.ServerManager
+import dev.filippo.groove.provider.WebDavProvider
+import dev.filippo.groove.provider.normalizeLocalPath
 import dev.filippo.groove.search.SearchHistory
 import dev.filippo.groove.player.withoutVariants
 import dev.filippo.groove.subsonic.Album
@@ -325,6 +329,25 @@ class GrooveCore internal constructor(
                     status = serverStatus,
                 )
             },
+            ProviderType.LMS to ProviderFactory { config, auth ->
+                LmsProvider(
+                    http = http,
+                    config = config,
+                    auth = auth,
+                    baseUrl = effectiveBaseUrl(config),
+                )
+            },
+            ProviderType.WEBDAV to ProviderFactory { config, auth ->
+                WebDavProvider(
+                    http = http,
+                    config = config,
+                    auth = auth,
+                    baseUrl = effectiveBaseUrl(config),
+                )
+            },
+            ProviderType.LOCAL to ProviderFactory { config, _ ->
+                LocalFilesProvider(config = config)
+            },
         ),
     )
 
@@ -497,12 +520,49 @@ class GrooveCore internal constructor(
         return ServerAuth.SubsonicToken(creds.token, creds.salt)
     }
 
+    fun serverAuth(type: ProviderType, url: String, username: String, secret: String): ServerAuth {
+        val user = username.trim()
+        return when (type) {
+            ProviderType.OPENSUBSONIC -> openSubsonicAuth(url, user, secret)
+            ProviderType.LMS -> if (user.isNotEmpty() || secret.isNotEmpty()) ServerAuth.Basic(user, secret) else ServerAuth.None
+            ProviderType.WEBDAV -> when {
+                user.isNotEmpty() -> ServerAuth.Basic(user, secret)
+                secret.isNotBlank() -> ServerAuth.AccessToken(secret.trim())
+                else -> ServerAuth.None
+            }
+            ProviderType.LOCAL, ProviderType.JELLYFIN, ProviderType.EMBY, ProviderType.PLEX -> ServerAuth.None
+        }
+    }
+
+    fun normalizeServerUrl(type: ProviderType, rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return ""
+        return when (type) {
+            ProviderType.LOCAL -> normalizeLocalPath(trimmed)
+            ProviderType.LMS -> (if ("://" in trimmed) trimmed else "http://$trimmed").trimEnd('/')
+            else -> (if ("://" in trimmed) trimmed else "https://$trimmed").trimEnd('/')
+        }
+    }
+
     fun parseHeaders(raw: String): Map<String, String> = ServerManager.parseLegacyHeaders(raw)
 
     fun formatHeaders(headers: Map<String, String>): String =
         headers.entries.joinToString("\n") { "${it.key}: ${it.value}" }
 
     fun serverDisplayName(url: String): String = ServerManager.deriveServerName(url)
+
+    fun serverDisplayName(url: String, type: ProviderType): String = when (type) {
+        ProviderType.LOCAL -> normalizeLocalPath(url).replace('\\', '/').trimEnd('/').substringAfterLast('/').ifEmpty { "Local folder" }
+        else -> ServerManager.deriveServerName(url)
+    }
+
+    fun isLocalOnlySong(songId: String): Boolean {
+        val sid = CanonicalId.parse(songId)?.serverId ?: return false
+        return serverManager.get(sid)?.type == ProviderType.LOCAL
+    }
+
+    private fun isLocallyPlayable(songId: String): Boolean =
+        downloads.state.value.playable(songId) || isLocalOnlySong(songId)
 
     fun providerLabel(type: ProviderType): String = when (type) {
         ProviderType.OPENSUBSONIC -> "OpenSubsonic"
@@ -511,7 +571,7 @@ class GrooveCore internal constructor(
         ProviderType.PLEX -> "Plex"
         ProviderType.LOCAL -> "Local folder"
         ProviderType.WEBDAV -> "WebDAV"
-        ProviderType.LMS -> "Lyrion"
+        ProviderType.LMS -> "Lyrion (LMS)"
     }
 
     fun libraryAlbums(sortType: String, filter: SourceFilter = sourceFilter.value, limit: Int = 50, offset: Int = 0): List<Album> {
@@ -930,7 +990,7 @@ class GrooveCore internal constructor(
         },
     )
 
-    private val queueMemory = QueueMemory(store, player, { client.value }, scope)
+    private val queueMemory = QueueMemory(store, player, { client.value }, scope, ::isLocalOnlySong)
     private var resuming = false
 
     private val radio = AutoRadio(store, player, { client.value }, scope, { skippedVariants }, ::resolve)
@@ -1376,7 +1436,7 @@ class GrooveCore internal constructor(
         scope.launch {
             offline.drop(1).collect { off ->
                 if (off) {
-                    player.keepOnly { downloads.state.value.playable(it) }
+                    player.keepOnly { isLocallyPlayable(it) }
                     if (!_offlineOnly.value) checkServer()
                 } else {
                     downloads.retry()
@@ -1500,11 +1560,10 @@ class GrooveCore internal constructor(
     private fun play(all: List<Song>, from: Int, shuffle: Boolean) {
         var songs = all
         var startIndex = from
-        // Offline, only downloaded and cached songs can play: start at the first one from the chosen song on.
+        // Offline, only downloaded, cached, and local-folder songs can play: start at the first one from the chosen song on.
         if (offline.value && remoteTarget() == null) {
-            val d = downloads.state.value
-            val start = (from until all.size).firstOrNull { d.playable(all[it].id) } ?: return
-            songs = all.filter { d.playable(it.id) }
+            val start = (from until all.size).firstOrNull { isLocallyPlayable(all[it].id) } ?: return
+            songs = all.filter { isLocallyPlayable(it.id) }
             startIndex = songs.indexOf(all[start])
         }
         if (songs.isEmpty()) return
@@ -1541,14 +1600,14 @@ class GrooveCore internal constructor(
 
     /** Adds to the queue without interrupting: next when autoplay is choosing songs, at the end otherwise. */
     fun addToQueue(songs: List<Song>) {
-        val list = if (offline.value && remoteTarget() == null) songs.filter { downloads.state.value.playable(it.id) } else songs
+        val list = if (offline.value && remoteTarget() == null) songs.filter { isLocallyPlayable(it.id) } else songs
         if (list.isEmpty()) return
         control(RemoteCommand("enqueue", queue = list)) { player.enqueue(list) }
     }
 
     /** Right after the playing song. */
     fun playNext(songs: List<Song>) {
-        val list = if (offline.value && remoteTarget() == null) songs.filter { downloads.state.value.playable(it.id) } else songs
+        val list = if (offline.value && remoteTarget() == null) songs.filter { isLocallyPlayable(it.id) } else songs
         if (list.isEmpty()) return
         control(RemoteCommand("enqueue", 1, queue = list)) { player.playNext(list) }
     }
@@ -1600,6 +1659,7 @@ class GrooveCore internal constructor(
                 if (cast.active.value == null) player.pause()
                 else CompletableDeferred<Unit>().also { done -> cast.stopCasting(resume = false) { done.complete(Unit) } }.await()
             },
+            isLocalOnlySong = ::isLocalOnlySong,
         ).also { it.start() }
     }
 

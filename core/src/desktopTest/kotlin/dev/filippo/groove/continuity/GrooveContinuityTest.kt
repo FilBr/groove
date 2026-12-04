@@ -104,7 +104,17 @@ class GrooveContinuityTest {
         val song get() = player.state.value.current?.id
     }
 
-    private fun device(scope: CoroutineScope, id: String, user: String, sync: SettingsSync?, server: String = "http://127.0.0.1:9", sidecar: Boolean = false, navidrome: FakeNavidrome? = null, stops: MutableList<String>? = null): Device {
+    private fun device(
+        scope: CoroutineScope,
+        id: String,
+        user: String,
+        sync: SettingsSync?,
+        server: String = "http://127.0.0.1:9",
+        sidecar: Boolean = false,
+        navidrome: FakeNavidrome? = null,
+        stops: MutableList<String>? = null,
+        isLocalOnlySong: (String) -> Boolean = { false },
+    ): Device {
         // Without a fake Navidrome nothing answers there: server calls fail fast, so only the device-to-device paths are exercised.
         val creds = Credentials.fromPassword(server, user, "pw-$user")
         val http = navidrome?.http ?: HttpClient { install(WebSockets) }
@@ -114,9 +124,10 @@ class GrooveContinuityTest {
         val store = Memory()
         val link = if (sidecar) SidecarLink(http, scope, { creds }, id, MutableStateFlow(true)).also { it.start() } else null
         val continuity = GrooveContinuity(
-            scope, player, QueueMemory(store, player, { client }, scope), { client }, store, sync,
+            scope, player, QueueMemory(store, player, { client }, scope, isLocalOnlySong), { client }, store, sync,
             { Identity.of(user, server) }, id, id, "test", MutableStateFlow(true), sidecar = link,
             stopHere = { synchronized(stops ?: this) { stops?.add(id) }; player.pause() },
+            isLocalOnlySong = isLocalOnlySong,
         )
         return Device(id, player, engine, continuity)
     }
@@ -255,10 +266,49 @@ class GrooveContinuityTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun handOffDegradesGracefullyWhenQueueContainsLocalOnlyTracks() = runBlocking(Dispatchers.Default) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val localTrack = Song("local-1:Artist/Album/01.flac", "Local Only", duration = 180)
+        val remoteTrack1 = Song("s1", "Remote One", duration = 180)
+        val remoteTrack2 = Song("s2", "Remote Two", duration = 180)
+        val navidrome = FakeNavidrome(listOf(remoteTrack1, remoteTrack2))
+        val (sa, sb) = listOf("A", "B").map { SettingsSync(SyncedStore(Memory()), it, { it }, scope, { true }, LOCAL_HANDOFF_PORT) {} }
+        sa.startPairing()
+        delay(500)
+        sb.join(sa.state.value.code!!)
+
+        val isLocal: (String) -> Boolean = { it.startsWith("local-1:") }
+        val a = device(scope, "A", "filippo", sa, navidrome = navidrome, isLocalOnlySong = isLocal)
+        val b = device(scope, "B", "filippo", sb, navidrome = navidrome, isLocalOnlySong = isLocal)
+        listOf(a, b).forEach { it.continuity.start() }
+        try {
+            // Queue with only local tracks refuses handoff cleanly and keeps local playback running.
+            a.player.load(listOf(localTrack))
+            waitFor("B to see A") { b.continuity.devices.value.any { it.id == "A" } }
+            a.continuity.transferTo("B")
+            delay(300)
+            assertTrue(a.engine.playing, "Local-only playback must keep playing when handoff is rejected")
+            assertFalse(b.engine.playing, "Remote device must not start playing an unplayable local track")
+            assertTrue(a.continuity.lastError.value?.contains("Local folder") == true)
+
+            // Mixed queue strips local tracks and hands off the next remote-playable track cleanly.
+            a.player.load(listOf(localTrack, remoteTrack1, remoteTrack2), startIndex = 0)
+            waitFor("A to load mixed queue") { a.player.state.value.queue.size == 3 }
+            a.continuity.transferTo("B")
+            waitFor("B to take over remoteTrack1") { b.engine.playing && b.song == "s1" }
+            assertFalse(a.engine.playing)
+            assertEquals(listOf("s1", "s2"), b.player.state.value.queue.map { it.id })
+        } finally {
+            scope.cancel()
+        }
+    }
 }
 
 private const val TEST_PORT = 47924
 private const val SIDECAR_PORT = 47925
 private const val LAN_PORT = 47926
+private const val LOCAL_HANDOFF_PORT = 47927
 
 private fun md5Hex(text: String) = MessageDigest.getInstance("MD5").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }

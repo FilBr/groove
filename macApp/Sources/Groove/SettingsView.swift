@@ -1,3 +1,4 @@
+import AppKit
 import GrooveCore
 import SwiftUI
 
@@ -281,7 +282,7 @@ private struct MusicSourcesSection: View {
                 } : nil
             )
         } footer: {
-            Footer("Connect additional OpenSubsonic servers to browse and search them together in one library.")
+            Footer("Connect OpenSubsonic, Lyrion (LMS), WebDAV, or local folders to browse and search them together in one library.")
         }
         .sheet(isPresented: $adding) { ServerEditorSheet(existing: nil) }
         .sheet(item: Binding(
@@ -335,7 +336,7 @@ private struct ServerSourceRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "server.rack")
+            Image(systemName: server.type == .local ? "folder" : "server.rack")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(width: 22, height: 22)
@@ -349,7 +350,7 @@ private struct ServerSourceRow: View {
                         .padding(.vertical, 1)
                         .background(Capsule().fill(.white.opacity(0.08)))
                 }
-                Text(serverHost(server.url))
+                Text(server.type == .local ? server.url : serverHost(server.url))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -359,7 +360,7 @@ private struct ServerSourceRow: View {
             IconButton(
                 title: "Sync \(server.name)",
                 systemImage: "arrow.triangle.2.circlepath",
-                enabled: server.enabled && !model.offline && !isSyncing
+                enabled: server.enabled && (!model.offline || server.type == .local) && !isSyncing
             ) {
                 Task { try? await model.core.syncLibraries(serverId: server.id) }
             }
@@ -392,6 +393,7 @@ private struct ServerEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     let existing: ServerConfig?
 
+    @State private var providerType: ProviderType = .opensubsonic
     @State private var name = ""
     @State private var url = ""
     @State private var localUrl = ""
@@ -401,34 +403,105 @@ private struct ServerEditorSheet: View {
     @State private var busy = false
     @State private var error: String?
 
+    private static let supportedTypes: [ProviderType] = [.opensubsonic, .lms, .webdav, .local]
+
+    private var namePrompt: String {
+        switch providerType {
+        case .opensubsonic: "Home Navidrome"
+        case .lms: "Home Lyrion"
+        case .webdav: "Nextcloud Music"
+        case .local: "Local Music"
+        default: "Music source"
+        }
+    }
+
+    private var urlLabel: String {
+        switch providerType {
+        case .local: "Folder path"
+        case .webdav: "WebDAV URL"
+        default: "Server URL"
+        }
+    }
+
+    private var urlPrompt: String {
+        switch providerType {
+        case .opensubsonic: "https://music.example.com"
+        case .lms: "http://192.168.1.10:9000"
+        case .webdav: "https://cloud.example.com/dav/Music"
+        case .local: "/Users/you/Music"
+        default: "https://music.example.com"
+        }
+    }
+
+    private var secretRequired: Bool {
+        providerType == .opensubsonic && existing == nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(existing == nil ? "Add server" : "Edit server").font(.headline)
-                Text("OpenSubsonic / Navidrome server")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                Text(existing == nil ? "Add source" : "Edit source").font(.headline)
+                if existing != nil {
+                    Text(model.core.providerLabel(type: providerType))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if existing == nil {
+                Picker("Type", selection: $providerType) {
+                    ForEach(Self.supportedTypes, id: \.self) { type in
+                        Text(model.core.providerLabel(type: type)).tag(type)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .onChange(of: providerType) { _, _ in error = nil }
             }
             VStack(alignment: .leading, spacing: 10) {
-                sheetField("Name (optional)", text: $name, prompt: "Home Navidrome")
-                sheetField("Server URL", text: $url, prompt: "https://music.example.com")
-                sheetField("Local URL (optional)", text: $localUrl, prompt: "http://192.168.1.10:4533")
-                sheetField("Username", text: $username, prompt: "Optional with Navidrome API key")
-                sheetField(
-                    "Password or API key",
-                    text: $secret,
-                    prompt: existing != nil ? "Leave blank to keep current" : "Password or \(Credentials.companion.API_KEY_PREFIX)…",
-                    secure: true
-                )
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Custom headers (optional)").font(.caption).foregroundStyle(.secondary)
-                    TextEditor(text: $headers)
-                        .font(.system(size: 12, design: .monospaced))
-                        .frame(height: 54)
-                        .scrollContentBackground(.hidden)
-                        .padding(6)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.06)))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(0.14)))
+                sheetField("Name (optional)", text: $name, prompt: namePrompt)
+                if providerType == .local {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(urlLabel).font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            TextField(urlPrompt, text: $url)
+                                .textFieldStyle(.roundedBorder)
+                            Button("Choose…") { pickFolder() }
+                        }
+                    }
+                } else {
+                    sheetField(urlLabel, text: $url, prompt: urlPrompt)
+                    sheetField(
+                        "Local URL (optional)",
+                        text: $localUrl,
+                        prompt: providerType == .lms ? "http://192.168.1.10:9000" : "http://192.168.1.10:4533"
+                    )
+                    sheetField(
+                        providerType == .opensubsonic ? "Username" : "Username (optional)",
+                        text: $username,
+                        prompt: providerType == .opensubsonic
+                            ? "Optional with Navidrome API key"
+                            : (providerType == .webdav ? "Basic auth user (blank for bearer token)" : "Optional")
+                    )
+                    sheetField(
+                        providerType == .opensubsonic
+                            ? "Password or API key"
+                            : (providerType == .webdav ? "Password or bearer token (optional)" : "Password (optional)"),
+                        text: $secret,
+                        prompt: existing != nil
+                            ? "Leave blank to keep current"
+                            : (providerType == .opensubsonic ? "Password or \(Credentials.companion.API_KEY_PREFIX)…" : "Optional"),
+                        secure: true
+                    )
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Custom headers (optional)").font(.caption).foregroundStyle(.secondary)
+                        TextEditor(text: $headers)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(height: 54)
+                            .scrollContentBackground(.hidden)
+                            .padding(6)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.06)))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(0.14)))
+                    }
                 }
             }
             if busy {
@@ -441,21 +514,33 @@ private struct ServerEditorSheet: View {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                     .disabled(busy)
-                Button(existing == nil ? "Add server" : "Save") { save() }
+                Button(existing == nil ? "Add" : "Save") { save() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
-                    .disabled(busy || url.trimmingCharacters(in: .whitespaces).isEmpty || (existing == nil && secret.isEmpty))
+                    .disabled(busy || url.trimmingCharacters(in: .whitespaces).isEmpty || (secretRequired && secret.isEmpty))
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 460)
         .onAppear {
             guard let existing else { return }
+            providerType = existing.type
             name = existing.name
             url = existing.url
             localUrl = existing.localUrl
             username = existing.username
             headers = model.core.formatHeaders(headers: existing.headers)
+        }
+    }
+
+    private func pickFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        if !url.isEmpty { panel.directoryURL = URL(fileURLWithPath: url) }
+        if panel.runModal() == .OK, let selected = panel.url {
+            url = selected.path
         }
     }
 
@@ -476,31 +561,34 @@ private struct ServerEditorSheet: View {
     private func save() {
         busy = true
         error = nil
-        let rawUrl = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fullUrl = (rawUrl.contains("://") ? rawUrl : "https://\(rawUrl)").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let isLocal = providerType == .local
+        let fullUrl = model.core.normalizeServerUrl(type: providerType, rawUrl: url)
         let rawLocal = localUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fullLocal = rawLocal.isEmpty ? "" : (rawLocal.contains("://") ? rawLocal : "http://\(rawLocal)").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pass = secret
-        let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? model.core.serverDisplayName(url: fullUrl)
-            : name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsedHeaders = model.core.parseHeaders(raw: headers)
+        let fullLocal = (isLocal || rawLocal.isEmpty)
+            ? ""
+            : (rawLocal.contains("://") ? rawLocal : "http://\(rawLocal)").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let user = isLocal ? "" : username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pass = isLocal ? "" : secret
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = trimmedName.isEmpty
+            ? model.core.serverDisplayName(url: fullUrl, type: providerType)
+            : trimmedName
+        let parsedHeaders = isLocal ? [:] : model.core.parseHeaders(raw: headers)
         let serverId = existing?.id ?? UUID().uuidString.lowercased()
         let config = ServerConfig(
             id: serverId,
             name: displayName,
-            type: existing?.type ?? .opensubsonic,
+            type: providerType,
             url: fullUrl,
             localUrl: fullLocal,
             enabled: existing?.enabled ?? true,
             username: user,
             headers: parsedHeaders
         )
-        let auth: any ServerAuth = if pass.isEmpty, let existing {
+        let auth: any ServerAuth = if !isLocal, pass.isEmpty, let existing {
             model.core.serverManager.auth(id: existing.id)
         } else {
-            model.core.openSubsonicAuth(url: fullUrl, username: user, secret: pass)
+            model.core.serverAuth(type: providerType, url: fullUrl, username: user, secret: pass)
         }
         Task {
             do {
@@ -508,7 +596,7 @@ private struct ServerEditorSheet: View {
                 if existing == nil {
                     model.core.addServer(config: config, auth: auth)
                 } else {
-                    model.core.updateServer(config: config, auth: pass.isEmpty ? nil : auth)
+                    model.core.updateServer(config: config, auth: (!isLocal && pass.isEmpty) ? nil : auth)
                 }
                 Task { try? await model.core.syncLibraries(serverId: config.id) }
                 model.showToast(existing == nil ? "Added \(displayName)" : "Updated \(displayName)")

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Keyboard
@@ -453,13 +454,13 @@ private fun MusicSourcesGroup() {
             )
         }
         if (servers.isNotEmpty()) RowDivider()
-        ActionRow("Add server", "Connect another OpenSubsonic server.", Icons.Default.Add) { adding = true }
+        ActionRow("Add server", "Connect OpenSubsonic, Lyrion (LMS), WebDAV, or a local folder.", Icons.Default.Add) { adding = true }
         if (servers.size > 1) {
             RowDivider()
             ActionRow(
                 label = if (anySyncing) "Syncing libraries…" else "Sync all",
                 icon = Icons.Default.Sync,
-                enabled = !app.offline && !anySyncing,
+                enabled = (!app.offline || servers.any { it.enabled && it.type == ProviderType.LOCAL }) && !anySyncing,
             ) { scope.launch { runCatching { core.syncLibraries() } } }
         }
     }
@@ -487,17 +488,24 @@ private fun ServerSourceRow(
         is SyncStatus.Failed -> Tone.Error to status.message
         SyncStatus.Idle, null -> Tone.Neutral to if (server.enabled) "Ready" else "Disabled"
     }
+    val rowIcon = if (server.type == ProviderType.LOCAL) Icons.Default.Folder else Icons.Default.Dns
+    val subtitle = if (server.type == ProviderType.LOCAL) server.url else host(server.url)
     RowShell(null) {
-        Icon(Icons.Default.Dns, null, Modifier.size(20.dp), tint = Ink.secondary)
+        Icon(rowIcon, null, Modifier.size(20.dp), tint = Ink.secondary)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(server.name, style = body(15.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(core.providerLabel(server.type), style = body(11.sp, FontWeight.Medium, Ink.tertiary), maxLines = 1)
             }
-            Text(host(server.url), Modifier.padding(top = 1.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, Modifier.padding(top = 1.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
             StatusLine(tone, statusLabel, Modifier.padding(top = 3.dp))
         }
-        RowIconButton(Icons.Default.Sync, "Sync ${server.name}", enabled = server.enabled && !offline && !syncing, onClick = onSync)
+        RowIconButton(
+            Icons.Default.Sync,
+            "Sync ${server.name}",
+            enabled = server.enabled && (!offline || server.type == ProviderType.LOCAL) && !syncing,
+            onClick = onSync,
+        )
         RowIconButton(Icons.Default.Edit, "Edit ${server.name}", onClick = onEdit)
         if (onRemove != null) {
             RowIconButton(Icons.Default.Delete, "Remove ${server.name}", tint = ErrorRed) { confirmRemove = true }
@@ -522,10 +530,18 @@ private fun ServerSourceRow(
     }
 }
 
+private val SUPPORTED_SERVER_TYPES = listOf(
+    ProviderType.OPENSUBSONIC,
+    ProviderType.LMS,
+    ProviderType.WEBDAV,
+    ProviderType.LOCAL,
+)
+
 @Composable
 private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
     val app = LocalApp.current
     val core = app.core
+    var selectedType by remember(existing) { mutableStateOf(existing?.type ?: ProviderType.OPENSUBSONIC) }
     val name = rememberTextFieldState(existing?.name.orEmpty())
     val url = rememberTextFieldState(existing?.url.orEmpty())
     val localUrl = rememberTextFieldState(existing?.localUrl.orEmpty())
@@ -541,67 +557,129 @@ private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
             Modifier.widthIn(max = 460.dp).fillMaxWidth().dialogCard().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(if (existing == null) "Add server" else "Edit server", style = display(24.sp, FontWeight.Black))
-            Text("OpenSubsonic / Navidrome server", style = body(13.sp, color = Ink.secondary))
-            GlassField("Name (optional)", name, placeholder = "Home Navidrome")
-            GlassField("Server URL", url, placeholder = "https://music.example.com", keyboard = KeyboardType.Uri)
-            GlassField("Local URL (optional)", localUrl, placeholder = "http://192.168.1.10:4533", keyboard = KeyboardType.Uri)
-            GlassField("Username", username, placeholder = "Optional with Navidrome API key")
+            Text(if (existing == null) "Add source" else "Edit source", style = display(24.sp, FontWeight.Black))
+            if (existing == null) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SUPPORTED_SERVER_TYPES.forEach { type ->
+                        FilterChip(core.providerLabel(type), selectedType == type) {
+                            selectedType = type
+                            error = null
+                        }
+                    }
+                }
+            } else {
+                Text(core.providerLabel(selectedType), style = body(13.sp, color = Ink.secondary))
+            }
+
+            val namePlaceholder = when (selectedType) {
+                ProviderType.OPENSUBSONIC -> "Home Navidrome"
+                ProviderType.LMS -> "Home Lyrion"
+                ProviderType.WEBDAV -> "Nextcloud Music"
+                ProviderType.LOCAL -> "Local Music"
+                else -> "Music source"
+            }
+            val urlLabel = when (selectedType) {
+                ProviderType.LOCAL -> "Folder path"
+                ProviderType.WEBDAV -> "WebDAV URL"
+                else -> "Server URL"
+            }
+            val urlPlaceholder = when (selectedType) {
+                ProviderType.OPENSUBSONIC -> "https://music.example.com"
+                ProviderType.LMS -> "http://192.168.1.10:9000"
+                ProviderType.WEBDAV -> "https://cloud.example.com/dav/Music"
+                ProviderType.LOCAL -> "/path/to/Music"
+                else -> "https://music.example.com"
+            }
+
+            GlassField("Name (optional)", name, placeholder = namePlaceholder)
             GlassField(
-                label = "Password or API key",
-                state = secret,
-                placeholder = if (existing != null) "Leave blank to keep current" else "Password or ${Credentials.API_KEY_PREFIX}…",
-                secret = true,
+                urlLabel,
+                url,
+                placeholder = urlPlaceholder,
+                keyboard = if (selectedType == ProviderType.LOCAL) KeyboardType.Text else KeyboardType.Uri,
             )
-            GlassField("Custom headers (optional)", headers, placeholder = "Header: value (one per line)", singleLine = false)
-            if (busy) StatusLine(Tone.Neutral, "Testing connection…")
+
+            if (selectedType != ProviderType.LOCAL) {
+                val localPlaceholder = if (selectedType == ProviderType.LMS) "http://192.168.1.10:9000" else "http://192.168.1.10:4533"
+                GlassField("Local URL (optional)", localUrl, placeholder = localPlaceholder, keyboard = KeyboardType.Uri)
+                val userLabel = if (selectedType == ProviderType.OPENSUBSONIC) "Username" else "Username (optional)"
+                val userPlaceholder = when (selectedType) {
+                    ProviderType.OPENSUBSONIC -> "Optional with Navidrome API key"
+                    ProviderType.WEBDAV -> "Basic auth user (blank for bearer token)"
+                    else -> "Optional"
+                }
+                GlassField(userLabel, username, placeholder = userPlaceholder)
+                val secretLabel = when (selectedType) {
+                    ProviderType.OPENSUBSONIC -> "Password or API key"
+                    ProviderType.WEBDAV -> "Password or bearer token (optional)"
+                    else -> "Password (optional)"
+                }
+                val secretPlaceholder = when {
+                    existing != null -> "Leave blank to keep current"
+                    selectedType == ProviderType.OPENSUBSONIC -> "Password or ${Credentials.API_KEY_PREFIX}…"
+                    else -> "Optional"
+                }
+                GlassField(label = secretLabel, state = secret, placeholder = secretPlaceholder, secret = true)
+                GlassField("Custom headers (optional)", headers, placeholder = "Header: value (one per line)", singleLine = false)
+            }
+
+            if (busy) StatusLine(Tone.Neutral, if (selectedType == ProviderType.LOCAL) "Checking folder…" else "Testing connection…")
             else error?.let { StatusLine(Tone.Error, it) }
-            val canSave = url.text.isNotBlank() && (existing != null || secret.text.isNotBlank()) && !busy
+
+            val secretRequired = selectedType == ProviderType.OPENSUBSONIC && existing == null
+            val canSave = url.text.isNotBlank() && (!secretRequired || secret.text.isNotBlank()) && !busy
             FlowRow(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
             ) {
                 OutlineButton("Cancel", null, enabled = !busy, onClick = onDismiss)
-                AccentButton(if (existing == null) "Add server" else "Save", Icons.Default.Check, enabled = canSave, busy = busy) {
+                AccentButton(if (existing == null) "Add" else "Save", Icons.Default.Check, enabled = canSave, busy = busy) {
                     busy = true
                     error = null
                     scope.launch {
-                        val rawUrl = url.text.toString().trim()
-                        val fullUrl = (if ("://" in rawUrl) rawUrl else "https://$rawUrl").trimEnd('/')
+                        val fullUrl = core.normalizeServerUrl(selectedType, url.text.toString())
                         val rawLocal = localUrl.text.toString().trim()
-                        val fullLocal = if (rawLocal.isBlank()) "" else (if ("://" in rawLocal) rawLocal else "http://$rawLocal").trimEnd('/')
-                        val user = username.text.toString().trim()
-                        val pass = secret.text.toString()
-                        val displayName = name.text.toString().trim().ifEmpty { core.serverDisplayName(fullUrl) }
-                        val parsedHeaders = core.parseHeaders(headers.text.toString())
+                        val fullLocal = if (selectedType == ProviderType.LOCAL || rawLocal.isBlank()) {
+                            ""
+                        } else {
+                            (if ("://" in rawLocal) rawLocal else "http://$rawLocal").trimEnd('/')
+                        }
+                        val user = if (selectedType == ProviderType.LOCAL) "" else username.text.toString().trim()
+                        val pass = if (selectedType == ProviderType.LOCAL) "" else secret.text.toString()
+                        val displayName = name.text.toString().trim().ifEmpty { core.serverDisplayName(fullUrl, selectedType) }
+                        val parsedHeaders = if (selectedType == ProviderType.LOCAL) emptyMap() else core.parseHeaders(headers.text.toString())
                         val serverId = existing?.id ?: core.newServerId()
                         val config = ServerConfig(
                             id = serverId,
                             name = displayName,
-                            type = existing?.type ?: ProviderType.OPENSUBSONIC,
+                            type = selectedType,
                             url = fullUrl,
                             localUrl = fullLocal,
                             enabled = existing?.enabled ?: true,
                             username = user,
                             headers = parsedHeaders,
                         )
-                        val auth = if (pass.isBlank() && existing != null) {
+                        val auth = if (selectedType != ProviderType.LOCAL && pass.isBlank() && existing != null) {
                             core.serverManager.auth(existing.id)
                         } else {
-                            core.openSubsonicAuth(fullUrl, user, pass)
+                            core.serverAuth(selectedType, fullUrl, user, pass)
                         }
                         runCatching { core.testServer(config, auth) }
                             .onSuccess {
                                 if (existing == null) {
                                     core.addServer(config, auth)
                                 } else {
-                                    core.updateServer(config, if (pass.isBlank()) null else auth)
+                                    val newAuth = if (selectedType != ProviderType.LOCAL && pass.isBlank()) null else auth
+                                    core.updateServer(config, newAuth)
                                 }
                                 core.scope.launch { runCatching { core.syncLibraries(config.id) } }
                                 app.showMessage(if (existing == null) "Added $displayName" else "Updated $displayName")
                                 onDismiss()
                             }
-                            .onFailure { error = redact(it.message) ?: "Couldn't connect to server" }
+                            .onFailure { error = redact(it.message) ?: "Couldn't connect to source" }
                         busy = false
                     }
                 }
