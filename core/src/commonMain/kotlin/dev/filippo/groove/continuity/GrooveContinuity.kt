@@ -65,6 +65,8 @@ internal data class DeviceStatus(
     val speaker: String? = null,
     /** Going away (app quitting or signing out). */
     val bye: Boolean = false,
+    /** Current track comes from a device-local folder unavailable to remote devices. */
+    val localOnly: Boolean = false,
     val cmds: List<ServerCommand> = emptyList(),
 )
 
@@ -134,6 +136,8 @@ class GrooveContinuity internal constructor(
     private val sidecar: SidecarLink? = null,
     /** Stops playback here for another device; a casting device also lets go of its speaker. */
     private val stopHere: suspend () -> Unit = { player.pause() },
+    /** Returns true for tracks stored only on this device (e.g. Local folder provider). */
+    private val isLocalOnlySong: (String) -> Boolean = { false },
 ) : Continuity {
     private val _connected = MutableStateFlow(false)
     override val connected: StateFlow<Boolean> = _connected.asStateFlow()
@@ -237,8 +241,17 @@ class GrooveContinuity internal constructor(
         val session = _remote.value
         when (command.action) {
             "load" -> scope.launch {
-                val queue = command.queue ?: return@launch
-                val index = (command.value ?: 0).toInt().coerceIn(queue.indices)
+                val rawQueue = command.queue ?: return@launch
+                val rawIndex = (command.value ?: 0).toInt().coerceIn(rawQueue.indices)
+                val queue = rawQueue.filterNot { isLocalOnlySong(it.id) }
+                if (queue.isEmpty()) {
+                    _lastError.value = "Local folder tracks can't be sent to another device"
+                    return@launch
+                }
+                val chosen = rawQueue[rawIndex]
+                val index = queue.indexOfFirst { it.id == chosen.id }.takeIf { it >= 0 }
+                    ?: rawQueue.drop(rawIndex + 1).firstNotNullOfOrNull { s -> queue.indexOfFirst { it.id == s.id }.takeIf { it >= 0 } }
+                    ?: 0
                 runCatching { saveQueue(queue, index) }.onFailure { _lastError.value = redact(it.message); return@launch }
                 send(ServerCommand(newId(), target, "load", now(), songId = queue[index].id))
             }
@@ -246,7 +259,14 @@ class GrooveContinuity internal constructor(
                 val songId = command.value?.let { session?.state?.queue?.getOrNull(it.toInt())?.id }
                 send(ServerCommand(newId(), target, "skipTo", now(), command.value, songId))
             }
-            "enqueue" -> send(ServerCommand(newId(), target, "enqueue", now(), command.value, songIds = command.queue?.map { it.id }))
+            "enqueue" -> {
+                val remoteIds = command.queue?.filterNot { isLocalOnlySong(it.id) }?.map { it.id }
+                if (command.queue != null && remoteIds.isNullOrEmpty()) {
+                    _lastError.value = "Local folder tracks can't be queued on another device"
+                    return
+                }
+                send(ServerCommand(newId(), target, "enqueue", now(), command.value, songIds = remoteIds))
+            }
             "move", "remove" -> {
                 val songId = command.value?.let { session?.state?.queue?.getOrNull(it.toInt())?.id }
                 send(ServerCommand(newId(), target, command.action, now(), command.value, songId, index = command.to?.toInt()))
@@ -280,13 +300,25 @@ class GrooveContinuity internal constructor(
     }
 
     private fun handOff(target: String) {
-        val song = player.state.value.current ?: return
+        val state = player.state.value
+        val song = state.current ?: return
+        val remoteQueue = state.queue.filterNot { isLocalOnlySong(it.id) }
+        if (remoteQueue.isEmpty()) {
+            _lastError.value = "Local folder tracks can't be handed off to another device"
+            return
+        }
+        val currentIsLocal = isLocalOnlySong(song.id)
+        val targetSong = if (!currentIsLocal) {
+            song
+        } else {
+            state.queue.drop((state.index + 1).coerceAtLeast(0)).firstOrNull { !isLocalOnlySong(it.id) } ?: remoteQueue.first()
+        }
         scope.launch {
             stopHere()
-            val pos = player.positionNow()
+            val pos = if (currentIsLocal) 0L else player.positionNow()
             runCatching { queueMemory.handOver(pos) }.onFailure { player.play(); _lastError.value = redact(it.message); return@launch }
             val s = player.state.value
-            send(ServerCommand(newId(), target, "takeover", now(), pos, song.id, shuffle = s.shuffle, repeat = s.repeat))
+            send(ServerCommand(newId(), target, "takeover", now(), pos, targetSong.id, shuffle = s.shuffle, repeat = s.repeat))
         }
     }
 
@@ -295,18 +327,26 @@ class GrooveContinuity internal constructor(
         val from = _activeDeviceId.value?.let { online[it] } ?: return continueHere()
         val song = from.song ?: return
         scope.launch {
+            val saved = runCatching { client()?.playQueue() }.getOrNull()
+            val queue = saved?.songs.orEmpty()
+            if (from.localOnly && queue.isEmpty()) {
+                _lastError.value = "Local folder tracks can't be played on this device"
+                return@launch
+            }
             claim = now()
             send(ServerCommand(newId(), from.id, "release", now()))
-            val saved = runCatching { client()?.playQueue() }.getOrNull()
             saved?.let(queueMemory::adopt)
             queueMemory.tookOver()
-            val queue = saved?.songs.orEmpty()
-            val (songs, index) = queue.indexOfFirst { it.id == song.id }.let { if (it >= 0) queue to it else listOf(song) to 0 }
+            val (songs, index) = when {
+                from.localOnly -> queue to (saved?.index?.coerceIn(queue.indices) ?: 0)
+                else -> queue.indexOfFirst { it.id == song.id }.let { if (it >= 0) queue to it else listOf(song) to 0 }
+            }
             val stopped = if (from.playing) awaitStopped(from.id) else from
-            val stoppedOnSong = stopped?.takeIf { it.song?.id == song.id }
-            player.load(songs, index, stoppedOnSong?.pos ?: livePosition(from), play = true)
+            val stoppedOnSong = if (from.localOnly) null else stopped?.takeIf { it.song?.id == song.id }
+            val startPos = if (from.localOnly) 0L else (stoppedOnSong?.pos ?: livePosition(from))
+            player.load(songs, index, startPos, play = true)
             player.adoptModes(from.shuffle, from.repeat)
-            if (stoppedOnSong == null && from.playing) catchUp { livePosition(from) }
+            if (!from.localOnly && stoppedOnSong == null && from.playing) catchUp { livePosition(from) }
         }
     }
 
@@ -566,6 +606,7 @@ class GrooveContinuity internal constructor(
             repeat = s.repeat,
             speaker = speaker.value.takeIf { !bye },
             bye = bye,
+            localOnly = s.current?.let { isLocalOnlySong(it.id) } == true,
             cmds = outbox,
         )
         val text = json.encodeToString(DeviceStatus.serializer(), status)

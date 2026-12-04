@@ -280,7 +280,7 @@ private struct MusicSourcesSection: View {
                 } : nil
             )
         } footer: {
-            Footer("Connect additional OpenSubsonic, Jellyfin, Emby, or Plex servers to browse and search them together in one library.")
+            Footer("Connect OpenSubsonic, Jellyfin, Emby, Plex, Lyrion (LMS), WebDAV, or local folders to browse and search them together in one library.")
         }
         .sheet(isPresented: $adding) { ServerEditorSheet(existing: nil) }
         .sheet(item: Binding(
@@ -334,7 +334,7 @@ private struct ServerSourceRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "server.rack")
+            Image(systemName: server.type == .local ? "folder" : "server.rack")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(width: 22, height: 22)
@@ -348,7 +348,7 @@ private struct ServerSourceRow: View {
                         .padding(.vertical, 1)
                         .background(Capsule().fill(.white.opacity(0.08)))
                 }
-                Text(serverHost(server.url))
+                Text(server.type == .local ? server.url : serverHost(server.url))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -358,7 +358,7 @@ private struct ServerSourceRow: View {
             IconButton(
                 title: "Sync \(server.name)",
                 systemImage: "arrow.triangle.2.circlepath",
-                enabled: server.enabled && !model.offline && !isSyncing
+                enabled: server.enabled && (!model.offline || server.type == .local) && !isSyncing
             ) {
                 Task { try? await model.core.syncLibraries(serverId: server.id) }
             }
@@ -407,8 +407,11 @@ private struct ServerEditorSheet: View {
     @State private var busy = false
     @State private var error: String?
 
+    private static let supportedTypes: [ProviderType] = [.opensubsonic, .jellyfin, .emby, .plex, .lms, .webdav, .local]
+
     private var isJellyfinFamily: Bool { providerType == .jellyfin || providerType == .emby }
     private var isPlex: Bool { providerType == .plex }
+    private var isLocal: Bool { providerType == .local }
     private var showPlexPinFlow: Bool { isPlex && !plexManual && existing == nil }
 
     private var subtitle: String {
@@ -416,6 +419,9 @@ private struct ServerEditorSheet: View {
         case .jellyfin: "Jellyfin media server"
         case .emby: "Emby media server"
         case .plex: "Plex Media Server"
+        case .lms: "Lyrion Music Server (LMS)"
+        case .webdav: "WebDAV folder"
+        case .local: "Local audio folder on this Mac"
         default: "OpenSubsonic / Navidrome server"
         }
     }
@@ -425,13 +431,35 @@ private struct ServerEditorSheet: View {
         case .jellyfin: "Home Jellyfin"
         case .emby: "Home Emby"
         case .plex: "Home Plex"
+        case .lms: "Home Lyrion"
+        case .webdav: "Nextcloud Music"
+        case .local: "Local Music"
         default: "Home Navidrome"
+        }
+    }
+
+    private var urlLabel: String {
+        switch providerType {
+        case .local: "Folder path"
+        case .webdav: "WebDAV URL"
+        default: "Server URL"
+        }
+    }
+
+    private var urlPrompt: String {
+        switch providerType {
+        case .plex: "https://plex.example.com:32400"
+        case .lms: "http://192.168.1.10:9000"
+        case .webdav: "https://cloud.example.com/dav/Music"
+        case .local: "/Users/you/Music"
+        default: "https://music.example.com"
         }
     }
 
     private var canSave: Bool {
         guard !busy, !url.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         if existing != nil { return true }
+        if isLocal || providerType == .lms || providerType == .webdav { return true }
         if isJellyfinFamily {
             return useApiKey
                 ? !apiKey.trimmingCharacters(in: .whitespaces).isEmpty
@@ -443,21 +471,19 @@ private struct ServerEditorSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(existing == nil ? "Add server" : "Edit server").font(.headline)
+                Text(existing == nil ? "Add source" : "Edit source").font(.headline)
                 Text(subtitle)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
 
             if existing == nil {
-                Picker("Provider", selection: $providerType) {
-                    Text("OpenSubsonic").tag(ProviderType.opensubsonic)
-                    Text("Jellyfin").tag(ProviderType.jellyfin)
-                    Text("Emby").tag(ProviderType.emby)
-                    Text("Plex").tag(ProviderType.plex)
+                Picker("Source type", selection: $providerType) {
+                    ForEach(Self.supportedTypes, id: \.self) { type in
+                        Text(model.core.providerLabel(type: type)).tag(type)
+                    }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                .pickerStyle(.menu)
                 .disabled(busy)
                 .onChange(of: providerType) { _, _ in
                     cancelPlexSignIn()
@@ -499,7 +525,7 @@ private struct ServerEditorSheet: View {
                 .keyboardShortcut(.cancelAction)
                 .disabled(busy)
                 if !showPlexPinFlow {
-                    Button(existing == nil ? "Add server" : "Save") { save() }
+                    Button(existing == nil ? "Add source" : "Save") { save() }
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
                         .disabled(!canSave)
@@ -507,7 +533,7 @@ private struct ServerEditorSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 460)
         .onAppear {
             guard let existing else { return }
             providerType = existing.type
@@ -588,44 +614,75 @@ private struct ServerEditorSheet: View {
     private var manualFieldsBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             sheetField("Name (optional)", text: $name, prompt: namePrompt)
-            sheetField("Server URL", text: $url, prompt: isPlex ? "https://plex.example.com:32400" : "https://music.example.com")
-            sheetField("Local URL (optional)", text: $localUrl, prompt: isJellyfinFamily ? "http://192.168.1.10:8096" : (isPlex ? "http://192.168.1.10:32400" : "http://192.168.1.10:4533"))
-            if isJellyfinFamily {
-                Picker("Authentication", selection: $useApiKey) {
-                    Text("Password").tag(false)
-                    Text("API key").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .disabled(busy)
-                .onChange(of: useApiKey) { _, _ in error = nil }
-                if useApiKey {
-                    sheetField("API key", text: $apiKey, prompt: existing != nil ? "Leave blank to keep current" : "Server API key", secure: true)
-                    sheetField("Username (optional)", text: $username, prompt: "Matches a specific user if multiple exist")
-                } else {
-                    sheetField("Username", text: $username, prompt: "Account username")
-                    sheetField("Password", text: $secret, prompt: existing != nil ? "Leave blank to keep current" : "Account password", secure: true)
+            if isLocal {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(urlLabel).font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        TextField(urlPrompt, text: $url)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Choose…") { pickFolder() }
+                    }
                 }
             } else {
-                if !isPlex {
-                    sheetField("Username", text: $username, prompt: "Optional with Navidrome API key")
-                }
+                sheetField(urlLabel, text: $url, prompt: urlPrompt)
                 sheetField(
-                    isPlex ? "X-Plex-Token" : "Password or API key",
-                    text: $secret,
-                    prompt: existing != nil ? "Leave blank to keep current" : (isPlex ? "Plex authentication token" : "Password or \(Credentials.companion.API_KEY_PREFIX)…"),
-                    secure: true
+                    "Local URL (optional)",
+                    text: $localUrl,
+                    prompt: isJellyfinFamily ? "http://192.168.1.10:8096" : (isPlex ? "http://192.168.1.10:32400" : (providerType == .lms ? "http://192.168.1.10:9000" : "http://192.168.1.10:4533"))
                 )
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Custom headers (optional)").font(.caption).foregroundStyle(.secondary)
-                TextEditor(text: $headers)
-                    .font(.system(size: 12, design: .monospaced))
-                    .frame(height: 54)
-                    .scrollContentBackground(.hidden)
-                    .padding(6)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.06)))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(0.14)))
+                if isJellyfinFamily {
+                    Picker("Authentication", selection: $useApiKey) {
+                        Text("Password").tag(false)
+                        Text("API key").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .disabled(busy)
+                    .onChange(of: useApiKey) { _, _ in error = nil }
+                    if useApiKey {
+                        sheetField("API key", text: $apiKey, prompt: existing != nil ? "Leave blank to keep current" : "Server API key", secure: true)
+                        sheetField("Username (optional)", text: $username, prompt: "Matches a specific user if multiple exist")
+                    } else {
+                        sheetField("Username", text: $username, prompt: "Account username")
+                        sheetField("Password", text: $secret, prompt: existing != nil ? "Leave blank to keep current" : "Account password", secure: true)
+                    }
+                } else {
+                    if !isPlex {
+                        sheetField(
+                            providerType == .opensubsonic ? "Username" : "Username (optional)",
+                            text: $username,
+                            prompt: providerType == .opensubsonic
+                                ? "Optional with Navidrome API key"
+                                : (providerType == .webdav ? "Basic auth user (blank for bearer token)" : "Optional")
+                        )
+                    }
+                    let secretLabel: String = switch providerType {
+                    case .plex: "X-Plex-Token"
+                    case .opensubsonic: "Password or API key"
+                    case .webdav: "Password or bearer token (optional)"
+                    default: "Password (optional)"
+                    }
+                    let secretPrompt: String = if existing != nil {
+                        "Leave blank to keep current"
+                    } else if isPlex {
+                        "Plex authentication token"
+                    } else if providerType == .opensubsonic {
+                        "Password or \(Credentials.companion.API_KEY_PREFIX)…"
+                    } else {
+                        "Optional"
+                    }
+                    sheetField(secretLabel, text: $secret, prompt: secretPrompt, secure: true)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Custom headers (optional)").font(.caption).foregroundStyle(.secondary)
+                    TextEditor(text: $headers)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(height: 54)
+                        .scrollContentBackground(.hidden)
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(0.14)))
+                }
             }
         }
     }
@@ -710,6 +767,17 @@ private struct ServerEditorSheet: View {
         }
     }
 
+    private func pickFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        if !url.isEmpty { panel.directoryURL = URL(fileURLWithPath: url) }
+        if panel.runModal() == .OK, let selected = panel.url {
+            url = selected.path
+        }
+    }
+
     private func sheetField(_ label: String, text: Binding<String>, prompt: String, secure: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.caption).foregroundStyle(.secondary)
@@ -727,17 +795,20 @@ private struct ServerEditorSheet: View {
     private func save() {
         busy = true
         error = nil
-        let rawUrl = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fullUrl = (rawUrl.contains("://") ? rawUrl : "https://\(rawUrl)").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let isLocal = providerType == .local
+        let fullUrl = model.core.normalizeServerUrl(type: providerType, rawUrl: url)
         let rawLocal = localUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fullLocal = rawLocal.isEmpty ? "" : (rawLocal.contains("://") ? rawLocal : "http://\(rawLocal)").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pass = secret
+        let fullLocal = (isLocal || rawLocal.isEmpty)
+            ? ""
+            : (rawLocal.contains("://") ? rawLocal : "http://\(rawLocal)").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let user = isLocal ? "" : username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pass = isLocal ? "" : secret
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? model.core.serverDisplayName(url: fullUrl)
-            : name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsedHeaders = model.core.parseHeaders(raw: headers)
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = trimmedName.isEmpty
+            ? model.core.serverDisplayName(url: fullUrl, type: providerType)
+            : trimmedName
+        let parsedHeaders = isLocal ? [:] : model.core.parseHeaders(raw: headers)
         let selectedType = existing?.type ?? providerType
         let jellyfinFamily = selectedType == .jellyfin || selectedType == .emby
 
@@ -811,20 +882,20 @@ private struct ServerEditorSheet: View {
                         headers: parsedHeaders
                     )
                     let auth: any ServerAuth
-                    if pass.isEmpty, let existing {
+                    if !isLocal, pass.isEmpty, let existing {
                         auth = model.core.serverManager.auth(id: existing.id)
                     } else if isPlex {
                         let prevClient = (existing.flatMap { model.core.serverManager.auth(id: $0.id) as? ServerAuthAccessToken })?.clientId
                         let clientId = (prevClient?.isEmpty == false ? prevClient! : model.core.deviceId)
                         auth = model.core.plexAuth(token: pass, clientId: clientId)
                     } else {
-                        auth = model.core.openSubsonicAuth(url: fullUrl, username: user, secret: pass)
+                        auth = model.core.serverAuth(type: selectedType, url: fullUrl, username: user, secret: pass)
                     }
                     _ = try await model.core.testServer(config: config, auth: auth)
                     if existing == nil {
                         model.core.addServer(config: config, auth: auth)
                     } else {
-                        model.core.updateServer(config: config, auth: pass.isEmpty ? nil : auth)
+                        model.core.updateServer(config: config, auth: (!isLocal && pass.isEmpty) ? nil : auth)
                     }
                     savedConfig = config
                 }

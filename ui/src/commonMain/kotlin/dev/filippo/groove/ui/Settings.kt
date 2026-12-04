@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Keyboard
@@ -459,13 +460,13 @@ private fun MusicSourcesGroup() {
             )
         }
         if (servers.isNotEmpty()) RowDivider()
-        ActionRow("Add server", "Connect an OpenSubsonic, Jellyfin, Emby, or Plex server.", Icons.Default.Add) { adding = true }
+        ActionRow("Add source", "OpenSubsonic, Jellyfin, Emby, Plex, Lyrion (LMS), WebDAV, or a local folder.", Icons.Default.Add) { adding = true }
         if (servers.size > 1) {
             RowDivider()
             ActionRow(
                 label = if (anySyncing) "Syncing libraries…" else "Sync all",
                 icon = Icons.Default.Sync,
-                enabled = !app.offline && !anySyncing,
+                enabled = (!app.offline || servers.any { it.enabled && it.type == ProviderType.LOCAL }) && !anySyncing,
             ) { scope.launch { runCatching { core.syncLibraries() } } }
         }
     }
@@ -493,17 +494,24 @@ private fun ServerSourceRow(
         is SyncStatus.Failed -> Tone.Error to status.message
         SyncStatus.Idle, null -> Tone.Neutral to if (server.enabled) "Ready" else "Disabled"
     }
+    val rowIcon = if (server.type == ProviderType.LOCAL) Icons.Default.Folder else Icons.Default.Dns
+    val subtitle = if (server.type == ProviderType.LOCAL) server.url else host(server.url)
     RowShell(null) {
-        Icon(Icons.Default.Dns, null, Modifier.size(20.dp), tint = Ink.secondary)
+        Icon(rowIcon, null, Modifier.size(20.dp), tint = Ink.secondary)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(server.name, style = body(15.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(core.providerLabel(server.type), style = body(11.sp, FontWeight.Medium, Ink.tertiary), maxLines = 1)
             }
-            Text(host(server.url), Modifier.padding(top = 1.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, Modifier.padding(top = 1.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
             StatusLine(tone, statusLabel, Modifier.padding(top = 3.dp))
         }
-        RowIconButton(Icons.Default.Sync, "Sync ${server.name}", enabled = server.enabled && !offline && !syncing, onClick = onSync)
+        RowIconButton(
+            Icons.Default.Sync,
+            "Sync ${server.name}",
+            enabled = server.enabled && (!offline || server.type == ProviderType.LOCAL) && !syncing,
+            onClick = onSync,
+        )
         RowIconButton(Icons.Default.Edit, "Edit ${server.name}", onClick = onEdit)
         if (onRemove != null) {
             RowIconButton(Icons.Default.Delete, "Remove ${server.name}", tint = ErrorRed) { confirmRemove = true }
@@ -528,12 +536,21 @@ private fun ServerSourceRow(
     }
 }
 
+private val SUPPORTED_SERVER_TYPES = listOf(
+    ProviderType.OPENSUBSONIC,
+    ProviderType.JELLYFIN,
+    ProviderType.EMBY,
+    ProviderType.PLEX,
+    ProviderType.LMS,
+    ProviderType.WEBDAV,
+    ProviderType.LOCAL,
+)
+
 @Composable
 private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
     val app = LocalApp.current
     val core = app.core
     val uri = LocalUriHandler.current
-    val supportedTypes = remember { listOf(ProviderType.OPENSUBSONIC, ProviderType.JELLYFIN, ProviderType.EMBY, ProviderType.PLEX) }
     var providerType by remember(existing?.id) { mutableStateOf(existing?.type ?: ProviderType.OPENSUBSONIC) }
     var useApiKey by remember { mutableStateOf(false) }
     var plexManual by remember(existing?.id) { mutableStateOf(existing != null) }
@@ -553,12 +570,15 @@ private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
 
     val isJellyfinFamily = providerType == ProviderType.JELLYFIN || providerType == ProviderType.EMBY
     val isPlex = providerType == ProviderType.PLEX
+    val isLocal = providerType == ProviderType.LOCAL
     val subtitle = when (providerType) {
         ProviderType.OPENSUBSONIC -> "OpenSubsonic / Navidrome server"
         ProviderType.JELLYFIN -> "Jellyfin media server"
         ProviderType.EMBY -> "Emby media server"
         ProviderType.PLEX -> "Plex Media Server"
-        else -> core.providerLabel(providerType)
+        ProviderType.LMS -> "Lyrion Music Server (LMS)"
+        ProviderType.WEBDAV -> "WebDAV folder"
+        ProviderType.LOCAL -> "Local audio folder on this device"
     }
 
     fun cancelPlexSignIn() {
@@ -574,10 +594,10 @@ private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
             Modifier.widthIn(max = 460.dp).fillMaxWidth().dialogCard().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(if (existing == null) "Add server" else "Edit server", style = display(24.sp, FontWeight.Black))
+            Text(if (existing == null) "Add source" else "Edit source", style = display(24.sp, FontWeight.Black))
             if (existing == null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    supportedTypes.forEach { type ->
+                    SUPPORTED_SERVER_TYPES.forEach { type ->
                         FilterChip(core.providerLabel(type), providerType == type) {
                             if (!busy) {
                                 cancelPlexSignIn()
@@ -719,53 +739,81 @@ private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
                     ProviderType.JELLYFIN -> "Home Jellyfin"
                     ProviderType.EMBY -> "Home Emby"
                     ProviderType.PLEX -> "Home Plex"
-                    else -> "Home Navidrome"
+                    ProviderType.LMS -> "Home Lyrion"
+                    ProviderType.WEBDAV -> "Nextcloud Music"
+                    ProviderType.LOCAL -> "Local Music"
+                    ProviderType.OPENSUBSONIC -> "Home Navidrome"
+                }
+                val urlLabel = when (providerType) {
+                    ProviderType.LOCAL -> "Folder path"
+                    ProviderType.WEBDAV -> "WebDAV URL"
+                    else -> "Server URL"
+                }
+                val urlPlaceholder = when (providerType) {
+                    ProviderType.PLEX -> "https://plex.example.com:32400"
+                    ProviderType.LMS -> "http://192.168.1.10:9000"
+                    ProviderType.WEBDAV -> "https://cloud.example.com/dav/Music"
+                    ProviderType.LOCAL -> "/path/to/Music"
+                    else -> "https://music.example.com"
                 }
                 val localPlaceholder = when {
                     isJellyfinFamily -> "http://192.168.1.10:8096"
                     isPlex -> "http://192.168.1.10:32400"
+                    providerType == ProviderType.LMS -> "http://192.168.1.10:9000"
                     else -> "http://192.168.1.10:4533"
                 }
                 GlassField("Name (optional)", name, placeholder = namePlaceholder)
                 GlassField(
-                    "Server URL",
+                    urlLabel,
                     url,
-                    placeholder = if (isPlex) "https://plex.example.com:32400" else "https://music.example.com",
-                    keyboard = KeyboardType.Uri,
+                    placeholder = urlPlaceholder,
+                    keyboard = if (isLocal) KeyboardType.Text else KeyboardType.Uri,
                 )
-                GlassField("Local URL (optional)", localUrl, placeholder = localPlaceholder, keyboard = KeyboardType.Uri)
-                if (isJellyfinFamily) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip("Password", !useApiKey) { if (!busy) { useApiKey = false; error = null } }
-                        FilterChip("API key", useApiKey) { if (!busy) { useApiKey = true; error = null } }
-                    }
-                    if (useApiKey) {
-                        GlassField("API key", apiKey, placeholder = if (existing != null) "Leave blank to keep current" else "Server API key", secret = true)
-                        GlassField("Username (optional)", username, placeholder = "Matches a specific user if multiple exist")
+                if (!isLocal) {
+                    GlassField("Local URL (optional)", localUrl, placeholder = localPlaceholder, keyboard = KeyboardType.Uri)
+                    if (isJellyfinFamily) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip("Password", !useApiKey) { if (!busy) { useApiKey = false; error = null } }
+                            FilterChip("API key", useApiKey) { if (!busy) { useApiKey = true; error = null } }
+                        }
+                        if (useApiKey) {
+                            GlassField("API key", apiKey, placeholder = if (existing != null) "Leave blank to keep current" else "Server API key", secret = true)
+                            GlassField("Username (optional)", username, placeholder = "Matches a specific user if multiple exist")
+                        } else {
+                            GlassField("Username", username, placeholder = "Account username")
+                            GlassField("Password", secret, placeholder = if (existing != null) "Leave blank to keep current" else "Account password", secret = true)
+                        }
                     } else {
-                        GlassField("Username", username, placeholder = "Account username")
-                        GlassField("Password", secret, placeholder = if (existing != null) "Leave blank to keep current" else "Account password", secret = true)
-                    }
-                } else {
-                    if (!isPlex) {
-                        GlassField("Username", username, placeholder = "Optional with Navidrome API key")
-                    }
-                    GlassField(
-                        label = if (isPlex) "X-Plex-Token" else "Password or API key",
-                        state = secret,
-                        placeholder = when {
+                        if (!isPlex) {
+                            val userLabel = if (providerType == ProviderType.OPENSUBSONIC) "Username" else "Username (optional)"
+                            val userPlaceholder = when (providerType) {
+                                ProviderType.OPENSUBSONIC -> "Optional with Navidrome API key"
+                                ProviderType.WEBDAV -> "Basic auth user (blank for bearer token)"
+                                else -> "Optional"
+                            }
+                            GlassField(userLabel, username, placeholder = userPlaceholder)
+                        }
+                        val secretLabel = when (providerType) {
+                            ProviderType.PLEX -> "X-Plex-Token"
+                            ProviderType.OPENSUBSONIC -> "Password or API key"
+                            ProviderType.WEBDAV -> "Password or bearer token (optional)"
+                            else -> "Password (optional)"
+                        }
+                        val secretPlaceholder = when {
                             existing != null -> "Leave blank to keep current"
                             isPlex -> "Plex authentication token"
-                            else -> "Password or ${Credentials.API_KEY_PREFIX}…"
-                        },
-                        secret = true,
-                    )
+                            providerType == ProviderType.OPENSUBSONIC -> "Password or ${Credentials.API_KEY_PREFIX}…"
+                            else -> "Optional"
+                        }
+                        GlassField(label = secretLabel, state = secret, placeholder = secretPlaceholder, secret = true)
+                    }
+                    GlassField("Custom headers (optional)", headers, placeholder = "Header: value (one per line)", singleLine = false)
                 }
-                GlassField("Custom headers (optional)", headers, placeholder = "Header: value (one per line)", singleLine = false)
-                if (busy) StatusLine(Tone.Neutral, "Testing connection…")
+                if (busy) StatusLine(Tone.Neutral, if (isLocal) "Checking folder…" else "Testing connection…")
                 else error?.let { StatusLine(Tone.Error, it) }
                 val canSave = !busy && url.text.isNotBlank() && when {
                     existing != null -> true
+                    isLocal || providerType == ProviderType.LMS || providerType == ProviderType.WEBDAV -> true
                     isJellyfinFamily && useApiKey -> apiKey.text.isNotBlank()
                     isJellyfinFamily -> username.text.isNotBlank() && secret.text.isNotBlank()
                     else -> secret.text.isNotBlank()
@@ -775,19 +823,18 @@ private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                 ) {
                     OutlineButton("Cancel", null, enabled = !busy, onClick = onDismiss)
-                    AccentButton(if (existing == null) "Add server" else "Save", Icons.Default.Check, enabled = canSave, busy = busy) {
+                    AccentButton(if (existing == null) "Add source" else "Save", Icons.Default.Check, enabled = canSave, busy = busy) {
                         busy = true
                         error = null
                         scope.launch {
-                            val rawUrl = url.text.toString().trim()
-                            val fullUrl = (if ("://" in rawUrl) rawUrl else "https://$rawUrl").trimEnd('/')
+                            val fullUrl = core.normalizeServerUrl(providerType, url.text.toString())
                             val rawLocal = localUrl.text.toString().trim()
-                            val fullLocal = if (rawLocal.isBlank()) "" else (if ("://" in rawLocal) rawLocal else "http://$rawLocal").trimEnd('/')
-                            val user = username.text.toString().trim()
-                            val pass = secret.text.toString()
+                            val fullLocal = if (isLocal || rawLocal.isBlank()) "" else (if ("://" in rawLocal) rawLocal else "http://$rawLocal").trimEnd('/')
+                            val user = if (isLocal) "" else username.text.toString().trim()
+                            val pass = if (isLocal) "" else secret.text.toString()
                             val key = apiKey.text.toString().trim()
-                            val displayName = name.text.toString().trim().ifEmpty { core.serverDisplayName(fullUrl) }
-                            val parsedHeaders = core.parseHeaders(headers.text.toString())
+                            val displayName = name.text.toString().trim().ifEmpty { core.serverDisplayName(fullUrl, providerType) }
+                            val parsedHeaders = if (isLocal) emptyMap() else core.parseHeaders(headers.text.toString())
                             if (isPlex && existing == null && parsedHeaders.isEmpty()) {
                                 runCatching {
                                     core.connectPlexServer(displayName, fullUrl, fullLocal, pass, core.deviceId)
@@ -818,23 +865,23 @@ private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
                                 val serverId = existing?.id ?: core.newServerId()
                                 val config = ServerConfig(serverId, displayName, providerType, fullUrl, fullLocal, existing?.enabled ?: true, user, parsedHeaders)
                                 val auth = when {
-                                    pass.isBlank() && existing != null -> core.serverManager.auth(existing.id)
+                                    !isLocal && pass.isBlank() && existing != null -> core.serverManager.auth(existing.id)
                                     isPlex -> {
                                         val prevClientId = (existing?.let { core.serverManager.auth(it.id) } as? ServerAuth.AccessToken)
                                             ?.clientId?.takeIf { it.isNotBlank() } ?: core.deviceId
                                         core.plexAuth(pass, prevClientId)
                                     }
-                                    else -> core.openSubsonicAuth(fullUrl, user, pass)
+                                    else -> core.serverAuth(providerType, fullUrl, user, pass)
                                 }
                                 runCatching { core.testServer(config, auth) }
                                     .onSuccess {
                                         if (existing == null) core.addServer(config, auth)
-                                        else core.updateServer(config, if (pass.isBlank()) null else auth)
+                                        else core.updateServer(config, if (!isLocal && pass.isBlank()) null else auth)
                                         core.scope.launch { runCatching { core.syncLibraries(config.id) } }
                                         app.showMessage(if (existing == null) "Added $displayName" else "Updated $displayName")
                                         onDismiss()
                                     }
-                                    .onFailure { error = redact(it.message) ?: "Couldn't connect to server" }
+                                    .onFailure { error = redact(it.message) ?: "Couldn't connect to source" }
                             }
                             busy = false
                         }

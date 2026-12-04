@@ -277,44 +277,96 @@ private struct IOSMusicSourcesSection: View {
 private struct IOSAddServerSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var providerType: ProviderType = .opensubsonic
+    @State private var useApiKey = false
     @State private var name = ""
     @State private var url = ""
     @State private var localUrl = ""
     @State private var username = ""
     @State private var secret = ""
+    @State private var apiKey = ""
     @State private var busy = false
     @State private var error: String?
+
+    private static let supportedTypes: [ProviderType] = [.opensubsonic, .jellyfin, .emby, .plex, .lms, .webdav, .local]
+    private var isJellyfinFamily: Bool { providerType == .jellyfin || providerType == .emby }
+    private var isPlex: Bool { providerType == .plex }
+    private var isLocal: Bool { providerType == .local }
+
+    private var canSave: Bool {
+        guard !busy, !url.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        if isLocal || providerType == .lms || providerType == .webdav { return true }
+        if isJellyfinFamily {
+            return useApiKey
+                ? !apiKey.trimmingCharacters(in: .whitespaces).isEmpty
+                : !username.trimmingCharacters(in: .whitespaces).isEmpty && !secret.isEmpty
+        }
+        return !secret.isEmpty
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Server") {
+                Section("Source") {
+                    Picker("Type", selection: $providerType) {
+                        ForEach(Self.supportedTypes, id: \.self) { type in
+                            Text(model.core.providerLabel(type: type)).tag(type)
+                        }
+                    }
                     TextField("Name (optional)", text: $name)
-                    TextField("Server URL", text: $url)
+                    TextField(isLocal ? "Folder path" : (providerType == .webdav ? "WebDAV URL" : "Server URL"), text: $url)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    TextField("Local URL (optional)", text: $localUrl)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                        .keyboardType(isLocal ? .default : .URL)
+                    if !isLocal {
+                        TextField("Local URL (optional)", text: $localUrl)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
                 }
-                Section("Credentials") {
-                    TextField("Username", text: $username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField("Password or API key", text: $secret)
+                if !isLocal {
+                    Section("Credentials") {
+                        if isJellyfinFamily {
+                            Picker("Authentication", selection: $useApiKey) {
+                                Text("Password").tag(false)
+                                Text("API key").tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                            if useApiKey {
+                                SecureField("Server API key", text: $apiKey)
+                                TextField("Username (optional)", text: $username)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                            } else {
+                                TextField("Username", text: $username)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                SecureField("Password", text: $secret)
+                            }
+                        } else {
+                            if !isPlex {
+                                TextField(providerType == .opensubsonic ? "Username" : "Username (optional)", text: $username)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                            }
+                            SecureField(
+                                isPlex ? "X-Plex-Token" : (providerType == .opensubsonic ? "Password or API key" : "Password or token (optional)"),
+                                text: $secret
+                            )
+                        }
+                    }
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
                 }
             }
-            .navigationTitle("Add Server")
+            .navigationTitle("Add Source")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") { save() }
-                        .disabled(busy || url.trimmingCharacters(in: .whitespaces).isEmpty || secret.isEmpty)
+                        .disabled(!canSave)
                 }
             }
         }
@@ -323,30 +375,67 @@ private struct IOSAddServerSheet: View {
     private func save() {
         busy = true
         error = nil
-        let rawUrl = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fullUrl = (rawUrl.contains("://") ? rawUrl : "https://\(rawUrl)").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let fullUrl = model.core.normalizeServerUrl(type: providerType, rawUrl: url)
         let rawLocal = localUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fullLocal = rawLocal.isEmpty ? "" : (rawLocal.contains("://") ? rawLocal : "http://\(rawLocal)").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? model.core.serverDisplayName(url: fullUrl)
-            : name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let config = ServerConfig(
-            id: UUID().uuidString.lowercased(),
-            name: displayName,
-            type: .opensubsonic,
-            url: fullUrl,
-            localUrl: fullLocal,
-            enabled: true,
-            username: user,
-            headers: [:]
-        )
-        let auth = model.core.openSubsonicAuth(url: fullUrl, username: user, secret: secret)
+        let fullLocal = (isLocal || rawLocal.isEmpty) ? "" : (rawLocal.contains("://") ? rawLocal : "http://\(rawLocal)").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let user = isLocal ? "" : username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pass = isLocal ? "" : secret
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = trimmedName.isEmpty ? model.core.serverDisplayName(url: fullUrl, type: providerType) : trimmedName
+
         Task {
             do {
-                _ = try await model.core.testServer(config: config, auth: auth)
-                model.core.addServer(config: config, auth: auth)
-                Task { try? await model.core.syncLibraries(serverId: config.id) }
+                let savedConfig: ServerConfig
+                if isPlex {
+                    savedConfig = try await model.core.connectPlexServer(
+                        name: displayName,
+                        url: fullUrl,
+                        localUrl: fullLocal,
+                        token: pass,
+                        clientId: model.core.deviceId
+                    )
+                } else if isJellyfinFamily {
+                    let result = try await model.core.authenticateJellyfin(
+                        type: providerType,
+                        serverUrl: fullUrl,
+                        username: user,
+                        password: useApiKey ? "" : pass,
+                        apiKey: useApiKey ? key : "",
+                        headers: [:]
+                    )
+                    guard let base = result.first, let auth = result.second else {
+                        throw NSError(domain: "Groove", code: 1, userInfo: [NSLocalizedDescriptionKey: "Authentication failed"])
+                    }
+                    let config = ServerConfig(
+                        id: base.id,
+                        name: displayName,
+                        type: base.type,
+                        url: base.url,
+                        localUrl: fullLocal,
+                        enabled: true,
+                        username: base.username,
+                        headers: [:]
+                    )
+                    model.core.addServer(config: config, auth: auth)
+                    savedConfig = config
+                } else {
+                    let config = ServerConfig(
+                        id: UUID().uuidString.lowercased(),
+                        name: displayName,
+                        type: providerType,
+                        url: fullUrl,
+                        localUrl: fullLocal,
+                        enabled: true,
+                        username: user,
+                        headers: [:]
+                    )
+                    let auth = model.core.serverAuth(type: providerType, url: fullUrl, username: user, secret: pass)
+                    _ = try await model.core.testServer(config: config, auth: auth)
+                    model.core.addServer(config: config, auth: auth)
+                    savedConfig = config
+                }
+                Task { try? await model.core.syncLibraries(serverId: savedConfig.id) }
                 dismiss()
             } catch {
                 self.error = error.localizedDescription
