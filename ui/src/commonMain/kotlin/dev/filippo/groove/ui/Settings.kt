@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
@@ -52,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -76,11 +78,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import dev.filippo.groove.cast.LeavingHome
 import dev.filippo.groove.library.SyncStatus
+import dev.filippo.groove.provider.PlexPin
+import dev.filippo.groove.provider.PlexResource
 import dev.filippo.groove.provider.ProviderType
+import dev.filippo.groove.provider.ServerAuth
 import dev.filippo.groove.provider.ServerConfig
 import dev.filippo.groove.provider.ServerManager
 import dev.filippo.groove.subsonic.Credentials
 import dev.filippo.groove.subsonic.redact
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -453,7 +459,7 @@ private fun MusicSourcesGroup() {
             )
         }
         if (servers.isNotEmpty()) RowDivider()
-        ActionRow("Add server", "Connect another OpenSubsonic server.", Icons.Default.Add) { adding = true }
+        ActionRow("Add server", "Connect an OpenSubsonic or Plex server.", Icons.Default.Add) { adding = true }
         if (servers.size > 1) {
             RowDivider()
             ActionRow(
@@ -526,6 +532,12 @@ private fun ServerSourceRow(
 private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
     val app = LocalApp.current
     val core = app.core
+    val uri = LocalUriHandler.current
+    var providerType by remember(existing?.id) { mutableStateOf(existing?.type ?: ProviderType.OPENSUBSONIC) }
+    var plexManual by remember(existing?.id) { mutableStateOf(existing != null) }
+    var plexPin by remember { mutableStateOf<PlexPin?>(null) }
+    var plexResources by remember { mutableStateOf<List<PlexResource>>(emptyList()) }
+    var plexPollJob by remember { mutableStateOf<Job?>(null) }
     val name = rememberTextFieldState(existing?.name.orEmpty())
     val url = rememberTextFieldState(existing?.url.orEmpty())
     val localUrl = rememberTextFieldState(existing?.localUrl.orEmpty())
@@ -536,73 +548,256 @@ private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    Dialog(onDismissRequest = { if (!busy) onDismiss() }) {
+    fun cancelPlexSignIn() {
+        plexPollJob?.cancel()
+        plexPollJob = null
+        plexPin = null
+    }
+
+    DisposableEffect(Unit) { onDispose { plexPollJob?.cancel() } }
+
+    Dialog(onDismissRequest = { if (!busy) { cancelPlexSignIn(); onDismiss() } }) {
         Column(
             Modifier.widthIn(max = 460.dp).fillMaxWidth().dialogCard().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(if (existing == null) "Add server" else "Edit server", style = display(24.sp, FontWeight.Black))
-            Text("OpenSubsonic / Navidrome server", style = body(13.sp, color = Ink.secondary))
-            GlassField("Name (optional)", name, placeholder = "Home Navidrome")
-            GlassField("Server URL", url, placeholder = "https://music.example.com", keyboard = KeyboardType.Uri)
-            GlassField("Local URL (optional)", localUrl, placeholder = "http://192.168.1.10:4533", keyboard = KeyboardType.Uri)
-            GlassField("Username", username, placeholder = "Optional with Navidrome API key")
-            GlassField(
-                label = "Password or API key",
-                state = secret,
-                placeholder = if (existing != null) "Leave blank to keep current" else "Password or ${Credentials.API_KEY_PREFIX}…",
-                secret = true,
-            )
-            GlassField("Custom headers (optional)", headers, placeholder = "Header: value (one per line)", singleLine = false)
-            if (busy) StatusLine(Tone.Neutral, "Testing connection…")
-            else error?.let { StatusLine(Tone.Error, it) }
-            val canSave = url.text.isNotBlank() && (existing != null || secret.text.isNotBlank()) && !busy
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-            ) {
-                OutlineButton("Cancel", null, enabled = !busy, onClick = onDismiss)
-                AccentButton(if (existing == null) "Add server" else "Save", Icons.Default.Check, enabled = canSave, busy = busy) {
-                    busy = true
-                    error = null
-                    scope.launch {
-                        val rawUrl = url.text.toString().trim()
-                        val fullUrl = (if ("://" in rawUrl) rawUrl else "https://$rawUrl").trimEnd('/')
-                        val rawLocal = localUrl.text.toString().trim()
-                        val fullLocal = if (rawLocal.isBlank()) "" else (if ("://" in rawLocal) rawLocal else "http://$rawLocal").trimEnd('/')
-                        val user = username.text.toString().trim()
-                        val pass = secret.text.toString()
-                        val displayName = name.text.toString().trim().ifEmpty { core.serverDisplayName(fullUrl) }
-                        val parsedHeaders = core.parseHeaders(headers.text.toString())
-                        val serverId = existing?.id ?: core.newServerId()
-                        val config = ServerConfig(
-                            id = serverId,
-                            name = displayName,
-                            type = existing?.type ?: ProviderType.OPENSUBSONIC,
-                            url = fullUrl,
-                            localUrl = fullLocal,
-                            enabled = existing?.enabled ?: true,
-                            username = user,
-                            headers = parsedHeaders,
-                        )
-                        val auth = if (pass.isBlank() && existing != null) {
-                            core.serverManager.auth(existing.id)
-                        } else {
-                            core.openSubsonicAuth(fullUrl, user, pass)
-                        }
-                        runCatching { core.testServer(config, auth) }
-                            .onSuccess {
-                                if (existing == null) {
-                                    core.addServer(config, auth)
-                                } else {
-                                    core.updateServer(config, if (pass.isBlank()) null else auth)
+            if (existing == null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip("OpenSubsonic", selected = providerType == ProviderType.OPENSUBSONIC) {
+                        cancelPlexSignIn()
+                        error = null
+                        providerType = ProviderType.OPENSUBSONIC
+                    }
+                    FilterChip("Plex", selected = providerType == ProviderType.PLEX) {
+                        error = null
+                        providerType = ProviderType.PLEX
+                    }
+                }
+            } else {
+                Text(
+                    if (providerType == ProviderType.PLEX) "Plex Media Server" else "OpenSubsonic / Navidrome server",
+                    style = body(13.sp, color = Ink.secondary),
+                )
+            }
+
+            if (providerType == ProviderType.PLEX && existing == null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip("Plex Sign-in", selected = !plexManual) {
+                        error = null
+                        plexManual = false
+                    }
+                    FilterChip("Manual token", selected = plexManual) {
+                        cancelPlexSignIn()
+                        error = null
+                        plexManual = true
+                    }
+                }
+            }
+
+            if (providerType == ProviderType.PLEX && !plexManual && existing == null) {
+                when {
+                    plexResources.isNotEmpty() -> {
+                        Text("Choose a Plex server to connect:", style = body(13.sp, color = Ink.secondary))
+                        plexResources.forEach { resource ->
+                            val (remoteUrl, localCandidate) = core.plexUrls(resource.connections)
+                            val detail = listOfNotNull(
+                                remoteUrl.takeIf { it.isNotBlank() }?.let(::host),
+                                localCandidate.takeIf { it.isNotBlank() }?.let { "LAN: ${host(it)}" },
+                            ).joinToString(" · ")
+                            ActionRow(
+                                label = resource.name,
+                                detail = detail.ifEmpty { "No reachable URLs reported" },
+                                icon = Icons.Default.Dns,
+                                enabled = !busy && remoteUrl.isNotBlank(),
+                            ) {
+                                busy = true
+                                error = null
+                                scope.launch {
+                                    runCatching {
+                                        core.connectPlexServer(
+                                            name = resource.name,
+                                            url = remoteUrl,
+                                            localUrl = localCandidate,
+                                            token = resource.accessToken,
+                                            clientId = core.deviceId,
+                                        )
+                                    }.onSuccess { saved ->
+                                        core.scope.launch { runCatching { core.syncLibraries(saved.id) } }
+                                        app.showMessage("Added ${saved.name}")
+                                        onDismiss()
+                                    }.onFailure { error = redact(it.message) ?: "Couldn't connect to ${resource.name}" }
+                                    busy = false
                                 }
-                                core.scope.launch { runCatching { core.syncLibraries(config.id) } }
-                                app.showMessage(if (existing == null) "Added $displayName" else "Updated $displayName")
-                                onDismiss()
                             }
-                            .onFailure { error = redact(it.message) ?: "Couldn't connect to server" }
-                        busy = false
+                        }
+                    }
+                    plexPin != null -> {
+                        val activePin = plexPin!!
+                        Text(
+                            "Authorize Groove in your browser using code ${activePin.code}.",
+                            style = body(13.sp, color = Ink.secondary),
+                        )
+                        StatusLine(Tone.Neutral, "Waiting for Plex authorization…")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlineButton("Open plex.tv", Icons.AutoMirrored.Filled.OpenInNew, enabled = !busy) {
+                                runCatching { uri.openUri(activePin.authUrl) }
+                            }
+                            OutlineButton("Cancel sign-in", null, enabled = !busy) { cancelPlexSignIn() }
+                        }
+                    }
+                    else -> {
+                        Text(
+                            "Sign in with plex.tv to automatically discover your Plex Media Servers and LAN addresses.",
+                            style = body(13.sp, color = Ink.secondary),
+                        )
+                        AccentButton("Sign in with Plex", Icons.AutoMirrored.Filled.OpenInNew, enabled = !busy, busy = busy) {
+                            busy = true
+                            error = null
+                            scope.launch {
+                                runCatching { core.startPlexPin() }
+                                    .onSuccess { pin ->
+                                        plexPin = pin
+                                        runCatching { uri.openUri(pin.authUrl) }
+                                        plexPollJob?.cancel()
+                                        plexPollJob = scope.launch {
+                                            repeat(150) {
+                                                delay(2_000)
+                                                val token = runCatching { core.pollPlexPin(pin) }.getOrElse { err ->
+                                                    error = redact(err.message) ?: "Plex sign-in failed"
+                                                    plexPin = null
+                                                    return@launch
+                                                }
+                                                if (token != null) {
+                                                    busy = true
+                                                    runCatching { core.plexResources(token) }
+                                                        .onSuccess { found ->
+                                                            plexPin = null
+                                                            if (found.isEmpty()) {
+                                                                error = "No Plex Media Servers found on this account."
+                                                            } else {
+                                                                plexResources = found
+                                                            }
+                                                        }
+                                                        .onFailure { err ->
+                                                            plexPin = null
+                                                            error = redact(err.message) ?: "Couldn't load Plex servers"
+                                                        }
+                                                    busy = false
+                                                    return@launch
+                                                }
+                                            }
+                                            plexPin = null
+                                            error = "Plex sign-in timed out. Try again."
+                                        }
+                                    }
+                                    .onFailure { error = redact(it.message) ?: "Couldn't start Plex sign-in" }
+                                busy = false
+                            }
+                        }
+                    }
+                }
+                if (busy) StatusLine(Tone.Neutral, "Connecting…")
+                else error?.let { StatusLine(Tone.Error, it) }
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    OutlineButton("Cancel", null, enabled = !busy) { cancelPlexSignIn(); onDismiss() }
+                }
+            } else {
+                val isPlex = providerType == ProviderType.PLEX
+                GlassField("Name (optional)", name, placeholder = if (isPlex) "Home Plex" else "Home Navidrome")
+                GlassField(
+                    "Server URL",
+                    url,
+                    placeholder = if (isPlex) "https://plex.example.com:32400" else "https://music.example.com",
+                    keyboard = KeyboardType.Uri,
+                )
+                GlassField(
+                    "Local URL (optional)",
+                    localUrl,
+                    placeholder = if (isPlex) "http://192.168.1.10:32400" else "http://192.168.1.10:4533",
+                    keyboard = KeyboardType.Uri,
+                )
+                if (!isPlex) {
+                    GlassField("Username", username, placeholder = "Optional with Navidrome API key")
+                }
+                GlassField(
+                    label = if (isPlex) "X-Plex-Token" else "Password or API key",
+                    state = secret,
+                    placeholder = when {
+                        existing != null -> "Leave blank to keep current"
+                        isPlex -> "Plex authentication token"
+                        else -> "Password or ${Credentials.API_KEY_PREFIX}…"
+                    },
+                    secret = true,
+                )
+                GlassField("Custom headers (optional)", headers, placeholder = "Header: value (one per line)", singleLine = false)
+                if (busy) StatusLine(Tone.Neutral, "Testing connection…")
+                else error?.let { StatusLine(Tone.Error, it) }
+                val canSave = url.text.isNotBlank() && (existing != null || secret.text.isNotBlank()) && !busy
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    OutlineButton("Cancel", null, enabled = !busy, onClick = onDismiss)
+                    AccentButton(if (existing == null) "Add server" else "Save", Icons.Default.Check, enabled = canSave, busy = busy) {
+                        busy = true
+                        error = null
+                        scope.launch {
+                            val rawUrl = url.text.toString().trim()
+                            val fullUrl = (if ("://" in rawUrl) rawUrl else "https://$rawUrl").trimEnd('/')
+                            val rawLocal = localUrl.text.toString().trim()
+                            val fullLocal = if (rawLocal.isBlank()) "" else (if ("://" in rawLocal) rawLocal else "http://$rawLocal").trimEnd('/')
+                            val user = username.text.toString().trim()
+                            val pass = secret.text.toString()
+                            val displayName = name.text.toString().trim().ifEmpty { core.serverDisplayName(fullUrl) }
+                            val parsedHeaders = core.parseHeaders(headers.text.toString())
+                            if (isPlex && existing == null && parsedHeaders.isEmpty()) {
+                                runCatching {
+                                    core.connectPlexServer(displayName, fullUrl, fullLocal, pass, core.deviceId)
+                                }.onSuccess { saved ->
+                                    core.scope.launch { runCatching { core.syncLibraries(saved.id) } }
+                                    app.showMessage("Added ${saved.name}")
+                                    onDismiss()
+                                }.onFailure { error = redact(it.message) ?: "Couldn't connect to Plex server" }
+                            } else {
+                                val serverId = existing?.id ?: core.newServerId()
+                                val config = ServerConfig(
+                                    id = serverId,
+                                    name = displayName,
+                                    type = providerType,
+                                    url = fullUrl,
+                                    localUrl = fullLocal,
+                                    enabled = existing?.enabled ?: true,
+                                    username = user,
+                                    headers = parsedHeaders,
+                                )
+                                val auth = when {
+                                    pass.isBlank() && existing != null -> core.serverManager.auth(existing.id)
+                                    isPlex -> {
+                                        val prevClientId = (existing?.let { core.serverManager.auth(it.id) } as? ServerAuth.AccessToken)
+                                            ?.clientId?.takeIf { it.isNotBlank() } ?: core.deviceId
+                                        core.plexAuth(pass, prevClientId)
+                                    }
+                                    else -> core.openSubsonicAuth(fullUrl, user, pass)
+                                }
+                                runCatching { core.testServer(config, auth) }
+                                    .onSuccess {
+                                        if (existing == null) {
+                                            core.addServer(config, auth)
+                                        } else {
+                                            core.updateServer(config, if (pass.isBlank()) null else auth)
+                                        }
+                                        core.scope.launch { runCatching { core.syncLibraries(config.id) } }
+                                        app.showMessage(if (existing == null) "Added $displayName" else "Updated $displayName")
+                                        onDismiss()
+                                    }
+                                    .onFailure { error = redact(it.message) ?: "Couldn't connect to server" }
+                            }
+                            busy = false
+                        }
                     }
                 }
             }

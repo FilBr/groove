@@ -41,6 +41,11 @@ import dev.filippo.groove.player.VariantDisplay
 import dev.filippo.groove.provider.CanonicalId
 import dev.filippo.groove.provider.MusicProvider
 import dev.filippo.groove.provider.OpenSubsonicProvider
+import dev.filippo.groove.provider.PlexAccountClient
+import dev.filippo.groove.provider.PlexConnection
+import dev.filippo.groove.provider.PlexPin
+import dev.filippo.groove.provider.PlexProvider
+import dev.filippo.groove.provider.PlexResource
 import dev.filippo.groove.provider.ProviderFactory
 import dev.filippo.groove.provider.ProviderType
 import dev.filippo.groove.provider.ServerAuth
@@ -312,6 +317,8 @@ class GrooveCore internal constructor(
         return local
     }
 
+    val deviceId: String = store.read("deviceId") ?: Uuid.random().toString().also { store.write("deviceId", it) }
+
     val serverManager = ServerManager(
         this.store,
         mapOf(
@@ -323,6 +330,15 @@ class GrooveCore internal constructor(
                     cache = cache,
                     baseUrl = effectiveBaseUrl(config),
                     status = serverStatus,
+                )
+            },
+            ProviderType.PLEX to ProviderFactory { config, auth ->
+                PlexProvider(
+                    http = http,
+                    config = config,
+                    auth = auth,
+                    baseUrl = effectiveBaseUrl(config),
+                    defaultClientId = deviceId,
                 )
             },
         ),
@@ -495,6 +511,59 @@ class GrooveCore internal constructor(
         if (trimmed.startsWith(Credentials.API_KEY_PREFIX)) return ServerAuth.ApiKey(trimmed)
         val creds = Credentials.fromPassword(url, username.trim(), trimmed)
         return ServerAuth.SubsonicToken(creds.token, creds.salt)
+    }
+
+    private fun plexAccount(clientId: String = deviceId): PlexAccountClient =
+        PlexAccountClient(http, clientId.trim().ifEmpty { deviceId })
+
+    fun plexAuth(token: String, clientId: String = deviceId): ServerAuth =
+        ServerAuth.AccessToken(token = token.trim(), clientId = clientId.trim().ifEmpty { deviceId })
+
+    fun plexUrls(connections: List<PlexConnection>): Pair<String, String> =
+        plexAccount().pickUrls(connections)
+
+    @Throws(Exception::class)
+    suspend fun startPlexPin(): PlexPin = plexAccount().createPin()
+
+    @Throws(Exception::class)
+    suspend fun pollPlexPin(pin: PlexPin): String? = plexAccount().pollPin(pin.id, pin.code)
+
+    @Throws(Exception::class)
+    suspend fun plexResources(token: String): List<PlexResource> = plexAccount().resources(token.trim())
+
+    @Throws(Exception::class)
+    suspend fun connectPlexServer(
+        name: String,
+        url: String,
+        localUrl: String = "",
+        token: String,
+        clientId: String = deviceId,
+    ): ServerConfig {
+        val cleanToken = token.trim()
+        require(cleanToken.isNotEmpty()) { "Plex token is required" }
+        val rawUrl = url.trim()
+        require(rawUrl.isNotEmpty()) { "Plex server URL is required" }
+        val fullUrl = (if ("://" in rawUrl) rawUrl else "https://$rawUrl").trimEnd('/')
+        val rawLocal = localUrl.trim()
+        val fullLocal = if (rawLocal.isBlank()) "" else (if ("://" in rawLocal) rawLocal else "http://$rawLocal").trimEnd('/')
+        val resolvedClientId = clientId.trim().ifEmpty { deviceId }
+        val displayName = name.trim().ifEmpty { serverDisplayName(fullUrl) }
+        val username = runCatching {
+            withTimeout(4_000) { plexAccount(resolvedClientId).username(cleanToken) }
+        }.getOrNull().orEmpty()
+        val config = ServerConfig(
+            id = newServerId(),
+            name = displayName,
+            type = ProviderType.PLEX,
+            url = fullUrl,
+            localUrl = fullLocal,
+            enabled = true,
+            username = username,
+        )
+        val auth = ServerAuth.AccessToken(token = cleanToken, clientId = resolvedClientId)
+        testServer(config, auth)
+        addServer(config, auth)
+        return config
     }
 
     fun parseHeaders(raw: String): Map<String, String> = ServerManager.parseLegacyHeaders(raw)
@@ -1178,8 +1247,6 @@ class GrooveCore internal constructor(
             _soulSyncUnavailable.value = false
         }
     }
-
-    val deviceId: String = store.read("deviceId") ?: Uuid.random().toString().also { store.write("deviceId", it) }
 
     private val _hub = MutableStateFlow(loadHub())
     val hub: StateFlow<HubSettings> = _hub.asStateFlow()

@@ -19,9 +19,9 @@ import kotlin.random.Random
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-private val signedParams = Regex("""([?&](?:t|s|p|apiKey)=)[^&\s\])]+""")
+private val signedParams = Regex("""([?&](?:t|s|p|apiKey)=|(?:^|[?&\s])[xX]-[pP]lex-[tT]oken=)[^&\s\])]+""")
 
-/** Error text with any Subsonic token, salt, password or API key in it masked, safe to log or show. */
+/** Error text with any Subsonic or Plex token, salt, password or API key in it masked, safe to log or show. */
 fun redact(text: String?): String? = text?.replace(signedParams, "$1…")
 
 /** Saved login: an API key (OpenSubsonic), or md5(password + salt) so the password itself is never stored. */
