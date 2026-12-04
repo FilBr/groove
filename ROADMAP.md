@@ -26,16 +26,16 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Provider abstraction (`MusicProvider`, `ProviderCapabilities`, `CanonicalId`, `ServerConfig`/`ServerAuth`, `ServerManager` with legacy migration) + `OpenSubsonicProvider`
 - [x] Local unified SQLite + FTS5 library database (`androidx.sqlite:sqlite-bundled:2.7.1`, `LibraryDatabase`, `LibraryRepository` with cross-server artist merging & `SourceFilter`, `LibrarySync`)
 - [x] Multi-server routing across playback (`AVEngine`, `ExoEngine`, `MpvEngine` per-item headers), downloads, `SongCache`, `ScrobbleQueue`, `AutoRadio`, casting (DLNA + Music Assistant URIs), `SettingsSync`, and `hub` (`JellyfinVerifier`, `PlexVerifier`, `CompositeVerifier`)
-- [x] Music Sources management UI under Settings and quick Source Filter chips in Compose and macOS
-- [~] Jellyfin and Emby provider (`feat/provider-jellyfin`)
-- [~] Plex provider (`feat/provider-plex`)
-- [~] Local device files, WebDAV, and Lyrion Music Server providers (`feat/provider-local-webdav-lms`)
+- [x] Music Sources management UI under Settings (all 7 provider types across Compose, macOS, and iOS) and quick Source Filter chips in Compose and macOS
+- [x] Jellyfin and Emby provider (`feat/provider-jellyfin`): password and API key auth, non-admin 403 fallback, paginated/incremental sync, universal and offset-tick streaming, lyrics, favourites, scrobbling, similar songs, playlists
+- [x] Plex provider (`feat/provider-plex`): plex.tv OAuth PIN sign-in, server discovery, local/remote URL selection, paginated sync, direct/transcoded/offset streaming, LRC lyrics, ratings, timeline scrobbling, Sonic Analysis similar tracks, playlists
+- [x] Local device files, WebDAV, and Lyrion Music Server providers (`feat/provider-local-webdav-lms`): pure-Kotlin FLAC/ID3v2 `AudioTagReader`, LMS JSON-RPC, WebDAV `PROPFIND` + Range tag reads, KMP `LocalFileScanner` (JVM/Android + `appleMain` macOS/iOS), local-only Continuity handoff protection
 
 #### Native SwiftUI iOS / iPadOS client & CarPlay (`feat/ios-carplay`)
-- [~] Expand `core` KMP targets (`iosArm64`, `iosSimulatorArm64`, `appleMain`) in `GrooveCore.xcframework`
-- [~] Extract shared Apple Swift package (`GrooveKit`) from `macApp` for macOS + iOS/iPadOS
-- [~] Native SwiftUI iOS & iPadOS app (`iosApp/` via XcodeGen `project.yml`) with background audio, Now Playing, AirPlay, Keychain, and `settings-spec.json` `"ios"` parity
-- [~] Apple CarPlay scene (`CPTemplateApplicationSceneDelegate` backed by `core.carLibrary`) and SiriKit `INPlayMediaIntent`
+- [x] Expand `core` KMP targets (`iosArm64`, `iosSimulatorArm64`, `appleMain`) in `GrooveCore.xcframework`
+- [x] Extract shared Apple Swift package (`GrooveKit`) from `macApp` for macOS + iOS/iPadOS
+- [x] Native SwiftUI iOS & iPadOS app (`iosApp/` via XcodeGen `project.yml`) with background audio, Now Playing, AirPlay, Keychain, and `settings-spec.json` `"ios"` parity
+- [x] Apple CarPlay scene (`CPTemplateApplicationSceneDelegate` backed by `core.carLibrary`) and SiriKit `INPlayMediaIntent`
 - [ ] **Check (iOS / CarPlay):** build/run on iOS Simulator, iPhone/iPad device, and Xcode CarPlay Simulator (physical car head unit requires Apple `com.apple.developer.carplay-audio` entitlement)
 
 ### Mac resource usage (target: Feishin + mpv ≈ 14% CPU playing, ~0% paused)

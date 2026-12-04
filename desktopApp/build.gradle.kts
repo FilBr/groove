@@ -24,7 +24,7 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "dev.filippo.groove.desktop.MainKt"
-        val appVersion = "0.2.0"
+        val appVersion = "0.3.0"
         // Shown under Settings → About; the macOS package below needs its own 1.x number.
         jvmArgs("-Dgroove.version=$appVersion")
         buildTypes.release.proguard {

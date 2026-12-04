@@ -20,7 +20,7 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 private val signedParams = Regex("""([?&](?:t|s|p|apiKey|api_key|X-Emby-Token|X-Plex-Token)=|(?:^|[?&\s])X-Plex-Token=)[^&\s\])]+""", RegexOption.IGNORE_CASE)
-private val authHeaderSecrets = Regex("""(\b(?:X-Emby-Token\s*[:=]\s*|X-Plex-Token\s*[:=]\s*|Token\s*=\s*"?))[^",\s\])]+""", RegexOption.IGNORE_CASE)
+private val authHeaderSecrets = Regex("""(\b(?:X-Emby-Token\s*[:=]\s*|X-Plex-Token\s*[:=]\s*|Token\s*=\s*"?))[^&",\s\])]+""", RegexOption.IGNORE_CASE)
 
 /** Error text with any Subsonic, Jellyfin, Emby, or Plex token, salt, password or API key masked. */
 fun redact(text: String?): String? = text

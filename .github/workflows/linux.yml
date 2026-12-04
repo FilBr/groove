@@ -70,7 +70,7 @@ jobs:
         env:
           TAG: ${{ inputs.release || inputs.tag }}
         run: |
-          version=${TAG#v}; [[ $version =~ ^[0-9.]+$ ]] || version=0.2.0
+          version=${TAG#v}; [[ $version =~ ^[0-9.]+$ ]] || version=0.3.0
           mkdir -p out AppDir/usr/lib AppDir/usr/share/metainfo
           cp -r desktopApp/build/compose/binaries/main-release/app/groove AppDir/usr/groove
           cp desktopApp/build/mpv/linux/libmpv.so.2 AppDir/usr/lib/libmpv.so.2
