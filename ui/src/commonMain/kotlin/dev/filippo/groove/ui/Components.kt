@@ -8,6 +8,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -124,7 +126,14 @@ fun ImageRequest.Builder.withHeaders(headers: Map<String, String>): ImageRequest
 
 /** Cover art with the server's auth headers, a placeholder note while loading, and rounded corners. */
 @Composable
-fun Cover(coverArt: String?, modifier: Modifier = Modifier, size: Int = 300, corner: Dp = 8.dp, url: String? = null) {
+fun Cover(
+    coverArt: String?,
+    modifier: Modifier = Modifier,
+    size: Int = 300,
+    corner: Dp = 8.dp,
+    url: String? = null,
+    serverId: String? = null,
+) {
     val client = LocalClient.current
     val app = LocalApp.current
     val discovery = app.soulSync?.discovery
@@ -132,9 +141,13 @@ fun Cover(coverArt: String?, modifier: Modifier = Modifier, size: Int = 300, cor
     val libraryCover = url?.let { discovery?.coverArtOf(it) }
     val direct = url.takeIf { libraryCover == null }
     val cover = coverArt ?: libraryCover
+    val sid = serverId ?: cover?.let { app.core.serverIdOf(it) }
     // Downloads keep their covers on disk so they show offline.
-    val src = direct ?: app.core.downloads.coverPath(cover) ?: client.coverUrl(cover, size)
-    val headers = imageHeaders(direct) ?: client.credentials.headers
+    val src = direct
+        ?: app.core.downloads.coverPath(cover, sid)
+        ?: app.core.coverUrl(cover, size, sid)
+        ?: client.coverUrl(cover, size)
+    val headers = imageHeaders(direct) ?: app.core.coverAuthHeaders(cover, sid).ifEmpty { client.credentials.headers }
     val context = LocalPlatformContext.current
     val shape = if (corner >= 999.dp) CircleShape else RoundedCornerShape(corner)
     Box(
@@ -143,16 +156,42 @@ fun Cover(coverArt: String?, modifier: Modifier = Modifier, size: Int = 300, cor
     ) {
         Icon(Icons.Default.MusicNote, null, Modifier.size(22.dp), tint = Ink.tertiary)
         if (src != null) {
-            val request = remember(src) {
+            val request = remember(src, headers, sid) {
                 ImageRequest.Builder(context).data(src).withHeaders(headers).crossfade(true)
-                    // Same key at home and away, where the server address differs.
+                    // Scopes cache keys per server so identical remote cover IDs never collide.
                     .apply {
-                        val key = if (direct == null) cover?.let { "cover:$it:$size" } else discovery?.imageKey(direct)
+                        val key = if (direct == null) cover?.let { "cover:${app.core.coverCacheKey(it, sid)}:$size" } else discovery?.imageKey(direct)
                         key?.let { memoryCacheKey(it); diskCacheKey(it) }
                     }
                     .build()
             }
             AsyncImage(request, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        }
+    }
+}
+
+/** Compact source-filter chip row shown only when more than one music server is enabled. */
+@Composable
+fun SourceFilterRow(modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val servers by app.core.servers.collectAsState()
+    val filter by app.core.sourceFilter.collectAsState()
+    val enabled = remember(servers) { servers.filter { it.enabled } }
+    if (enabled.size <= 1) return
+    Row(
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip("All sources", filter.serverIds.isEmpty()) {
+            app.core.setSourceFilter(dev.filippo.groove.library.SourceFilter.ALL)
+        }
+        enabled.forEach { server ->
+            val selected = filter.serverIds == setOf(server.id)
+            FilterChip(server.name, selected) {
+                val next = if (selected) dev.filippo.groove.library.SourceFilter.ALL
+                else dev.filippo.groove.library.SourceFilter(setOf(server.id))
+                app.core.setSourceFilter(next)
+            }
         }
     }
 }
@@ -167,9 +206,13 @@ fun imageHeaders(url: String?): Map<String, String>? =
 fun rememberUrlPalette(url: String?): Palette? = rememberPalette(url, imageHeaders(url).orEmpty())
 
 @Composable
-fun rememberCoverPalette(coverArt: String?): Palette? {
+fun rememberCoverPalette(coverArt: String?, serverId: String? = null): Palette? {
+    val app = LocalApp.current
     val client = LocalClient.current
-    return rememberPalette(client.coverUrl(coverArt, 300), client.credentials.headers)
+    val sid = serverId ?: coverArt?.let { app.core.serverIdOf(it) }
+    val url = app.core.coverUrl(coverArt, 300, sid) ?: client.coverUrl(coverArt, 300)
+    val headers = app.core.coverAuthHeaders(coverArt, sid).ifEmpty { client.credentials.headers }
+    return rememberPalette(url, headers)
 }
 
 @Composable
@@ -177,7 +220,7 @@ fun AlbumTile(album: Album, modifier: Modifier = Modifier, subtitle: String? = a
     val app = LocalApp.current
     val history = LocalSearchHistory.current
     Column(modifier.tap { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }) {
-        Cover(album.coverArt, Modifier.fillMaxWidth().shadow(10.dp, RoundedCornerShape(10.dp)), corner = 10.dp)
+        Cover(album.coverArt, Modifier.fillMaxWidth().shadow(10.dp, RoundedCornerShape(10.dp)), corner = 10.dp, serverId = app.core.serverIdOf(album.id))
         Spacer(Modifier.height(10.dp))
         Text(album.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (!subtitle.isNullOrEmpty()) {
@@ -191,7 +234,7 @@ fun ArtistTile(artist: Artist, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val history = LocalSearchHistory.current
     Column(modifier.tap { history?.addArtist(artist); app.navigate(Screen.Artist(artist.id)) }, horizontalAlignment = Alignment.CenterHorizontally) {
-        Cover(artist.coverArt, Modifier.fillMaxWidth(), corner = 999.dp)
+        Cover(artist.coverArt, Modifier.fillMaxWidth(), corner = 999.dp, serverId = app.core.serverIdOf(artist.id))
         Spacer(Modifier.height(10.dp))
         Text(artist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (artist.albumCount > 0) Text(plural(artist.albumCount, "album"), style = body(12.sp, color = Ink.secondary))
@@ -203,7 +246,7 @@ fun PlaylistTile(playlist: Playlist, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val history = LocalSearchHistory.current
     Column(modifier.tap { history?.addPlaylist(playlist); app.navigate(Screen.Playlist(playlist.id)) }) {
-        Cover(playlist.coverArt, Modifier.fillMaxWidth(), corner = 10.dp)
+        Cover(playlist.coverArt, Modifier.fillMaxWidth(), corner = 10.dp, serverId = app.core.serverIdOf(playlist.id))
         Spacer(Modifier.height(10.dp))
         Text(playlist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(plural(playlist.songCount, "song"), style = body(12.sp, color = Ink.secondary))
@@ -225,7 +268,7 @@ fun AlbumQuickCell(album: Album, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Cover(album.coverArt, Modifier.size(44.dp), size = 160, corner = 6.dp)
+        Cover(album.coverArt, Modifier.size(44.dp), size = 160, corner = 6.dp, serverId = app.core.serverIdOf(album.id))
         Column(Modifier.weight(1f)) {
             Text(album.name, style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!album.artist.isNullOrEmpty()) {
@@ -248,7 +291,7 @@ fun AlbumShelfCard(album: Album, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Cover(album.coverArt, Modifier.size(56.dp), size = 160, corner = 8.dp)
+        Cover(album.coverArt, Modifier.size(56.dp), size = 160, corner = 8.dp, serverId = app.core.serverIdOf(album.id))
         Column(Modifier.weight(1f)) {
             Text(album.name, style = display(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!album.artist.isNullOrEmpty()) {
@@ -273,7 +316,7 @@ fun AlbumListRow(album: Album, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Cover(album.coverArt, Modifier.size(48.dp), size = 160, corner = 8.dp)
+        Cover(album.coverArt, Modifier.size(48.dp), size = 160, corner = 8.dp, serverId = app.core.serverIdOf(album.id))
         Column(Modifier.weight(1f)) {
             Text(album.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (meta.isNotEmpty()) {
@@ -300,7 +343,7 @@ fun ArtistListRow(artist: Artist, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Cover(artist.coverArt, Modifier.size(48.dp), size = 160, corner = 999.dp)
+        Cover(artist.coverArt, Modifier.size(48.dp), size = 160, corner = 999.dp, serverId = app.core.serverIdOf(artist.id))
         Column(Modifier.weight(1f)) {
             Text(artist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (artist.albumCount > 0) {
@@ -324,7 +367,7 @@ fun PlaylistListRow(playlist: Playlist, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Cover(playlist.coverArt, Modifier.size(48.dp), size = 160, corner = 8.dp)
+        Cover(playlist.coverArt, Modifier.size(48.dp), size = 160, corner = 8.dp, serverId = app.core.serverIdOf(playlist.id))
         Column(Modifier.weight(1f)) {
             Text(playlist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(plural(playlist.songCount, "song"), Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -518,7 +561,7 @@ fun TrackRow(
                     Modifier.size(24.dp), tint = if (selected) accent else Ink.tertiary,
                 )
                 style == RowStyle.Artwork -> {
-                    Cover(song.coverArt, Modifier.size(art), size = 120, corner = 6.dp)
+                    Cover(song.coverArt, Modifier.size(art), size = 120, corner = 6.dp, serverId = app.core.serverIdOf(song.id))
                     if (current) {
                         Box(Modifier.size(art).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                             Equalizer(now.playing, Color.White)

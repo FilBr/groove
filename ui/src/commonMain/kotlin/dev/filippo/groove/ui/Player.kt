@@ -130,7 +130,7 @@ fun rememberPosition(now: NowPlaying, tickMs: Long = 500): Long {
 fun rememberNowPalette(): Palette? {
     val app = LocalApp.current
     val now by app.core.nowPlaying.collectAsState()
-    return rememberCoverPalette(now.current?.coverArt)
+    return rememberCoverPalette(now.current?.coverArt, app.core.serverIdOf(now.current?.id))
 }
 
 /** Floating glass bar above the tabs: cover, title, play/pause, next, and a thin progress line. */
@@ -158,7 +158,7 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Cover(song.coverArt, Modifier.size(44.dp), size = 120, corner = 8.dp)
+            Cover(song.coverArt, Modifier.size(44.dp), size = 120, corner = 8.dp, serverId = app.core.serverIdOf(song.id))
             Column(Modifier.weight(1f)) {
                 Text(song.title, style = body(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val elsewhere = playingOn()
@@ -263,7 +263,7 @@ private fun PlayerPages(song: Song, p: Palette, modifier: Modifier) {
                                     if (dx < -120) app.core.next() else if (dx > 120) app.core.previous()
                                 }) { _, d -> dx += d }
                             },
-                        size = 900, corner = 16.dp,
+                        size = 900, corner = 16.dp, serverId = app.core.serverIdOf(song.id),
                     )
                 }
                 PlayerPage.Lyrics -> LyricsPane(Modifier.fillMaxSize())
@@ -414,7 +414,7 @@ private fun WaveformBars(wave: FloatArray, fraction: Float, dragging: Boolean) {
 private fun LyricsPeek(song: Song, now: NowPlaying, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val client = LocalClient.current
-    val lyrics by load(client, song.id, cached = { client.cachedLyrics(song) }) { client.lyrics(song) }
+    val lyrics by load(client, song.id, cached = { if (app.core.serverIdOf(song.id) == null) client.cachedLyrics(song) else null }) { app.core.lyrics(song) }
     val lines = (lyrics as? Load.Ok)?.value?.let { l -> l.lines.filter { it.value.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { l.synced to it } }
     AnimatedVisibility(lines != null && app.playerPage == PlayerPage.Cover, modifier, enter = fadeIn(tween(250, 100)), exit = ExitTransition.None) {
         val (synced, list) = lines ?: return@AnimatedVisibility
@@ -440,8 +440,9 @@ private fun LyricsPeek(song: Song, now: NowPlaying, modifier: Modifier = Modifie
 /** The bar's lyrics preview: the current line and the next, centred, never cut off; tap to open the lyrics. */
 @Composable
 internal fun BarLyrics(song: Song, now: NowPlaying, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+    val app = LocalApp.current
     val client = LocalClient.current
-    val lyrics by load(client, song.id, cached = { client.cachedLyrics(song) }) { client.lyrics(song) }
+    val lyrics by load(client, song.id, cached = { if (app.core.serverIdOf(song.id) == null) client.cachedLyrics(song) else null }) { app.core.lyrics(song) }
     val l = lyrics
     val list = (l as? Load.Ok)?.value?.lines?.filter { it.value.isNotBlank() }.orEmpty()
     val status = when {
@@ -496,7 +497,7 @@ fun LyricsPane(modifier: Modifier = Modifier) {
     val client = LocalClient.current
     val now by app.core.nowPlaying.collectAsState()
     val song = now.current ?: return
-    val lyrics by load(client, song.id, cached = { client.cachedLyrics(song) }) { client.lyrics(song) }
+    val lyrics by load(client, song.id, cached = { if (app.core.serverIdOf(song.id) == null) client.cachedLyrics(song) else null }) { app.core.lyrics(song) }
     val position = rememberPosition(now, 300)
     when (val l = lyrics) {
         Load.Loading -> Box(modifier, contentAlignment = Alignment.Center) { Spinner() }

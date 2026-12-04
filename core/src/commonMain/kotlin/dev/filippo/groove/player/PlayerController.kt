@@ -35,6 +35,8 @@ class PlayerController(
     private val localUrl: (String) -> String? = { null },
     /** Streaming quality cap applied to remote stream URLs (e.g. cellular bitrate cap). */
     private val streamQuality: () -> StreamQuality = { StreamQuality.ORIGINAL },
+    /** Optional multi-server item resolver; falls back to [localUrl] + [client]. */
+    private val resolveItem: ((Song, StreamQuality) -> EngineItem?)? = null,
 ) {
     private val engineState = MutableStateFlow(EngineState())
     private val queue = MutableStateFlow<List<Song>>(emptyList())
@@ -83,14 +85,14 @@ class PlayerController(
 
     /** [original] is the unshuffled order when [songs] was already shuffled; it turns shuffle on. */
     fun load(songs: List<Song>, startIndex: Int = 0, positionMs: Long = 0, play: Boolean = true, original: List<Song>? = null) {
-        val c = client() ?: return
         if (songs.isEmpty()) return
+        val items = itemsFor(songs) ?: return
         queue.value = songs
         unshuffled = original
         radioIds = emptySet()
         if (original != null) modes.value = true to modes.value.second
         engine.setQueue(
-            songs.map { item(c, it) },
+            items,
             startIndex.coerceIn(songs.indices),
             positionMs,
             play,
@@ -99,84 +101,93 @@ class PlayerController(
     }
 
     fun append(songs: List<Song>, fromRadio: Boolean = false) {
-        val c = client() ?: return
         if (songs.isEmpty()) return
+        val items = itemsFor(songs) ?: return
         queue.value = queue.value + songs
         unshuffled = unshuffled?.plus(songs)
         radioIds = if (fromRadio) radioIds + songs.map { it.id } else radioIds - songs.map { it.id }.toSet()
-        engine.addItems(songs.map { item(c, it) })
+        engine.addItems(items)
     }
 
     /** Like Spotify: after the songs already added this way, before autoplay's picks; the end of the queue otherwise. */
     fun enqueue(songs: List<Song>) {
-        val c = client() ?: return
         if (songs.isEmpty()) return
         val s = state.value
         if (s.index !in s.queue.indices) return load(songs, 0, play = false)
         val at = (s.index + 1 until s.queue.size).firstOrNull { s.queue[it].id in radioIds }
         if (at == null) return append(songs).also { _userActions.tryEmit(Unit) }
-        radioIds = radioIds - songs.map { it.id }.toSet()
         val q = s.queue.toMutableList().apply { addAll(at, songs) }
+        val items = itemsFor(q) ?: return
+        radioIds = radioIds - songs.map { it.id }.toSet()
         queue.value = q
         unshuffled = unshuffled?.plus(songs)
-        engine.replaceQueue(q.map { item(c, it) }, s.index)
+        engine.replaceQueue(items, s.index)
         _userActions.tryEmit(Unit)
     }
 
     /** Right after the playing song. */
     fun playNext(songs: List<Song>) {
-        val c = client() ?: return
         if (songs.isEmpty()) return
         val s = state.value
         if (s.index !in s.queue.indices) return load(songs, 0, play = false)
-        radioIds = radioIds - songs.map { it.id }.toSet()
         val q = s.queue.toMutableList().apply { addAll(s.index + 1, songs) }
+        val items = itemsFor(q) ?: return
+        radioIds = radioIds - songs.map { it.id }.toSet()
         queue.value = q
         unshuffled = unshuffled?.plus(songs)
-        engine.replaceQueue(q.map { item(c, it) }, s.index)
+        engine.replaceQueue(items, s.index)
         _userActions.tryEmit(Unit)
     }
 
     /** Moves an upcoming or earlier song; the playing one keeps playing. */
     fun move(from: Int, to: Int) {
-        val c = client() ?: return
         val s = state.value
         if (from !in s.queue.indices || to !in s.queue.indices || from == to || from == s.index) return
         val q = s.queue.toMutableList().apply { add(to, removeAt(from)) }
+        val items = itemsFor(q) ?: return
         val index = when {
             from < s.index && to >= s.index -> s.index - 1
             from > s.index && to <= s.index -> s.index + 1
             else -> s.index
         }
         queue.value = q
-        engine.replaceQueue(q.map { item(c, it) }, index)
+        engine.replaceQueue(items, index)
         _userActions.tryEmit(Unit)
     }
 
     fun remove(at: Int) {
-        val c = client() ?: return
         val s = state.value
         if (at !in s.queue.indices || at == s.index) return
         val removed = s.queue[at]
         val q = s.queue.toMutableList().apply { removeAt(at) }
+        val items = itemsFor(q) ?: return
         queue.value = q
         unshuffled = unshuffled?.let { o -> o.indexOf(removed).takeIf { it >= 0 }?.let { o.toMutableList().apply { removeAt(it) } } ?: o }
-        engine.replaceQueue(q.map { item(c, it) }, if (at < s.index) s.index - 1 else s.index)
+        engine.replaceQueue(items, if (at < s.index) s.index - 1 else s.index)
         _userActions.tryEmit(Unit)
     }
 
-    private fun item(c: SubsonicClient, song: Song): EngineItem {
-        val q = streamQuality()
+    private fun itemFor(song: Song, quality: StreamQuality): EngineItem? {
+        resolveItem?.let { return it(song, quality) }
+        val c = client()
+        val url = localUrl(song.id) ?: c?.streamUrl(song.id, quality.maxBitRate, quality.format) ?: return null
         return EngineItem(
             id = song.id,
-            url = localUrl(song.id) ?: c.streamUrl(song.id, q.maxBitRate, q.format),
+            url = url,
             title = song.title,
             artist = song.artist,
             album = song.album,
             coverArt = song.coverArt,
             durationMs = song.duration * 1000L,
             suffix = song.suffix,
+            headers = c?.credentials?.headers.orEmpty(),
         )
+    }
+
+    private fun itemsFor(songs: List<Song>): List<EngineItem>? {
+        val quality = streamQuality()
+        val built = songs.mapNotNull { itemFor(it, quality) }
+        return if (built.size == songs.size) built else null
     }
 
     /** Switches queued songs between streaming and their downloaded copy when [changed] songs were saved or removed. */
@@ -187,22 +198,19 @@ class PlayerController(
 
     /** Drops upcoming and earlier songs that can't play (offline and not downloaded); the playing song stays. */
     fun keepOnly(playable: (String) -> Boolean) {
-        val c = client() ?: return
         val s = state.value
         if (s.index !in s.queue.indices || s.queue.all { playable(it.id) }) return
         val kept = s.queue.filterIndexed { i, song -> i == s.index || playable(song.id) }
+        val items = itemsFor(kept) ?: return
         val index = s.queue.take(s.index).count { playable(it.id) }
         queue.value = kept
         unshuffled = unshuffled?.filter { it.id == s.current?.id || playable(it.id) }
-        engine.replaceQueue(kept.map { item(c, it) }, index)
+        engine.replaceQueue(items, index)
     }
 
     /** Rebuilds stream URLs after the server address changed; [restartCurrent] also reloads the playing song in place. */
     /** The queue with stream URLs from the current client. */
-    internal fun freshItems(): List<EngineItem>? {
-        val c = client() ?: return null
-        return state.value.queue.map { item(c, it) }
-    }
+    internal fun freshItems(): List<EngineItem>? = itemsFor(state.value.queue)
 
     fun refreshUrls(restartCurrent: Boolean) {
         val s = state.value
@@ -215,19 +223,21 @@ class PlayerController(
         if (on == modes.value.first) return
         modes.value = on to modes.value.second
         val s = state.value
-        val current = s.current
-        val c = client()
-        if (current == null || c == null) return
-        val (songs, index) = if (on) {
-            unshuffled = s.queue
-            (listOf(current) + s.queue.filterIndexed { i, _ -> i != s.index }.shuffled()) to 0
+        val current = s.current ?: return
+        val (songs, index, nextUnshuffled) = if (on) {
+            Triple(
+                listOf(current) + s.queue.filterIndexed { i, _ -> i != s.index }.shuffled(),
+                0,
+                s.queue,
+            )
         } else {
             val original = unshuffled?.takeIf { o -> o.any { it.id == current.id } } ?: return
-            unshuffled = null
-            original to original.indexOfFirst { it.id == current.id }
+            Triple(original, original.indexOfFirst { it.id == current.id }, null)
         }
+        val items = itemsFor(songs) ?: return
+        unshuffled = nextUnshuffled
         queue.value = songs
-        engine.replaceQueue(songs.map { item(c, it) }, index)
+        engine.replaceQueue(items, index)
         _userActions.tryEmit(Unit)
     }
 

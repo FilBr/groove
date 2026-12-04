@@ -1,6 +1,8 @@
 package dev.filippo.groove.cast
 
+import dev.filippo.groove.provider.CanonicalId
 import dev.filippo.groove.subsonic.redact
+import kotlin.io.encoding.Base64
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
@@ -53,7 +55,7 @@ internal class StreamRelay(
         allow(rendererHost)
         val ext = if (offsetSeconds > 0) "mp3" else suffix?.filter { it.isLetterOrDigit() }?.ifEmpty { null } ?: "mp3"
         val from = if (offsetSeconds > 0) "?t=$offsetSeconds" else ""
-        return "http://$ip:$port/song/${songId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }}.$ext$from"
+        return "http://$ip:$port/song/${encodeRelayId(songId)}.$ext$from"
     }
 
     private suspend fun start(): ServerSocket {
@@ -89,8 +91,8 @@ internal class StreamRelay(
         }
         val (method, path) = requestLine.split(' ').let { it.getOrNull(0) to it.getOrNull(1).orEmpty() }
         val range = headers["range"]
-        val songId = Regex("^/song/([^./?]+)").find(path)?.groupValues?.get(1)
-        val coverArt = Regex("^/cover/([^./?]+)").find(path)?.groupValues?.get(1)
+        val songId = Regex("^/song/([^./?]+)").find(path)?.groupValues?.get(1)?.let(::decodeRelayId)
+        val coverArt = Regex("^/cover/([^./?]+)").find(path)?.groupValues?.get(1)?.let(::decodeRelayId)
         val offset = Regex("[?&]t=(\\d+)").find(path)?.groupValues?.get(1)?.toIntOrNull()
         val target = if (!fromSpeaker(socket)) null else songId?.let { upstream(it, offset) } ?: coverArt?.let(coverUpstream)
         if (target == null || (method != "GET" && method != "HEAD")) {
@@ -139,10 +141,26 @@ internal class StreamRelay(
 
     companion object {
         const val PORT = 47870
+        private const val B64_PREFIX = "b64_"
+        private val urlSafeBase64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL)
+
+        internal fun encodeRelayId(id: String): String {
+            val plain = id.isNotEmpty() && !id.startsWith(B64_PREFIX) && id.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+            return if (plain) id else B64_PREFIX + urlSafeBase64.encode(id.encodeToByteArray())
+        }
+
+        internal fun decodeRelayId(segment: String): String =
+            if (segment.startsWith(B64_PREFIX)) {
+                runCatching { urlSafeBase64.decode(segment.removePrefix(B64_PREFIX)).decodeToString() }.getOrDefault(segment)
+            } else {
+                segment
+            }
 
         /** The relay's link for a cover, on the same host as the relay's [songUrl]; null for any other link. */
-        fun coverUrlBeside(songUrl: String, coverArt: String?): String? {
-            val id = coverArt?.filter { it.isLetterOrDigit() || it == '-' || it == '_' }?.ifEmpty { null } ?: return null
+        fun coverUrlBeside(songUrl: String, coverArt: String?, serverId: String? = null): String? {
+            val raw = coverArt?.takeIf { it.isNotEmpty() } ?: return null
+            val key = if (!serverId.isNullOrEmpty() && CanonicalId.parse(raw) == null) CanonicalId(serverId, raw).encode() else raw
+            val id = encodeRelayId(key).ifEmpty { return null }
             val base = Regex("^(http://[^/]+)/song/").find(songUrl)?.groupValues?.get(1) ?: return null
             return "$base/cover/$id.jpg"
         }

@@ -45,6 +45,13 @@
           "composePattern": "Sign out"
         },
         {
+          "id": "musicSources",
+          "platforms": ["macos", "android", "windows"],
+          "synced": true,
+          "macPattern": "MusicSourcesSection|addServer",
+          "composePattern": "MusicSourcesGroup|addServer"
+        },
+        {
           "id": "aboutApp",
           "platforms": ["macos", "android", "windows"],
           "synced": false,

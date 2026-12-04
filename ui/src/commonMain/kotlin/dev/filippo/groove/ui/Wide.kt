@@ -237,7 +237,13 @@ private fun Modifier.fadeUnderTopBar(): Modifier = graphicsLayer { compositingSt
 @Composable
 private fun Sidebar(app: AppState, compact: Boolean, modifier: Modifier) {
     val client = LocalClient.current
-    val loaded by load(client, app.libraryVersion, cached = { client.cachedPlaylists() }) { client.playlists() }
+    val servers by app.core.servers.collectAsState()
+    val sourceFilter by app.core.sourceFilter.collectAsState()
+    val libRev by app.core.library.revision.collectAsState()
+    val unified = remember(servers, sourceFilter, libRev) { app.core.useUnifiedLibrary() }
+    val loaded by load(client, app.libraryVersion, unified, libRev, sourceFilter, cached = {
+        if (unified) app.core.libraryPlaylists(sourceFilter) else client.cachedPlaylists()
+    }) { if (unified) app.core.libraryPlaylists(sourceFilter) else client.playlists() }
     val playlists = (loaded as? Load.Ok)?.value.orEmpty()
     val openPlaylist = (app.stack.getOrNull(1) as? Screen.Playlist)?.id.takeIf { app.tab == Tab.Library }
     fun at(tab: Tab, section: LibrarySection? = null) =
@@ -271,7 +277,7 @@ private fun Sidebar(app: AppState, compact: Boolean, modifier: Modifier) {
                 AnimatedVisibility(expanded || compact, enter = fadeIn(tween(200)), exit = fadeOut(tween(150))) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         playlists.forEach { p ->
-                            SidebarRow(p.name, null, p.coverArt, openPlaylist == p.id, compact) { app.openPlaylistRoot(p.id) }
+                            SidebarRow(p.name, null, p.coverArt, openPlaylist == p.id, compact, serverId = app.core.serverIdOf(p.id)) { app.openPlaylistRoot(p.id) }
                         }
                     }
                 }
@@ -294,7 +300,7 @@ private fun SidebarHeading(title: String, compact: Boolean, modifier: Modifier =
 }
 
 @Composable
-private fun SidebarRow(title: String, icon: ImageVector?, coverArt: String?, selected: Boolean, compact: Boolean, onClick: () -> Unit) {
+private fun SidebarRow(title: String, icon: ImageVector?, coverArt: String?, selected: Boolean, compact: Boolean, serverId: String? = null, onClick: () -> Unit) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val fill by animateColorAsState(
@@ -319,7 +325,7 @@ private fun SidebarRow(title: String, icon: ImageVector?, coverArt: String?, sel
     ) {
         Box(Modifier.width(glyph).scale(grow), contentAlignment = Alignment.Center) {
             if (icon != null) Icon(icon, if (compact) title else null, Modifier.size(16.dp), tint = ink)
-            else Cover(coverArt, Modifier.size(24.dp), size = 120, corner = 5.dp)
+            else Cover(coverArt, Modifier.size(24.dp), size = 120, corner = 5.dp, serverId = serverId)
         }
         // Keeps its full-width size so it never re-truncates while the sidebar resizes.
         Text(
@@ -418,7 +424,7 @@ private fun BarNowPlaying(app: AppState, song: Song, accent: Color, modifier: Mo
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Cover(song.coverArt, Modifier.size(44.dp).shadow(4.dp, RoundedCornerShape(6.dp)), size = 120, corner = 6.dp)
+            Cover(song.coverArt, Modifier.size(44.dp).shadow(4.dp, RoundedCornerShape(6.dp)), size = 120, corner = 6.dp, serverId = app.core.serverIdOf(song.id))
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 val line = if (onAlbum) TextDecoration.Underline else TextDecoration.None
                 Text(song.title, style = body(13.5.sp, FontWeight.SemiBold).copy(textDecoration = line), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -668,7 +674,7 @@ private fun WideQueue(modifier: Modifier) {
     Column(modifier.padding(start = 16.dp, end = 8.dp, top = 18.dp)) {
         Kicker(playingOn()?.let { "Playing on $it" } ?: "Now playing", color = p.accent, size = 9.sp)
         Row(Modifier.padding(top = 10.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Cover(song.coverArt, Modifier.size(64.dp).shadow(6.dp, RoundedCornerShape(4.dp)), corner = 4.dp)
+            Cover(song.coverArt, Modifier.size(64.dp).shadow(6.dp, RoundedCornerShape(4.dp)), corner = 4.dp, serverId = app.core.serverIdOf(song.id))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(song.title, style = display(17.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 song.artist?.let { Text(it, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -684,10 +690,11 @@ private fun WideLyrics(app: AppState, modifier: Modifier) {
     val song = now.current ?: return
     val shape = RoundedCornerShape(22.dp)
     Box(modifier.clip(shape).background(Color(0xF7140E1A)).border(1.dp, Color.White.copy(alpha = 0.12f), shape)) {
-        Cover(song.coverArt, Modifier.fillMaxSize().scale(1.6f).blur(90.dp).alpha(0.25f), corner = 0.dp)
+        val sid = app.core.serverIdOf(song.id)
+        Cover(song.coverArt, Modifier.fillMaxSize().scale(1.6f).blur(90.dp).alpha(0.25f), corner = 0.dp, serverId = sid)
         Row(Modifier.fillMaxSize().padding(horizontal = 56.dp).padding(top = 28.dp), horizontalArrangement = Arrangement.spacedBy(56.dp, Alignment.CenterHorizontally)) {
             Column(Modifier.width(260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Cover(song.coverArt, Modifier.size(260.dp).shadow(18.dp, RoundedCornerShape(10.dp)), corner = 10.dp)
+                Cover(song.coverArt, Modifier.size(260.dp).shadow(18.dp, RoundedCornerShape(10.dp)), corner = 10.dp, serverId = sid)
                 Text(song.title, Modifier.padding(top = 14.dp), style = display(26.sp), maxLines = 3, overflow = TextOverflow.Ellipsis)
                 song.artist?.let {
                     Text(it, Modifier.tap { app.lyricsOpen = false; app.openArtist(song) }, style = body(14.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -253,7 +253,11 @@ struct MainView: View {
             if Date().timeIntervalSince(closedAt) > 0.3 { openDropdown() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in appearedAt = Date() }
-        .task(id: "\(client.credentials.serverUrl)|\(model.playlistsVersion)") {
+        .task(id: "\(client.credentials.serverUrl)|\(model.playlistsVersion)|\(model.useUnifiedLibrary)|\(model.libraryRevision)|\(model.sourceFilterKey)") {
+            if model.useUnifiedLibrary {
+                model.playlists = model.core.libraryPlaylists(filter: model.sourceFilter)
+                return
+            }
             if model.playlists.isEmpty { model.playlists = client.cachedPlaylists() ?? [] }
             if let fresh = try? await client.playlists() { model.playlists = fresh }
         }
@@ -353,8 +357,7 @@ struct MainView: View {
         if let id = song.artistId { return open(.artist(id)) }
         guard let albumId = song.albumId else { return }
         Task {
-            var album = client.cachedAlbum(id: albumId)
-            if album == nil { album = try? await client.album(id: albumId) }
+            let album = try? await model.core.loadAlbum(id: albumId)
             if let id = album?.artistId { open(.artist(id)) }
         }
     }

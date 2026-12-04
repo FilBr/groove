@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,8 +41,15 @@ fun AlbumScreen(id: String) {
     val app = LocalApp.current
     val client = LocalClient.current
     val downloads = app.core.downloads
-    val album by load(client, id, app.libraryVersion, cached = { client.cachedAlbum(id) ?: downloads.album(id) }) {
-        client.album(id).also { downloads.syncAlbum(it) }
+    val libRev by app.core.library.revision.collectAsState()
+    val sid = app.core.serverIdOf(id)
+    val album by load(
+        client, id, app.libraryVersion, if (sid != null) libRev else 0L,
+        cached = { if (sid != null) app.core.library.albumDetail(id) ?: downloads.album(id) else client.cachedAlbum(id) ?: downloads.album(id) },
+    ) {
+        val loaded = app.core.loadAlbum(id) ?: throw IllegalStateException("Album not found")
+        downloads.syncAlbum(loaded)
+        loaded
     }
     Loaded(album) { a ->
         val variants = rememberVariantView(a.song)
@@ -51,6 +59,7 @@ fun AlbumScreen(id: String) {
             artist = a.artist,
             onArtist = a.artistId?.let { { app.navigate(Screen.Artist(it)) } },
             coverArt = a.coverArt,
+            serverId = app.core.serverIdOf(a.id),
             songs = variants.songs,
             variants = variants,
             style = RowStyle.Numbered,
@@ -67,14 +76,21 @@ fun PlaylistScreen(id: String) {
     val app = LocalApp.current
     val client = LocalClient.current
     val downloads = app.core.downloads
-    val playlist by load(client, id, app.libraryVersion, cached = { client.cachedPlaylist(id) ?: downloads.playlist(id) }) {
-        client.playlist(id).also { downloads.syncPlaylist(it) }
+    val libRev by app.core.library.revision.collectAsState()
+    val sid = app.core.serverIdOf(id)
+    val playlist by load(
+        client, id, app.libraryVersion, if (sid != null) libRev else 0L,
+        cached = { if (sid != null) app.core.library.playlistDetail(id) ?: downloads.playlist(id) else client.cachedPlaylist(id) ?: downloads.playlist(id) },
+    ) {
+        val loaded = app.core.loadPlaylist(id) ?: throw IllegalStateException("Playlist not found")
+        downloads.syncPlaylist(loaded)
+        loaded
     }
     Loaded(playlist) { p ->
         // Shows a new order straight away while the server catches up.
         var order by remember(p.entry) { mutableStateOf<List<Song>?>(null) }
         CollectionPage(
-            kicker = "Playlist", title = p.name, artist = null, onArtist = null, coverArt = p.coverArt, songs = order ?: p.entry, style = RowStyle.Artwork,
+            kicker = "Playlist", title = p.name, artist = null, onArtist = null, coverArt = p.coverArt, serverId = app.core.serverIdOf(p.id), songs = order ?: p.entry, style = RowStyle.Artwork,
             onRemove = { i -> app.removeFromPlaylist(p.id, p.name, i) },
             onReorder = { songs -> order = songs; app.setPlaylistSongs(p.id, p.name, songs) },
             download = p.id to { downloads.savePlaylist(p) },
@@ -86,6 +102,7 @@ fun PlaylistScreen(id: String) {
 @Composable
 private fun CollectionPage(
     kicker: String, title: String, artist: String?, onArtist: (() -> Unit)?, coverArt: String?, songs: List<Song>, style: RowStyle,
+    serverId: String? = null,
     rating: Pair<String, Int>? = null,
     variants: VariantView? = null,
     onRemove: ((Int) -> Unit)? = null,
@@ -98,7 +115,7 @@ private fun CollectionPage(
     val app = LocalApp.current
     var editing by remember { mutableStateOf(false) }
     val entries = remember { mutableStateListOf<OrderEntry>() }
-    val palette = rememberCoverPalette(coverArt)
+    val palette = rememberCoverPalette(coverArt, serverId)
     PagePalette(app, palette)
     val p = palette ?: Palette.Fallback
     val pad = LocalPagePadding.current
@@ -154,14 +171,14 @@ private fun CollectionPage(
                 }
                 if (wide) {
                     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                        Cover(coverArt, Modifier.width(240.dp).shadow(24.dp, RoundedCornerShape(14.dp), spotColor = Color.Black), size = 600, corner = 14.dp)
+                        Cover(coverArt, Modifier.width(240.dp).shadow(24.dp, RoundedCornerShape(14.dp), spotColor = Color.Black), size = 600, corner = 14.dp, serverId = serverId)
                         info(Alignment.Start)
                     }
                 } else {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         Cover(
                             coverArt, Modifier.fillMaxWidth(0.72f).shadow(28.dp, RoundedCornerShape(14.dp), ambientColor = p.accent, spotColor = Color.Black),
-                            size = 600, corner = 14.dp,
+                            size = 600, corner = 14.dp, serverId = serverId,
                         )
                         Box(Modifier.padding(top = 24.dp)) { info(Alignment.CenterHorizontally) }
                     }

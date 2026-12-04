@@ -119,7 +119,7 @@ class ConnectPlayer(
                             .setTitle(song.title)
                             .setArtist(artist)
                             .setAlbumTitle(song.album)
-                            .setArtworkUri(SessionCover.uri(song.coverArt))
+                            .setArtworkUri(SessionCover.uri(song.coverArt?.let { core.coverCacheKey(it, core.serverIdOf(song.id)) }))
                             .build(),
                     )
                     .build()

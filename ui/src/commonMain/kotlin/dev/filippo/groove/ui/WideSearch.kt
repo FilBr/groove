@@ -65,6 +65,7 @@ internal class SearchEntry(
     val title: String,
     val detail: String,
     val coverArt: String? = null,
+    val serverId: String? = null,
     val round: Boolean = false,
     val showAll: Boolean = false,
     val recent: RecentSearch? = null,
@@ -77,43 +78,59 @@ internal fun searchEntries(app: AppState, active: Boolean): List<SearchEntry> {
     val client = LocalClient.current
     val history = app.core.searchHistory
     val recents by history.items.collectAsState()
+    val servers by app.core.servers.collectAsState()
+    val sourceFilter by app.core.sourceFilter.collectAsState()
+    val libRev by app.core.library.revision.collectAsState()
+    val unified = remember(servers, sourceFilter, libRev) { app.core.useUnifiedLibrary() }
     val query = app.searchText.trim()
     LaunchedEffect(active && query.isEmpty()) { if (active && query.isEmpty()) runCatching { history.refresh() } }
-    val result by produceState<SearchResult?>(null, active, query, app.offline) {
+    val result by produceState<SearchResult?>(null, active, query, app.offline, unified, sourceFilter, libRev) {
         if (!active || query.isEmpty()) return@produceState
         delay(150)
-        value = runCatching { if (app.offline) app.core.downloads.search(query) else client.search(query) }.getOrNull() ?: value
+        value = runCatching {
+            when {
+                app.offline -> app.core.downloads.search(query)
+                unified -> app.core.librarySearch(query, sourceFilter, limit = 20)
+                else -> client.search(query)
+            }
+        }.getOrNull() ?: value
     }
-    val loaded by load(client, app.libraryVersion, cached = { client.cachedPlaylists() }) { client.playlists() }
+    val loaded by load(client, app.libraryVersion, unified, sourceFilter, if (unified) libRev else 0L, cached = {
+        if (unified) app.core.libraryPlaylists(sourceFilter) else client.cachedPlaylists()
+    }) { if (unified) app.core.libraryPlaylists(sourceFilter) else client.playlists() }
     if (!active) return emptyList()
 
     if (query.isEmpty()) return recents.map { item ->
         SearchEntry(
             "recent-${item.kind.name}-${item.id}", item.title, listOfNotNull(item.kind.label, item.subtitle).joinToString(" · "),
-            item.coverArt, item.kind == RecentKind.ARTIST, recent = item,
+            item.coverArt, serverId = app.core.serverIdOf(item.id), round = item.kind == RecentKind.ARTIST, recent = item,
         ) { app.closeSearch(); openRecent(app, item) }
     }
     val entries = mutableListOf<SearchEntry>()
     result?.let { r ->
         r.artist.take(2).forEach { a ->
-            entries += SearchEntry("artist-${a.id}", a.name, "Artist", a.coverArt, round = true) {
+            entries += SearchEntry("artist-${a.id}", a.name, "Artist", a.coverArt, serverId = app.core.serverIdOf(a.id), round = true) {
                 history.addArtist(a); app.closeSearch(); app.navigate(Screen.Artist(a.id))
             }
         }
         r.song.take(3).forEach { s ->
-            entries += SearchEntry("song-${s.id}", s.title, listOfNotNull("Song", s.artist).joinToString(" · "), s.coverArt) {
+            entries += SearchEntry("song-${s.id}", s.title, listOfNotNull("Song", s.artist).joinToString(" · "), s.coverArt, serverId = app.core.serverIdOf(s.id)) {
                 history.addSong(s); app.closeSearch(); app.core.playSongs(listOf(s))
             }
         }
         r.album.take(3).forEach { a ->
-            entries += SearchEntry("album-${a.id}", a.name, listOfNotNull("Album", a.artist).joinToString(" · "), a.coverArt) {
+            entries += SearchEntry("album-${a.id}", a.name, listOfNotNull("Album", a.artist).joinToString(" · "), a.coverArt, serverId = app.core.serverIdOf(a.id)) {
                 history.addAlbum(a); app.closeSearch(); app.navigate(Screen.Album(a.id))
             }
         }
     }
-    val playlists = if (app.offline) app.core.downloads.playlists() else (loaded as? Load.Ok)?.value.orEmpty()
-    playlists.filter { it.name.contains(query, ignoreCase = true) }.take(2).forEach { p ->
-        entries += SearchEntry("playlist-${p.id}", p.name, "Playlist", p.coverArt) {
+    val playlists = when {
+        app.offline -> app.core.downloads.playlists().filter { it.name.contains(query, ignoreCase = true) }
+        unified -> app.core.librarySearchPlaylists(query, sourceFilter, limit = 10)
+        else -> (loaded as? Load.Ok)?.value.orEmpty().filter { it.name.contains(query, ignoreCase = true) }
+    }
+    playlists.take(2).forEach { p ->
+        entries += SearchEntry("playlist-${p.id}", p.name, "Playlist", p.coverArt, serverId = app.core.serverIdOf(p.id)) {
             history.addPlaylist(p); app.closeSearch(); app.navigate(Screen.Playlist(p.id))
         }
     }
@@ -259,7 +276,7 @@ private fun SearchRow(app: AppState, entry: SearchEntry, highlighted: Boolean) {
                 Icon(Icons.Default.Search, null, Modifier.size(16.dp), tint = Ink.secondary)
             }
         } else {
-            Cover(entry.coverArt, Modifier.size(36.dp), size = 120, corner = if (entry.round) 999.dp else 5.dp)
+            Cover(entry.coverArt, Modifier.size(36.dp), size = 120, corner = if (entry.round) 999.dp else 5.dp, serverId = entry.serverId)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(entry.title, style = body(13.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)

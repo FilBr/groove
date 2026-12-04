@@ -6,14 +6,17 @@ import kotlinx.coroutines.sync.withLock
 
 /** Plays that couldn't reach the server, kept on disk and sent with their original time later. */
 class ScrobbleQueue(private val store: KeyValueStore) {
-    data class Play(val songId: String, val timeMs: Long)
+    data class Play(val songId: String, val timeMs: Long, val serverId: String? = null)
 
     private val lock = Mutex()
 
     val pending: List<Play>
         get() = store.read(KEY).orEmpty().lines().mapNotNull { line ->
-            val (id, time) = line.split('\t').takeIf { it.size == 2 } ?: return@mapNotNull null
-            time.toLongOrNull()?.let { Play(id, it) }
+            val parts = line.split('\t')
+            if (parts.size != 2 && parts.size != 3) return@mapNotNull null
+            val time = parts[1].toLongOrNull() ?: return@mapNotNull null
+            val serverId = parts.getOrNull(2)?.takeIf { it.isNotEmpty() }
+            Play(parts[0], time, serverId)
         }
 
     suspend fun add(play: Play) = lock.withLock { save((pending + play).takeLast(MAX)) }
@@ -29,7 +32,13 @@ class ScrobbleQueue(private val store: KeyValueStore) {
         if (sent > 0) save(plays.drop(sent))
     }
 
-    private fun save(plays: List<Play>) = store.write(KEY, plays.takeIf { it.isNotEmpty() }?.joinToString("\n") { "${it.songId}\t${it.timeMs}" })
+    private fun save(plays: List<Play>) = store.write(
+        KEY,
+        plays.takeIf { it.isNotEmpty() }?.joinToString("\n") { play ->
+            if (play.serverId.isNullOrEmpty()) "${play.songId}\t${play.timeMs}"
+            else "${play.songId}\t${play.timeMs}\t${play.serverId}"
+        },
+    )
 
     private companion object {
         const val KEY = "pendingScrobbles"

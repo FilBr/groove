@@ -19,10 +19,18 @@ import dev.filippo.groove.discover.SoulSyncClient
 import dev.filippo.groove.discover.SoulSyncSettings
 import dev.filippo.groove.discover.SoulSyncState
 import dev.filippo.groove.downloads.Downloads
+import dev.filippo.groove.library.AlbumSort
+import dev.filippo.groove.library.LibraryDatabase
+import dev.filippo.groove.library.LibraryRepository
+import dev.filippo.groove.library.LibrarySync
+import dev.filippo.groove.library.SourceFilter
+import dev.filippo.groove.library.SyncStatus
+import dev.filippo.groove.library.UnifiedArtist
 import dev.filippo.groove.platform.KeyValueStore
 import dev.filippo.groove.platform.ResponseCache
 import dev.filippo.groove.player.AudioEngine
 import dev.filippo.groove.player.AutoRadio
+import dev.filippo.groove.player.EngineItem
 import dev.filippo.groove.player.PlayerController
 import dev.filippo.groove.player.QueueMemory
 import dev.filippo.groove.player.RepeatMode
@@ -30,12 +38,30 @@ import dev.filippo.groove.player.ReplayGainMode
 import dev.filippo.groove.player.StreamQuality
 import dev.filippo.groove.player.TrackVariant
 import dev.filippo.groove.player.VariantDisplay
+import dev.filippo.groove.provider.CanonicalId
+import dev.filippo.groove.provider.MusicProvider
+import dev.filippo.groove.provider.OpenSubsonicProvider
+import dev.filippo.groove.provider.ProviderFactory
+import dev.filippo.groove.provider.ProviderType
+import dev.filippo.groove.provider.ServerAuth
+import dev.filippo.groove.provider.ServerConfig
+import dev.filippo.groove.provider.ServerManager
 import dev.filippo.groove.search.SearchHistory
 import dev.filippo.groove.player.withoutVariants
+import dev.filippo.groove.subsonic.Album
+import dev.filippo.groove.subsonic.AlbumDetail
+import dev.filippo.groove.subsonic.Artist
+import dev.filippo.groove.subsonic.ArtistDetail
+import dev.filippo.groove.subsonic.ArtistRef
 import dev.filippo.groove.subsonic.Credentials
+import dev.filippo.groove.subsonic.Lyrics
+import dev.filippo.groove.subsonic.Playlist
+import dev.filippo.groove.subsonic.PlaylistDetail
+import dev.filippo.groove.subsonic.SearchResult
 import dev.filippo.groove.subsonic.ServerStatus
 import dev.filippo.groove.subsonic.Song
 import dev.filippo.groove.subsonic.SubsonicClient
+import kotlinx.serialization.json.Json
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.websocket.WebSockets
@@ -97,28 +123,61 @@ data class NowPlaying(
     val current: Song? get() = queue.getOrNull(index)
 }
 
+/** Result of resolving a canonical or bare item ID to its originating server and provider. */
+data class ResolvedTarget(
+    val serverId: String,
+    val remoteId: String,
+    val provider: MusicProvider,
+)
+
 /** Rolling song cache size until changed in Settings. */
 const val DEFAULT_SONG_CACHE = 2L * 1024 * 1024 * 1024
 
+private fun defaultHttpClient(): HttpClient = HttpClient {
+    install(WebSockets) { pingIntervalMillis = 20.seconds.inWholeMilliseconds }
+    install(HttpTimeout) { connectTimeoutMillis = 10_000 }
+}
+
 @OptIn(ExperimentalUuidApi::class, ExperimentalCoroutinesApi::class)
-class GrooveCore(
+class GrooveCore internal constructor(
     store: KeyValueStore,
     engine: AudioEngine,
     private val platform: String,
     private val defaultDeviceName: String,
     val scope: CoroutineScope,
-    private val cache: ResponseCache? = null,
+    private val cache: ResponseCache?,
+    libraryDbPath: String,
+    val http: HttpClient,
 ) {
-    constructor(store: KeyValueStore, engine: AudioEngine, platform: String, defaultDeviceName: String, cache: ResponseCache?) :
-        this(store, engine, platform, defaultDeviceName, MainScope(), cache)
+    constructor(
+        store: KeyValueStore,
+        engine: AudioEngine,
+        platform: String,
+        defaultDeviceName: String,
+        scope: CoroutineScope,
+        cache: ResponseCache? = null,
+        libraryDbPath: String = LibraryDatabase.IN_MEMORY_PATH,
+    ) : this(store, engine, platform, defaultDeviceName, scope, cache, libraryDbPath, defaultHttpClient())
+
+    constructor(
+        store: KeyValueStore,
+        engine: AudioEngine,
+        platform: String,
+        defaultDeviceName: String,
+        cache: ResponseCache?,
+    ) : this(store, engine, platform, defaultDeviceName, MainScope(), cache, LibraryDatabase.IN_MEMORY_PATH, defaultHttpClient())
+
+    constructor(
+        store: KeyValueStore,
+        engine: AudioEngine,
+        platform: String,
+        defaultDeviceName: String,
+        cache: ResponseCache?,
+        libraryDbPath: String,
+    ) : this(store, engine, platform, defaultDeviceName, MainScope(), cache, libraryDbPath, defaultHttpClient())
 
     private val store = SyncedStore(store)
-    private val scrobbles = ScrobbleQueue(this.store)
-
-    val http = HttpClient {
-        install(WebSockets) { pingIntervalMillis = 20.seconds.inWholeMilliseconds }
-        install(HttpTimeout) { connectTimeoutMillis = 10_000 }
-    }
+    internal val scrobbles = ScrobbleQueue(this.store)
 
     private val _credentials = MutableStateFlow(loadCredentials())
     val credentials: StateFlow<Credentials?> = _credentials.asStateFlow()
@@ -170,6 +229,7 @@ class GrooveCore(
         val clean = names.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         store.write("homeWifi", clean.joinToString("\n").ifEmpty { null })
         _homeWifi.value = clean
+        serverManager.invalidateProviders()
         probeLocal()
         cast.recheckHomeAssistant()
         recheckSoulSync()
@@ -179,6 +239,7 @@ class GrooveCore(
     fun wifiChanged(name: String?) {
         if (name == _wifiName.value) return
         _wifiName.value = name
+        serverManager.invalidateProviders()
         probeLocal()
         cast.recheckHomeAssistant()
         recheckSoulSync()
@@ -242,6 +303,402 @@ class GrooveCore(
     val client: StateFlow<SubsonicClient?> = combine(_credentials, _usingLocal, _localServer) { c, local, _ -> clientFor(c, local) }
         .stateIn(scope, SharingStarted.Eagerly, clientFor(_credentials.value, _usingLocal.value))
 
+    private fun effectiveBaseUrl(config: ServerConfig): String {
+        val local = config.localUrl.trim().trimEnd('/').takeIf { it.isNotBlank() }
+        if (local == null || !atHome()) return config.url.trimEnd('/')
+        if (config.id == ServerManager.PRIMARY_SERVER_ID && _localServer.value.isNotBlank()) {
+            return if (_usingLocal.value) local else config.url.trimEnd('/')
+        }
+        return local
+    }
+
+    val serverManager = ServerManager(
+        this.store,
+        mapOf(
+            ProviderType.OPENSUBSONIC to ProviderFactory { config, auth ->
+                OpenSubsonicProvider(
+                    http = http,
+                    config = config,
+                    auth = auth,
+                    cache = cache,
+                    baseUrl = effectiveBaseUrl(config),
+                    status = serverStatus,
+                )
+            },
+        ),
+    )
+
+    val libraryDb = LibraryDatabase(libraryDbPath).also { db ->
+        serverManager.list().forEach { db.upsertServer(it) }
+    }
+    val library = LibraryRepository(libraryDb)
+    val librarySync = LibrarySync(libraryDb, serverManager)
+
+    val servers: StateFlow<List<ServerConfig>> = serverManager.servers
+    val syncStatus: StateFlow<Map<String, SyncStatus>> = librarySync.status
+
+    private val _sourceFilter = MutableStateFlow(loadSourceFilter())
+    val sourceFilter: StateFlow<SourceFilter> = _sourceFilter.asStateFlow()
+
+    fun setSourceFilter(filter: SourceFilter) {
+        val clean = filter.serverIds.filter { it.isNotBlank() }.toSet()
+        store.write("sourceFilter", if (clean.isEmpty()) null else Json.encodeToString(clean.sorted()))
+        _sourceFilter.value = SourceFilter(clean)
+    }
+
+    fun addServer(config: ServerConfig, auth: ServerAuth) {
+        serverManager.upsert(config, auth)
+        serverManager.get(config.id)?.let { libraryDb.upsertServer(it) }
+    }
+
+    fun updateServer(config: ServerConfig, auth: ServerAuth? = null) {
+        serverManager.upsert(config, auth)
+        serverManager.get(config.id)?.let { libraryDb.upsertServer(it) }
+    }
+
+    fun removeServer(id: String) {
+        serverManager.remove(id)
+        libraryDb.deleteServerLibrary(id)
+        librarySync.clearStatus(id)
+        if (id in _sourceFilter.value.serverIds) {
+            setSourceFilter(SourceFilter(_sourceFilter.value.serverIds - id))
+        }
+    }
+
+    fun setServerEnabled(id: String, enabled: Boolean) {
+        serverManager.setEnabled(id, enabled)
+        serverManager.get(id)?.let { libraryDb.upsertServer(it) }
+    }
+
+    @Throws(Exception::class)
+    suspend fun syncLibraries(serverId: String? = null) {
+        if (serverId != null) librarySync.syncServer(serverId) else librarySync.syncAll()
+    }
+
+    @Throws(Exception::class)
+    suspend fun testServer(config: ServerConfig, auth: ServerAuth): String {
+        val provider = serverManager.createProvider(config, auth)
+            ?: throw IllegalArgumentException("Unsupported server type: ${config.type}")
+        return runCatching {
+            withTimeout(8_000) {
+                provider.ping()
+                runCatching { provider.serverVersion() }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Reachable"
+            }
+        }.getOrElse { throw Exception("Not reachable: ${redact(it.message) ?: it::class.simpleName}") }
+    }
+
+    private fun primaryProvider(): MusicProvider? {
+        serverManager.provider(ServerManager.PRIMARY_SERVER_ID)?.let { return it }
+        client.value?.let { c ->
+            val cfg = ServerConfig(
+                id = ServerManager.PRIMARY_SERVER_ID,
+                name = ServerManager.deriveServerName(c.credentials.serverUrl),
+                type = ProviderType.OPENSUBSONIC,
+                url = c.credentials.serverUrl,
+                localUrl = _localServer.value,
+                username = c.credentials.username,
+                headers = c.credentials.headers,
+            )
+            return OpenSubsonicProvider(cfg, c)
+        }
+        return serverManager.list().firstOrNull { it.enabled }?.let { serverManager.provider(it.id) }
+    }
+
+    /** Resolves a canonical or legacy bare ID to its server ID, remote ID, and provider. */
+    fun resolve(id: String): ResolvedTarget? {
+        val parsed = CanonicalId.parse(id)
+        if (parsed != null) {
+            val provider = serverManager.provider(parsed.serverId) ?: return null
+            return ResolvedTarget(parsed.serverId, parsed.remoteId, provider)
+        }
+        val primary = primaryProvider() ?: return null
+        return ResolvedTarget(primary.config.id, id, primary)
+    }
+
+    fun streamUrl(song: Song, quality: StreamQuality = StreamQuality.ORIGINAL): String? {
+        val target = resolve(song.id) ?: return null
+        return target.provider.streamUrl(target.remoteId, quality.maxBitRate, quality.format)
+    }
+
+    fun streamUrlFrom(song: Song, offsetSeconds: Int): String? {
+        val target = resolve(song.id) ?: return null
+        return target.provider.streamUrlFrom(target.remoteId, offsetSeconds)
+    }
+
+    fun downloadUrl(song: Song): String? {
+        val target = resolve(song.id) ?: return null
+        return target.provider.downloadUrl(target.remoteId)
+    }
+
+    fun coverUrl(coverArt: String?, size: Int = 300, serverId: String? = null): String? {
+        val raw = coverArt?.takeIf { it.isNotBlank() } ?: return null
+        if (!serverId.isNullOrEmpty()) {
+            val provider = serverManager.provider(serverId) ?: return null
+            val parsed = CanonicalId.parse(raw)
+            val remote = if (parsed != null && parsed.serverId == serverId) parsed.remoteId else raw
+            return provider.coverUrl(remote, size)
+        }
+        val parsed = CanonicalId.parse(raw)
+        if (parsed != null) {
+            val provider = serverManager.provider(parsed.serverId) ?: return null
+            return provider.coverUrl(parsed.remoteId, size)
+        }
+        return primaryProvider()?.coverUrl(raw, size)
+    }
+
+    fun authHeadersFor(id: String): Map<String, String> =
+        resolve(id)?.provider?.authHeaders().orEmpty()
+
+    /** Extracts a configured server ID from a canonical entity or cover ID, or null for bare/synthetic IDs. */
+    fun serverIdOf(entityId: String?): String? {
+        val raw = entityId?.takeIf { it.isNotBlank() } ?: return null
+        val parsed = CanonicalId.parse(raw) ?: return null
+        return parsed.serverId.takeIf { serverManager.get(it) != null }
+    }
+
+    fun coverAuthHeaders(coverArt: String?, serverId: String? = null): Map<String, String> {
+        val sid = serverId?.takeIf { it.isNotBlank() } ?: serverIdOf(coverArt)
+        if (sid != null) return serverManager.provider(sid)?.authHeaders().orEmpty()
+        return primaryProvider()?.authHeaders().orEmpty()
+    }
+
+    /** Scopes cover cache keys per server so identical remote cover IDs never collide on disk. */
+    fun coverCacheKey(coverArt: String, serverId: String? = null): String =
+        if (!serverId.isNullOrEmpty() && CanonicalId.parse(coverArt) == null) CanonicalId(serverId, coverArt).encode() else coverArt
+
+    /** Watches configured servers and online state, syncing libraries in the background without blocking startup. */
+    private var backgroundSyncJob: Job? = null
+
+    fun startBackgroundSync() {
+        backgroundSyncJob?.cancel()
+        backgroundSyncJob = scope.launch {
+            combine(servers, offline) { list, off -> list.any { it.enabled } && !off }
+                .distinctUntilChanged()
+                .collect { ready ->
+                    if (ready) launch { runCatching { syncLibraries() } }
+                }
+        }
+    }
+
+    /** Whether Library and Search should read from the unified SQLite index instead of live single-server calls. */
+    fun useUnifiedLibrary(): Boolean {
+        val enabled = servers.value.filter { it.enabled }
+        if (enabled.size > 1) return true
+        if (enabled.size == 1 && enabled[0].id != ServerManager.PRIMARY_SERVER_ID) return true
+        return sourceFilter.value.serverIds.isNotEmpty() && library.hasSyncedData()
+    }
+
+    fun newServerId(): String = Uuid.random().toString()
+
+    fun openSubsonicAuth(url: String, username: String, secret: String): ServerAuth {
+        val trimmed = secret.trim()
+        if (trimmed.startsWith(Credentials.API_KEY_PREFIX)) return ServerAuth.ApiKey(trimmed)
+        val creds = Credentials.fromPassword(url, username.trim(), trimmed)
+        return ServerAuth.SubsonicToken(creds.token, creds.salt)
+    }
+
+    fun parseHeaders(raw: String): Map<String, String> = ServerManager.parseLegacyHeaders(raw)
+
+    fun formatHeaders(headers: Map<String, String>): String =
+        headers.entries.joinToString("\n") { "${it.key}: ${it.value}" }
+
+    fun serverDisplayName(url: String): String = ServerManager.deriveServerName(url)
+
+    fun providerLabel(type: ProviderType): String = when (type) {
+        ProviderType.OPENSUBSONIC -> "OpenSubsonic"
+        ProviderType.JELLYFIN -> "Jellyfin"
+        ProviderType.EMBY -> "Emby"
+        ProviderType.PLEX -> "Plex"
+        ProviderType.LOCAL -> "Local folder"
+        ProviderType.WEBDAV -> "WebDAV"
+        ProviderType.LMS -> "Lyrion"
+    }
+
+    fun libraryAlbums(sortType: String, filter: SourceFilter = sourceFilter.value, limit: Int = 50, offset: Int = 0): List<Album> {
+        val sort = when (sortType) {
+            "alphabeticalByArtist" -> AlbumSort.ALPHABETICAL_BY_ARTIST
+            "newest" -> AlbumSort.NEWEST
+            "recent" -> AlbumSort.RECENT
+            "frequent" -> AlbumSort.FREQUENT
+            "highest" -> AlbumSort.HIGHEST
+            "byYear" -> AlbumSort.BY_YEAR
+            "random" -> AlbumSort.RANDOM
+            else -> AlbumSort.ALPHABETICAL_BY_NAME
+        }
+        return library.albums(sort = sort, filter = filter, limit = limit, offset = offset)
+    }
+
+    fun libraryArtists(filter: SourceFilter = sourceFilter.value): List<Artist> =
+        library.artists(filter).map(::toArtist)
+
+    fun libraryPlaylists(filter: SourceFilter = sourceFilter.value): List<Playlist> =
+        library.playlists(filter)
+
+    fun librarySearch(query: String, filter: SourceFilter = sourceFilter.value, limit: Int = 50): SearchResult {
+        val res = library.search(query, filter, limit)
+        return SearchResult(
+            artist = res.artists.map(::toArtist),
+            album = res.albums,
+            song = res.songs,
+        )
+    }
+
+    fun librarySearchPlaylists(query: String, filter: SourceFilter = sourceFilter.value, limit: Int = 50): List<Playlist> =
+        library.search(query, filter, limit).playlists
+
+    fun cachedUnifiedArtist(idOrKey: String): ArtistDetail? {
+        val detail = library.unifiedArtistDetail(idOrKey, sourceFilter.value) ?: return null
+        val u = detail.artist
+        return ArtistDetail(
+            id = u.key,
+            name = u.name,
+            coverArt = unifiedCoverArt(u),
+            albumCount = detail.albums.size,
+            album = detail.albums,
+        )
+    }
+
+    @Throws(Exception::class)
+    suspend fun loadAlbum(id: String): AlbumDetail? {
+        val sid = serverIdOf(id)
+        if (sid != null) {
+            library.albumDetail(id)?.let { return it }
+            val target = resolve(id) ?: return null
+            val provider = target.provider as? OpenSubsonicProvider ?: return null
+            return canonicalizeAlbum(sid, provider.client.album(target.remoteId))
+        }
+        return client.value?.album(id)
+    }
+
+    @Throws(Exception::class)
+    suspend fun loadPlaylist(id: String): PlaylistDetail? {
+        val sid = serverIdOf(id)
+        if (sid != null) {
+            library.playlistDetail(id)?.let { return it }
+            val target = resolve(id) ?: return null
+            val provider = target.provider as? OpenSubsonicProvider ?: return null
+            return canonicalizePlaylist(sid, provider.client.playlist(target.remoteId))
+        }
+        return client.value?.playlist(id)
+    }
+
+    @Throws(Exception::class)
+    suspend fun addToPlaylist(playlistId: String, songs: List<Song>) {
+        val target = resolve(playlistId)
+        if (target != null) {
+            target.provider.addToPlaylist(target.remoteId, songs.map { resolve(it.id)?.remoteId ?: it.id })
+        } else {
+            client.value?.addToPlaylist(playlistId, songs.map { it.id })
+        }
+    }
+
+    @Throws(Exception::class)
+    suspend fun removeFromPlaylist(playlistId: String, indices: List<Int>) {
+        val target = resolve(playlistId)
+        if (target != null) {
+            target.provider.removeFromPlaylist(target.remoteId, indices)
+        } else {
+            client.value?.removeFromPlaylist(playlistId, indices)
+        }
+    }
+
+    @Throws(Exception::class)
+    suspend fun setPlaylistSongs(playlistId: String, songs: List<Song>) {
+        val target = resolve(playlistId)
+        if (target != null) {
+            target.provider.setPlaylistSongs(target.remoteId, songs.map { resolve(it.id)?.remoteId ?: it.id })
+        } else {
+            client.value?.setPlaylistSongs(playlistId, songs.map { it.id })
+        }
+    }
+
+    @Throws(Exception::class)
+    suspend fun makePlaylist(name: String, songs: List<Song>) {
+        val firstServer = songs.firstOrNull()?.let { serverIdOf(it.id) }
+        val provider = firstServer?.let { serverManager.provider(it) }
+        if (provider != null) {
+            provider.makePlaylist(name, songs.map { resolve(it.id)?.remoteId ?: it.id })
+        } else {
+            client.value?.makePlaylist(name, songs.map { it.id })
+        }
+    }
+
+    private fun unifiedCoverArt(u: UnifiedArtist): String? {
+        val cover = u.coverArt?.takeIf { it.isNotBlank() } ?: return null
+        val sid = u.coverArtServerId?.takeIf { it.isNotBlank() } ?: return cover
+        return if (CanonicalId.parse(cover) == null) CanonicalId(sid, cover).encode() else cover
+    }
+
+    private fun toArtist(u: UnifiedArtist): Artist = Artist(
+        id = u.key,
+        name = u.name,
+        coverArt = unifiedCoverArt(u),
+        albumCount = u.albumCount,
+        musicBrainzId = u.musicBrainzId,
+    )
+
+    private fun canonicalizeAlbum(serverId: String, album: AlbumDetail): AlbumDetail = album.copy(
+        id = CanonicalId(serverId, album.id).encode(),
+        artistId = album.artistId?.takeIf { it.isNotBlank() }?.let { CanonicalId(serverId, it).encode() },
+        song = album.song.map { canonicalizeSong(serverId, it) },
+    )
+
+    private fun canonicalizePlaylist(serverId: String, playlist: PlaylistDetail): PlaylistDetail = playlist.copy(
+        id = CanonicalId(serverId, playlist.id).encode(),
+        entry = playlist.entry.map { canonicalizeSong(serverId, it) },
+    )
+
+    private fun canonicalizeSong(serverId: String, song: Song): Song = song.copy(
+        id = CanonicalId(serverId, song.id).encode(),
+        artistId = song.artistId?.takeIf { it.isNotBlank() }?.let { CanonicalId(serverId, it).encode() },
+        albumId = song.albumId?.takeIf { it.isNotBlank() }?.let { CanonicalId(serverId, it).encode() },
+        artists = song.artists.map { ref ->
+            if (ref.id.isNotBlank()) ArtistRef(CanonicalId(serverId, ref.id).encode(), ref.name) else ref
+        },
+    )
+
+    @Throws(Exception::class)
+    suspend fun setStarred(id: String, starred: Boolean) {
+        val target = resolve(id) ?: throw IllegalStateException("Server not found")
+        target.provider.setStarred(target.remoteId, starred)
+    }
+
+    @Throws(Exception::class)
+    suspend fun setRating(id: String, rating: Int) {
+        val target = resolve(id) ?: throw IllegalStateException("Server not found")
+        target.provider.setRating(target.remoteId, rating)
+    }
+
+    @Throws(Exception::class)
+    suspend fun lyrics(song: Song): Lyrics? {
+        val target = resolve(song.id) ?: return null
+        return target.provider.lyrics(song.copy(id = target.remoteId))
+    }
+
+    private fun loadSourceFilter(): SourceFilter {
+        val raw = store.read("sourceFilter")?.takeIf { it.isNotBlank() } ?: return SourceFilter.ALL
+        val ids = runCatching { Json.decodeFromString<List<String>>(raw) }.getOrNull()
+            ?: raw.split('\n').filter { it.isNotBlank() }
+        return SourceFilter(ids.toSet())
+    }
+
+    private fun syncPrimaryServer(creds: Credentials) {
+        val auth = if (creds.usesApiKey) ServerAuth.ApiKey(creds.apiKey) else ServerAuth.SubsonicToken(creds.token, creds.salt)
+        val existing = serverManager.get(ServerManager.PRIMARY_SERVER_ID)
+        val config = ServerConfig(
+            id = ServerManager.PRIMARY_SERVER_ID,
+            name = existing?.name?.takeIf { it.isNotBlank() } ?: ServerManager.deriveServerName(creds.serverUrl),
+            type = ProviderType.OPENSUBSONIC,
+            url = creds.serverUrl.trimEnd('/'),
+            localUrl = _localServer.value.trim().trimEnd('/'),
+            enabled = existing?.enabled ?: true,
+            username = creds.username,
+            headers = creds.headers,
+        )
+        serverManager.upsert(config, auth)
+        serverManager.get(config.id)?.let { libraryDb.upsertServer(it) }
+    }
+
     private var probeJob: Job? = null
 
     /** Call when the network changes: re-checks whether the local address is reachable. */
@@ -266,6 +723,7 @@ class GrooveCore(
             val leavingLocal = _usingLocal.value
             _usingLocal.value = reachable
             store.write("usingLocal", if (reachable) "1" else null)
+            serverManager.invalidateProviders(ServerManager.PRIMARY_SERVER_ID)
             val base = baseUrl(c, reachable)
             client.first { it?.baseUrl == base }
             // Leaving home breaks the local stream, so the playing song moves over too (a DLNA cast moves to Music Assistant).
@@ -290,10 +748,15 @@ class GrooveCore(
         val value = url.trim().trimEnd('/').let { if (it.isNotBlank() && "://" !in it) "http://$it" else it }
         store.write("localServer", value.ifEmpty { null })
         _localServer.value = value
+        serverManager.get(ServerManager.PRIMARY_SERVER_ID)?.let { existing ->
+            serverManager.upsert(existing.copy(localUrl = value))
+            serverManager.get(existing.id)?.let { libraryDb.upsertServer(it) }
+        }
         if (value.isEmpty()) {
             val wasLocal = _usingLocal.value
             _usingLocal.value = false
             store.write("usingLocal", null)
+            serverManager.invalidateProviders(ServerManager.PRIMARY_SERVER_ID)
             val c = _credentials.value ?: return
             if (wasLocal) scope.launch {
                 client.first { it?.baseUrl == c.serverUrl }
@@ -307,7 +770,23 @@ class GrooveCore(
     private val engines = SwitchingEngine(engine)
 
     /** Albums and playlists saved for offline listening; the app calls `downloads.enable(folder)` to turn it on. */
-    val downloads = Downloads(http, scope) { client.value }
+    val downloads = Downloads(
+        http,
+        scope,
+        client = { client.value },
+        resolveDownload = { songId ->
+            resolve(songId)?.let { it.provider.downloadUrl(it.remoteId) to it.provider.authHeaders() }
+        },
+        resolveCover = { coverArt, serverId, size ->
+            val url = coverUrl(coverArt, size, serverId)
+            val headers = if (!serverId.isNullOrEmpty()) {
+                serverManager.provider(serverId)?.authHeaders().orEmpty()
+            } else {
+                authHeadersFor(coverArt)
+            }
+            url?.let { it to headers }
+        },
+    )
 
     /** Recent searches, shown when the search field is empty; shared with paired devices through settings sync. */
     val searchHistory = SearchHistory(store) { client.value }
@@ -358,6 +837,23 @@ class GrooveCore(
         scope,
         localUrl = { downloads.localUrl(it) },
         streamQuality = { if (_metered.value == true) _mobileQuality.value else StreamQuality.ORIGINAL },
+        resolveItem = { song, quality ->
+            val local = downloads.localUrl(song.id)
+            val url = local ?: streamUrl(song, quality)
+            url?.let {
+                EngineItem(
+                    id = song.id,
+                    url = it,
+                    title = song.title,
+                    artist = song.artist,
+                    album = song.album,
+                    coverArt = song.coverArt,
+                    durationMs = song.duration * 1000L,
+                    suffix = song.suffix,
+                    headers = if (local != null) emptyMap() else authHeadersFor(song.id),
+                )
+            }
+        },
     )
 
     private val _downloadsWifiOnly = MutableStateFlow(store.read("downloadsWifiOnly") == "1")
@@ -395,17 +891,46 @@ class GrooveCore(
     }
 
     /** Speakers to play through: Music Assistant players, via Home Assistant. */
-    val cast = CastManager(http, store, scope, engines, player, { client.value }, pullSession = {
-        if (nowPlaying.value.remote != null) {
-            playOn(deviceId)
-            withTimeoutOrNull(10_000) { player.state.first { it.current != null } }
-        }
-    }, atHome = { atHome() })
+    val cast = CastManager(
+        http,
+        store,
+        scope,
+        engines,
+        player,
+        { client.value },
+        pullSession = {
+            if (nowPlaying.value.remote != null) {
+                playOn(deviceId)
+                withTimeoutOrNull(10_000) { player.state.first { it.current != null } }
+            }
+        },
+        atHome = { atHome() },
+        resolveStream = { songId, offset ->
+            resolve(songId)?.let { target ->
+                val url = if (offset != null && offset > 0) {
+                    target.provider.streamUrlFrom(target.remoteId, offset) ?: target.provider.streamUrl(target.remoteId)
+                } else {
+                    target.provider.streamUrl(target.remoteId)
+                }
+                url to target.provider.authHeaders()
+            }
+        },
+        resolveCover = { coverArt, size ->
+            val url = coverUrl(coverArt, size)
+            url?.let { it to authHeadersFor(coverArt) }
+        },
+        providerTypeForServer = { serverId -> serverManager.get(serverId)?.type },
+        hasRelayableProvider = {
+            serverManager.enabledProviders().values.any { p ->
+                p.baseUrl.startsWith("http://") || p.config.type != ProviderType.OPENSUBSONIC
+            }
+        },
+    )
 
     private val queueMemory = QueueMemory(store, player, { client.value }, scope)
     private var resuming = false
 
-    private val radio = AutoRadio(store, player, { client.value }, scope, { skippedVariants })
+    private val radio = AutoRadio(store, player, { client.value }, scope, { skippedVariants }, ::resolve)
 
     /** Track versions left out when shuffling and from autoplay picks. */
     var skippedVariants: Set<TrackVariant>
@@ -700,6 +1225,17 @@ class GrooveCore(
             spotifyApi = null
             scope.launch { directLinks.clear() }
         }
+        if (ServerManager.SERVERS_KEY in changed || changed.any { it.startsWith("server.") }) {
+            val beforeIds = serverManager.list().map { it.id }.toSet()
+            serverManager.reload()
+            val after = serverManager.list()
+            val afterIds = after.map { it.id }.toSet()
+            (beforeIds - afterIds).forEach { id ->
+                libraryDb.deleteServerLibrary(id)
+                librarySync.clearStatus(id)
+            }
+            after.forEach { libraryDb.upsertServer(it) }
+        }
         _syncRevision.value++
     }
 
@@ -713,6 +1249,7 @@ class GrooveCore(
         store.write("lastUsername", login["username"])
         store.write("lastHeaders", login["headers"])
         val creds = loadCredentials() ?: return
+        syncPrimaryServer(creds)
         _credentials.value = creds
         client.first { it?.credentials == creds }
         restartContinuity()
@@ -871,6 +1408,7 @@ class GrooveCore(
         store.write("lastUsername", creds.username)
         store.write("lastHeaders", headers.entries.joinToString("\n") { "${it.key}: ${it.value}" }.ifEmpty { null })
         saveCredentials(creds)
+        syncPrimaryServer(creds)
         _credentials.value = creds
         client.first { it?.credentials == creds }
         restartContinuity()
@@ -887,6 +1425,7 @@ class GrooveCore(
         if (!key.trim().startsWith(Credentials.API_KEY_PREFIX)) throw IllegalArgumentException("Navidrome API keys start with ${Credentials.API_KEY_PREFIX}")
         val creds = keyCredentials(current.serverUrl, key, current.headers)
         saveCredentials(creds)
+        syncPrimaryServer(creds)
         store.write("lastUsername", creds.username)
         _credentials.value = creds
         client.first { it?.credentials == creds }
@@ -929,6 +1468,7 @@ class GrooveCore(
             sync.leave()
         }
         LOGIN_KEYS.forEach { store.write(it, null) }
+        removeServer(ServerManager.PRIMARY_SERVER_ID)
         _credentials.value = null
         restartSetup()
         restartContinuity()
@@ -1071,14 +1611,26 @@ class GrooveCore(
             if (song?.id != lastId) {
                 val prev = lastId
                 if (_scrobbling.value && prev != null && lastDurationMs > 30_000 && maxPosition >= minOf(lastDurationMs / 2, 240_000)) {
-                    val play = ScrobbleQueue.Play(prev, lastStartMs)
+                    val target = resolve(prev)
+                    val play = ScrobbleQueue.Play(prev, lastStartMs, target?.serverId ?: CanonicalId.parse(prev)?.serverId)
                     launch {
-                        val c = client.value
-                        if (c == null || runCatching { c.scrobble(play.songId, submission = true, timeMs = play.timeMs) }.isFailure) scrobbles.add(play)
+                        val sent = if (offline.value || target == null) {
+                            false
+                        } else if (!target.provider.capabilities.scrobble) {
+                            true
+                        } else {
+                            runCatching { target.provider.scrobble(target.remoteId, submission = true, timeMs = play.timeMs) }.isSuccess
+                        }
+                        if (!sent) scrobbles.add(play)
                     }
                 }
                 lastStartMs = Clock.System.now().toEpochMilliseconds()
-                if (_scrobbling.value && song != null) launch { runCatching { client.value?.scrobble(song.id, submission = false) } }
+                if (_scrobbling.value && song != null && !offline.value) launch {
+                    val target = resolve(song.id)
+                    if (target != null && target.provider.capabilities.scrobble) {
+                        runCatching { target.provider.scrobble(target.remoteId, submission = false) }
+                    }
+                }
                 lastId = song?.id
                 maxPosition = 0
             }
@@ -1087,9 +1639,24 @@ class GrooveCore(
         }
     }
 
-    private suspend fun flushScrobbles() {
-        val c = client.value ?: return
-        scrobbles.flush { c.scrobble(it.songId, submission = true, timeMs = it.timeMs) }
+    private fun resolveScrobble(play: ScrobbleQueue.Play): ResolvedTarget? {
+        if (!play.serverId.isNullOrEmpty()) {
+            val provider = serverManager.provider(play.serverId) ?: return null
+            val parsed = CanonicalId.parse(play.songId)
+            val remoteId = if (parsed != null && parsed.serverId == play.serverId) parsed.remoteId else play.songId
+            return ResolvedTarget(play.serverId, remoteId, provider)
+        }
+        return resolve(play.songId)
+    }
+
+    internal suspend fun flushScrobbles() {
+        if (serverManager.list().isEmpty() && client.value == null) return
+        scrobbles.flush { play ->
+            val target = resolveScrobble(play) ?: error("Server unavailable for ${play.songId}")
+            if (target.provider.capabilities.scrobble) {
+                target.provider.scrobble(target.remoteId, submission = true, timeMs = play.timeMs)
+            }
+        }
     }
 
     private fun loadCredentials(): Credentials? {

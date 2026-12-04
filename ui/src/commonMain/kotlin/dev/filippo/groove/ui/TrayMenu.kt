@@ -65,7 +65,7 @@ fun TrayMenu(app: AppState, onShow: () -> Unit, onQuit: () -> Unit) {
                     val c = client
                     if (song != null && c != null) {
                         CompositionLocalProvider(LocalClient provides c) {
-                            Cover(song.coverArt, Modifier.size(44.dp), size = 120, corner = 6.dp)
+                            Cover(song.coverArt, Modifier.size(44.dp), size = 120, corner = 6.dp, serverId = app.core.serverIdOf(song.id))
                         }
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
