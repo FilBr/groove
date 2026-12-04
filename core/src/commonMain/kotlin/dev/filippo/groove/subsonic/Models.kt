@@ -10,6 +10,8 @@ internal class Envelope(@SerialName("subsonic-response") val response: Response)
 internal class Response(
     val status: String,
     val error: ApiError? = null,
+    val type: String? = null,
+    val serverVersion: String? = null,
     val albumList2: AlbumList? = null,
     val album: AlbumDetail? = null,
     val artists: ArtistIndex? = null,

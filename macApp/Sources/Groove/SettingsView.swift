@@ -1,24 +1,25 @@
 import GrooveCore
 import SwiftUI
 
-/// The same sections and groups as Settings on Android.
+/// Every Settings page in order, with its title and group; the same as Settings on Android and Windows.
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case account, playback, storage, appearance, nowPlaying, layout, speakers, devices, integrations, sync
+    case account, playback, storage, appearance, nowPlaying, layout, home, speakers, discover, devices, about
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .account: "Account & server"
+        case .account: "Account"
         case .playback: "Playback"
         case .storage: "Downloads & storage"
         case .appearance: "Appearance"
         case .nowPlaying: "Now Playing"
         case .layout: "Layout"
+        case .home: "Home network"
         case .speakers: "Speakers"
-        case .devices: "Groove Connect"
-        case .integrations: "Integrations"
-        case .sync: "Sync between devices"
+        case .discover: "Discover"
+        case .devices: "Devices"
+        case .about: "About"
         }
     }
 
@@ -30,23 +31,34 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance: "paintpalette.fill"
         case .nowPlaying: "waveform"
         case .layout: "square.grid.2x2.fill"
+        case .home: "house.fill"
         case .speakers: "hifispeaker.fill"
+        case .discover: "sparkle.magnifyingglass"
         case .devices: "laptopcomputer.and.iphone"
-        case .integrations: "puzzlepiece.extension.fill"
-        case .sync: "arrow.triangle.2.circlepath"
+        case .about: "info.circle.fill"
         }
     }
 
-    static let groups: [(String, [SettingsPage])] = [
-        ("Listening", [.playback, .storage]),
-        ("Look & feel", [.appearance, .nowPlaying, .layout]),
-        ("Connections", [.speakers, .devices, .integrations, .sync]),
-    ]
+    var group: String? {
+        switch self {
+        case .account, .about: nil
+        case .playback, .storage: "Listening"
+        case .appearance, .nowPlaying, .layout: "Look & feel"
+        case .home, .speakers, .discover, .devices: "Connections"
+        }
+    }
+
+    /// Consecutive pages sharing a group, in order; the account sits above them all.
+    static let groups: [(title: String?, pages: [SettingsPage])] = allCases.dropFirst().reduce(into: []) { groups, page in
+        if let last = groups.last, last.title == page.group { groups[groups.count - 1].pages.append(page) } else { groups.append((page.group, [page])) }
+    }
 }
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var page: SettingsPage? = .account
+    /// The Discover service page pushed over the Discover list, if any.
+    @State private var service: DiscoverService?
 
     var body: some View {
         NavigationSplitView {
@@ -54,9 +66,9 @@ struct SettingsView: View {
                 Section {
                     AccountRow().tag(SettingsPage.account)
                 }
-                ForEach(SettingsPage.groups, id: \.0) { group, pages in
-                    Section(group) {
-                        ForEach(pages) { p in
+                ForEach(SettingsPage.groups, id: \.pages.first!.id) { group in
+                    Section {
+                        ForEach(group.pages) { p in
                             Label {
                                 Text(p.title)
                             } icon: {
@@ -68,10 +80,13 @@ struct SettingsView: View {
                             }
                             .tag(p)
                         }
+                    } header: {
+                        if let title = group.title { Text(title) }
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(210)
+            .frame(width: 230)
+            .navigationSplitViewColumnWidth(230)
             .toolbar(removing: .sidebarToggle)
         } detail: {
             Group {
@@ -81,21 +96,25 @@ struct SettingsView: View {
                 case .storage: StorageSettings()
                 case .appearance: AppearanceSettings()
                 case .nowPlaying: NowPlayingSettings()
-                case .layout: HomeLibrarySettings()
+                case .layout: LayoutSettings()
+                case .home: HomeNetworkSettings()
                 case .speakers: SpeakerSettings()
+                case .discover: DiscoverSettings(service: $service)
                 case .devices: DeviceSettings()
-                case .integrations: IntegrationsSettings()
-                case .sync: SyncSettings()
+                case .about: AboutSettings()
                 }
             }
             .id(model.syncRevision)
-            .navigationTitle((page ?? .account).title)
+            .navigationTitle(service?.name ?? (page ?? .account).title)
+            .toolbar { BackItem(service: $service) }
+            .onChange(of: page) { service = nil }
         }
-        .frame(width: 720, height: 540)
+        .frame(width: 780, height: 560)
+        .background(UnifiedToolbar())
     }
 }
 
-/// The signed-in account at the top of the sidebar, like the Android account card.
+/// The signed-in account at the top of the sidebar, with how it's connected.
 private struct AccountRow: View {
     @Environment(AppModel.self) private var model
 
@@ -109,82 +128,85 @@ private struct AccountRow: View {
                 .background(.white, in: Circle())
             VStack(alignment: .leading, spacing: 1) {
                 Text(c?.username ?? "Not signed in").font(.headline).lineLimit(1)
-                Text(SettingsPage.account.title).font(.caption).foregroundStyle(.secondary)
+                if let c {
+                    Text(serverHost(c.serverUrl)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(connection).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
         }
         .padding(.vertical, 4)
     }
+
+    private var connection: String {
+        if model.offlineOnly { return "Offline mode" }
+        if model.offline { return "Can't reach the server" }
+        return model.usingLocal ? "Connected at home" : "Connected via public address"
+    }
 }
+
+func serverHost(_ url: String) -> String { URL(string: url)?.host ?? url }
 
 /// Signed in with an API key, or a field to switch to one.
 private struct ApiKeyRows: View {
     @Environment(AppModel.self) private var model
     let usesKey: Bool
     @State private var key = ""
-    @State private var status: String?
+    @State private var error: String?
     @State private var busy = false
 
     var body: some View {
-        if usesKey {
-            LabeledContent("Signed in with", value: "API key")
-        } else {
-            LabeledContent("Signed in with", value: "Password token")
+        LabeledContent("Signed in with", value: usesKey ? "API key" : "Password")
+        if !usesKey {
             HStack {
-                SecureField("API key", text: $key, prompt: Text(Credentials.companion.API_KEY_PREFIX + "…"))
-                Button("Use Key") {
+                SettingsField("API key", text: $key, prompt: Credentials.companion.API_KEY_PREFIX + "…", secure: true)
+                if busy { ProgressView().controlSize(.small) }
+                Button("Switch to API key") {
                     busy = true
-                    status = nil
+                    error = nil
                     Task {
-                        do { try await model.core.useApiKey(key: key) } catch { status = error.localizedDescription }
+                        do { try await model.core.useApiKey(key: key) } catch { self.error = error.localizedDescription }
                         busy = false
                     }
                 }
                 .disabled(key.isEmpty || busy)
             }
-            Text(status ?? "A Navidrome API key (Navidrome → Players → this device) can be revoked on its own and has nothing to do with your password.")
-                .font(.footnote)
-                .foregroundStyle(status == nil ? Color.secondary : Color.red)
+            if let error { StatusLine(status: .failed(error)) }
         }
     }
 }
 
-/// Signing in, Navidrome's local address and the home Wi-Fi networks.
 private struct AccountSettings: View {
     @Environment(AppModel.self) private var model
+    @State private var confirmSignOut = false
 
     var body: some View {
         Form {
-            Section {
-                if let c = model.client?.credentials {
+            if let c = model.client?.credentials {
+                Section {
                     LabeledContent("Server", value: c.serverUrl)
                     LabeledContent("Username", value: c.username)
                     ApiKeyRows(usesKey: c.usesApiKey)
-                    LocalAddressRows(
-                        prompt: "http://192.168.1.10:4533",
-                        saved: { model.localServer },
-                        inUse: model.usingLocal,
-                        save: { model.core.saveLocalServer(url: $0) },
-                        test: { (try? await model.core.testLocalServer(url: $0)) ?? "Failed" }
-                    )
+                } footer: {
+                    if !c.usesApiKey {
+                        Footer("A Navidrome API key (Navidrome → Players → this device) can be revoked on its own and has nothing to do with your password.")
+                    }
+                }
+                Section {
                     HStack {
                         Spacer()
-                        Button("Sign Out…", role: .destructive) { model.logout() }
+                        Button("Sign out…", role: .destructive) { confirmSignOut = true }
                     }
-                } else {
-                    Text("Not signed in.").foregroundStyle(.secondary)
                 }
-            } header: {
-                Text(model.client.map { "Signed in as \($0.credentials.username)" } ?? "Account")
-            } footer: {
-                if model.client != nil {
-                    Text("The local address streams straight from Navidrome at home instead of through the public address.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+            } else {
+                Text("Not signed in").foregroundStyle(.secondary)
             }
-            HomeWifiSection()
         }
         .formStyle(.grouped)
+        .confirmationDialog("Sign out of Navidrome?", isPresented: $confirmSignOut) {
+            Button("Sign out", role: .destructive) { model.logout() }
+        } message: {
+            Text("This Mac forgets your sign-in. Downloads and settings stay.")
+        }
     }
 }
 
@@ -197,14 +219,12 @@ private struct PlaybackSettings: View {
     var body: some View {
         @Bindable var model = model
         Form {
-            Section {
+            Section("Playing songs") {
                 Picker("Double-clicking a song", selection: $doubleClick) {
                     Text("Plays the list from that song").tag(String?.none)
                     Text("Plays only that song").tag(String?.some("song"))
                 }
                 Toggle("Autoplay similar songs from AudioMuse-AI when the queue ends", isOn: $model.autoplay)
-            } header: {
-                ResetHeader(title: "Playing songs", show: doubleClick != nil) { doubleClick = nil }
             }
             Section {
                 ForEach(TrackVariant.entries, id: \.name) { v in
@@ -212,37 +232,45 @@ private struct PlaybackSettings: View {
                         get: { skipped.contains(v.name) },
                         set: { on in
                             model.core.setVariantSkipped(variant: v, skipped: on)
-                            model.variantsChanged()
-                            load()
+                            variantsChanged()
                         }
                     ))
                 }
             } header: {
-                Text("Versions · leave out of shuffle and autoplay")
+                Text("Leave out of shuffle and autoplay")
             } footer: {
-                Text("Live recordings, demos, remixes and the like, recognised from the title, e.g. “Song (Live at Wembley)” or “Song - Acoustic”.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Footer("Live recordings, demos, remixes and the like, recognised from the title, e.g. “Song (Live at Wembley)” or “Song - Acoustic”.")
             }
             Section {
                 Picker("On album pages and popular songs", selection: Binding(
                     get: { display },
                     set: { d in
                         model.core.variantDisplay = d
-                        model.variantsChanged()
-                        display = d
+                        variantsChanged()
                     }
                 )) {
                     ForEach(VariantDisplay.entries, id: \.name) { d in Text(d.label).tag(d) }
                 }
+            } header: {
+                Text("Versions")
             } footer: {
-                Text("Albums made only of these versions, like live albums, always show everything.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Footer("Albums made only of these versions, like live albums, always show everything.")
+            }
+            ResetSection(changed: doubleClick != nil || model.autoplay || !skipped.isEmpty || display != .show) {
+                doubleClick = nil
+                model.autoplay = false
+                model.core.skippedVariants = []
+                model.core.variantDisplay = .show
+                variantsChanged()
             }
         }
         .formStyle(.grouped)
         .onAppear(perform: load)
+    }
+
+    private func variantsChanged() {
+        model.variantsChanged()
+        load()
     }
 
     private func load() {
@@ -267,24 +295,22 @@ private struct AppearanceSettings: View {
                     }
                 }
             } header: {
-                ResetHeader(title: "Accent colour · \(AccentSwatch.named(accent)?.name ?? "From album art")", show: accent != nil) { accent = nil }
+                Text("Accent colour · \(AccentSwatch.named(accent)?.name ?? "From album art")")
             } footer: {
-                Text("From album art follows the cover of what's playing. Backgrounds always take their colours from the artwork.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Footer("From album art follows the cover of what's playing. Backgrounds always take their colours from the artwork.")
             }
             Section {
                 Toggle("Serif headings", isOn: $serif)
                 Toggle("Compact track rows", isOn: $compact)
             } header: {
-                ResetHeader(title: "Text & density", show: !serif || compact) {
-                    UserDefaults.standard.removeObject(forKey: UIKey.serifHeadings)
-                    UserDefaults.standard.removeObject(forKey: UIKey.compactRows)
-                }
+                Text("Text & density")
             } footer: {
-                Text("Compact rows make track lists and Up Next shorter, with smaller artwork.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Footer("Compact rows make track lists and Up Next shorter, with smaller artwork.")
+            }
+            ResetSection(changed: accent != nil || !serif || compact) {
+                accent = nil
+                UserDefaults.standard.removeObject(forKey: UIKey.serifHeadings)
+                UserDefaults.standard.removeObject(forKey: UIKey.compactRows)
             }
         }
         .formStyle(.grouped)
@@ -299,12 +325,11 @@ private struct NowPlayingSettings: View {
             Section {
                 Toggle("Lyrics in the player bar", isOn: $lyricsPreview)
             } header: {
-                ResetHeader(title: "Player", show: !lyricsPreview) { UserDefaults.standard.removeObject(forKey: UIKey.lyricsPreview) }
+                Text("Player")
             } footer: {
-                Text("The current and next line, when the song has synced lyrics. When it's off, a button in the player bar opens the lyrics.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Footer("The current and next line, when the song has synced lyrics. When it's off, a button in the player bar opens the lyrics.")
             }
+            ResetSection(changed: !lyricsPreview) { UserDefaults.standard.removeObject(forKey: UIKey.lyricsPreview) }
         }
         .formStyle(.grouped)
     }
@@ -329,24 +354,7 @@ private struct AccentDot<Fill: ShapeStyle>: View {
     }
 }
 
-/// Section title with a Reset button while the section differs from the defaults.
-private struct ResetHeader: View {
-    let title: String
-    let show: Bool
-    let reset: () -> Void
-
-    var body: some View {
-        HStack {
-            Text(title)
-            Spacer()
-            if show {
-                Button("Reset", action: reset).buttonStyle(.borderless)
-            }
-        }
-    }
-}
-
-private struct HomeLibrarySettings: View {
+private struct LayoutSettings: View {
     @AppStorage(UIKey.homeSections) private var homeSections: String?
     @AppStorage(UIKey.startPage) private var startPage: String?
     @AppStorage(UIKey.albumSort) private var albumSort: String?
@@ -370,13 +378,11 @@ private struct HomeLibrarySettings: View {
                     }
                 }
             } header: {
-                ResetHeader(title: "Home", show: homeSections != nil) { homeSections = nil }
+                Text("Home")
             } footer: {
-                Text("What Home shows, top to bottom. Drag a row to move it. Made for You & New Releases needs SoulSync.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Footer("What Home shows, top to bottom. Drag a row to move it. Made for You & New Releases needs SoulSync.")
             }
-            Section {
+            Section("Library") {
                 Picker("Open at launch", selection: $startPage) {
                     ForEach(StartPage.allCases) { page in
                         Text(page.title).tag(page == .home ? String?.none : page.rawValue)
@@ -387,18 +393,17 @@ private struct HomeLibrarySettings: View {
                         Text(sort.title).tag(sort == .alphabeticalByName ? String?.none : sort.rawValue)
                     }
                 }
-            } header: {
-                ResetHeader(title: "Library", show: startPage != nil || albumSort != nil) {
-                    startPage = nil
-                    albumSort = nil
-                }
+            }
+            ResetSection(changed: homeSections != nil || startPage != nil || albumSort != nil) {
+                homeSections = nil
+                startPage = nil
+                albumSort = nil
             }
         }
         .formStyle(.grouped)
     }
 
     private func save(_ sections: [HomeSection]) { homeSections = HomeSection.store(sections) }
-
 }
 
 /// Rows you drag by to reorder; the others slide aside to make room.
@@ -479,192 +484,118 @@ private struct StorageSettings: View {
             } header: {
                 Text("Downloads")
             } footer: {
-                Text("Downloaded albums and playlists play from this Mac, with or without a connection.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Footer("Downloaded albums and playlists play from this Mac, with or without a connection.")
             }
             Section {
                 SongCacheSettings()
             } header: {
                 Text("Song cache")
             } footer: {
-                Text("Songs you play, and the next ones up, are kept on this Mac so replays don't download again and still play offline. The least recently played go first when it's full.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Footer("Songs you play, and the next ones up, are kept on this Mac so replays don't download again and still play offline. The least recently played go first when it's full.")
             }
         }
         .formStyle(.grouped)
     }
 }
 
-private struct HomeWifiSection: View {
+private struct HomeNetworkSettings: View {
+    var body: some View {
+        Form {
+            Section {
+                LocalServerConnection()
+            } header: {
+                Text("Navidrome")
+            } footer: {
+                Footer("At home, Groove streams straight from this address instead of the public one: faster, and it works when the internet is down.")
+            }
+            Section {
+                HomeWifiRows()
+            } header: {
+                Text("Home Wi-Fi")
+            } footer: {
+                Footer("Local addresses are used only on these networks, public ones everywhere else. Leave empty to use them wherever they answer. macOS needs Location access to read the Wi-Fi name.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct SpeakerSettings: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        Section {
-            ForEach(model.homeWifi, id: \.self) { name in
-                HStack {
-                    Label(name, systemImage: "wifi")
-                    Spacer()
-                    Button("Remove") { model.saveHomeWifi(model.homeWifi.filter { $0 != name }) }
-                }
+        Form {
+            Section {
+                HomeAssistantConnection()
+            } header: {
+                Text("Home Assistant")
+            } footer: {
+                Footer("Adds Music Assistant speakers and plays on them away from home too. DLNA speakers at home work without it.")
             }
-            if let name = model.wifiName, !name.isEmpty, !model.homeWifi.contains(name) {
-                Button("Add “\(name)”") { model.saveHomeWifi(model.homeWifi + [name]) }
-            } else if model.wifiName == nil {
-                Button(model.wifiDenied ? "Allow Location in System Settings to read the Wi-Fi name" : "Add Current Wi-Fi…") {
-                    if model.wifiDenied {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")!)
-                    } else {
-                        model.saveHomeWifi(model.homeWifi)
-                    }
-                }
+            Section {
+                SpeakerRows()
+            } header: {
+                Text("Speakers")
+            } footer: {
+                Footer("Turn a speaker off to leave it out of Play On.")
             }
-        } header: {
-            Text("Home Wi-Fi")
-        } footer: {
-            Text("Local addresses (Navidrome above, Home Assistant and SoulSync under Integrations) are used only on these networks, public ones everywhere else. Leave empty to use them wherever they answer. macOS needs Location access to read the Wi-Fi name.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            Section {
+                LeavingHomePicker()
+            } footer: {
+                Footer("When this Mac leaves your home Wi-Fi while playing on a DLNA speaker. Keep playing uses Music Assistant; speakers without it pause either way.")
+            }
         }
+        .formStyle(.grouped)
     }
 }
 
-/** Labelled settings field with its placeholder drawn trailing, where typed text goes (the system one sits leading while focused). */
-private struct SettingsField: View {
-    let label: String
-    @Binding var text: String
-    let prompt: String
-    var secure = false
-
-    init(_ label: String, text: Binding<String>, prompt: String, secure: Bool = false) {
-        self.label = label
-        _text = text
-        self.prompt = prompt
-        self.secure = secure
-    }
+/// The Discover sources as rows, each opening its own page.
+private struct DiscoverSettings: View {
+    @Environment(AppModel.self) private var model
+    @Binding var service: DiscoverService?
 
     var body: some View {
-        LabeledContent(label) {
-            Group {
-                if secure { SecureField(label, text: $text) } else { TextField(label, text: $text) }
-            }
-            .labelsHidden()
-            .multilineTextAlignment(.trailing)
-            .overlay(alignment: .trailing) {
-                if text.isEmpty {
-                    Text(prompt).foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false)
+        if let service {
+            Form {
+                Section {
+                    DiscoverServiceRows(service: service)
+                } footer: {
+                    Footer(service.footer)
                 }
             }
-        }
-    }
-}
-
-/** A service's local address inside its section, with Save / Test / Remove and which address is in use now. */
-private struct LocalAddressRows: View {
-    let prompt: String
-    let saved: () -> String
-    let inUse: Bool
-    let save: (String) -> Void
-    let test: (String) async -> String
-    @State private var url: String
-    @State private var current: String
-    @State private var status: String?
-
-    init(prompt: String, saved: @escaping () -> String, inUse: Bool, save: @escaping (String) -> Void, test: @escaping (String) async -> String) {
-        (self.prompt, self.saved, self.inUse, self.save, self.test) = (prompt, saved, inUse, save, test)
-        let value = saved()
-        _url = State(initialValue: value)
-        _current = State(initialValue: value)
-    }
-
-    var body: some View {
-        Group {
-            SettingsField("Local address", text: $url, prompt: prompt)
-            HStack {
-                if let status {
-                    Text(status).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                } else if !current.isEmpty {
-                    Text(inUse ? "Now: local address" : "Now: public address").font(.callout).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if !current.isEmpty {
-                    Button("Remove") {
-                        save("")
-                        url = ""
-                        current = ""
-                        status = "Local address removed"
+            .formStyle(.grouped)
+            .id(service)
+            .transition(.move(edge: .trailing))
+        } else {
+            Form {
+                Section {
+                    ForEach(DiscoverService.allCases) { s in
+                        Button { withAnimation(.snappy) { service = s } } label: {
+                            HStack {
+                                Text(s.name)
+                                Spacer()
+                                StatusLine(status: s.status(model))
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
+                } footer: {
+                    Footer("All optional. Each page's ⓘ button shows where to get its key.")
                 }
-                Button("Test") {
-                    status = "Testing…"
-                    let u = url
-                    Task { status = await test(u) }
-                }
-                .disabled(trimmed.isEmpty)
-                Button("Save") {
-                    save(url)
-                    current = saved()
-                    url = current
-                    status = nil
-                }
-                .disabled(trimmed == current)
             }
+            .formStyle(.grouped)
+            .transition(.move(edge: .leading))
         }
     }
-
-    private var trimmed: String { url.trimmingCharacters(in: .whitespaces) }
 }
 
 private struct DeviceSettings: View {
     @Environment(AppModel.self) private var model
     @State private var name = ""
-
-    var body: some View {
-        Form {
-            Section {
-                SettingsField("This Mac's name", text: $name, prompt: "")
-            } header: {
-                Text("This device")
-            } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Your devices at home (paired under Sync between devices) can hand playback to each other and act as remotes. Signed in elsewhere, they can continue what another one was playing.")
-                    Text(model.sidecarConnected
-                         ? "Away from home: on, through the Groove sidecar on your server."
-                         : "Away from home: remote control needs the Groove sidecar on your server (optional).")
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            }
-            HStack {
-                status
-                Spacer()
-                Button("Save") { model.saveDeviceName(name.trimmingCharacters(in: .whitespaces)) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || name == model.hub.deviceName)
-            }
-        }
-        .formStyle(.grouped)
-        .onAppear { name = model.hub.deviceName }
-    }
-
-    @ViewBuilder private var status: some View {
-        if model.hubEnabled {
-            HStack(spacing: 6) {
-                Circle().fill(model.hubConnected ? .green : .red).frame(width: 8, height: 8)
-                Text(model.hubConnected
-                     ? (model.devices.count <= 1 ? "No other devices online" : "\(model.devices.count - 1) other device\(model.devices.count == 2 ? "" : "s") online")
-                     : "Not connected" + (model.hubError.map { " — \($0)" } ?? ""))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-        }
-    }
-}
-
-private struct SyncSettings: View {
-    @Environment(AppModel.self) private var model
     @State private var joining = false
     @State private var confirmLeave = false
 
@@ -672,26 +603,23 @@ private struct SyncSettings: View {
         let state = model.sync
         Form {
             Section {
-                if let state, state.paired {
-                    HStack(spacing: 6) {
-                        Circle().fill(.green).frame(width: 8, height: 8)
-                        Text(state.peers.isEmpty ? "On" : "Synced with " + state.peers.map(\.name).joined(separator: ", "))
+                DeviceNameField(name: $name)
+                if model.hubEnabled {
+                    LabeledContent("Devices online") {
+                        StatusLine(status: model.hubConnected
+                            ? .connected(model.devices.count <= 1 ? "no other devices" : "\(model.devices.count - 1) other device\(model.devices.count == 2 ? "" : "s")")
+                            : .failed("Not connected" + (model.hubError.map { " — \($0)" } ?? "")))
                     }
-                    ForEach(state.peers, id: \.id) { peer in
-                        LabeledContent(peer.name, value: "Last synced " + syncedAgo(peer.lastSyncMs))
-                    }
                 }
-                if let code = state?.code {
-                    Text(String(code.prefix(3)) + " " + String(code.dropFirst(3)))
-                        .font(.display(40, weight: .black))
-                        .textSelection(.enabled)
-                    CodeCountdown(expires: state?.codeExpiresMs ?? 0)
-                    Text("Enter this code on the other device, under Settings → Sync between devices → Join, or with Use a setup code when signing in. It works once, on the same network.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                if let message = state?.message {
-                    Text(message).font(.callout.weight(.medium)).foregroundStyle(.secondary)
-                }
+            } header: {
+                Text("Groove Connect")
+            } footer: {
+                Footer(model.sidecarConnected
+                    ? "Move playback between your devices and use one as a remote for another, at home and, through the Groove sidecar on your server, away."
+                    : "Move playback between your devices and use one as a remote for another at home. Away from home this needs the Groove sidecar on your server.")
+            }
+            Section {
+                PairingRows()
                 if joining {
                     JoinCodeRow { joining = false }
                 }
@@ -699,24 +627,23 @@ private struct SyncSettings: View {
                     if state?.code != nil {
                         Button("Cancel") { model.core.sync.stopPairing() }
                     } else if !joining {
-                        Button("Add a device") { model.core.sync.startPairing() }
+                        Button("Add another device") { model.core.sync.startPairing() }
                         Button("Join with a code") { joining = true }
                     }
                     Spacer()
                     if state?.paired == true, state?.code == nil {
                         Button("Sync now") { model.core.sync.syncNow() }
-                        Button("Stop syncing") { confirmLeave = true }
+                        Button("Stop syncing…") { confirmLeave = true }
                     }
                 }
             } header: {
-                Text("Sync between devices")
+                Text("Share settings")
             } footer: {
-                Text("Keeps the server sign-in, home addresses, integration keys, hidden speakers and version settings the same on all your devices. They swap changes whenever they're on the same network; nothing is stored anywhere else. Appearance and layout stay per device.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Footer("Keeps the sign-in, home addresses, connections and speaker choices the same on your devices, swapped directly on the same network. Appearance and layout stay per device.")
             }
         }
         .formStyle(.grouped)
+        .onAppear { name = model.hub.deviceName }
         .confirmationDialog("Stop syncing?", isPresented: $confirmLeave) {
             Button("Stop syncing", role: .destructive) { model.core.sync.leave() }
         } message: {
@@ -725,25 +652,7 @@ private struct SyncSettings: View {
     }
 }
 
-private struct CodeCountdown: View {
-    let expires: Int64
-    @State private var seconds = 0
-
-    var body: some View {
-        Text("Expires in \(seconds / 60):\(String(format: "%02d", seconds % 60))")
-            .font(.callout.weight(.medium).monospacedDigit())
-            .foregroundStyle(seconds < 30 ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-            .task(id: expires) {
-                repeat {
-                    let now = Int64(Date().timeIntervalSince1970 * 1000)
-                    seconds = max(0, Int((expires - now) / 1000))
-                    try? await Task.sleep(for: .milliseconds(1000 - Int(now % 1000)))
-                } while seconds > 0 && !Task.isCancelled
-            }
-    }
-}
-
-/// Code field for joining another device's sync.
+/// Code field for joining another device's settings.
 private struct JoinCodeRow: View {
     @Environment(AppModel.self) private var model
     let done: () -> Void
@@ -753,9 +662,7 @@ private struct JoinCodeRow: View {
 
     var body: some View {
         SettingsField("Code shown on the other device", text: $code, prompt: "123 456")
-        if let error {
-            Text(error).font(.callout).foregroundStyle(.red)
-        }
+        if let error { StatusLine(status: .failed(error)) }
         HStack {
             Spacer()
             if busy { ProgressView().controlSize(.small) }
@@ -775,354 +682,84 @@ private struct JoinCodeRow: View {
     }
 }
 
-func syncedAgo(_ ms: Int64) -> String {
-    let minutes = Int64(Date().timeIntervalSince1970 * 1000 - Double(ms)) / 60_000
-    switch minutes {
-    case ..<1: return "just now"
-    case ..<60: return "\(minutes) min ago"
-    case ..<(48 * 60): return "\(minutes / 60) h ago"
-    default: return "\(minutes / (24 * 60)) days ago"
-    }
-}
-
-private struct SpeakerSettings: View {
+private struct AboutSettings: View {
     @Environment(AppModel.self) private var model
-    @State private var haSaved = false
-    @State private var leavingHome = LeavingHome.pauseHere
+    @Environment(\.openWindow) private var openWindow
+    @State private var serverVersion: String?
 
     var body: some View {
+        let info = Bundle.main.infoDictionary
         Form {
             Section {
-                if model.allSpeakers.isEmpty {
-                    Text(model.castSearching ? "Looking for speakers…" : "No speakers found. DLNA speakers show up on the home network; others need Home Assistant.").foregroundStyle(.secondary)
+                LabeledContent("Version", value: info?["CFBundleShortVersionString"] as? String ?? "–")
+                LabeledContent("Build", value: info?["CFBundleVersion"] as? String ?? "–")
+                if let c = model.client?.credentials {
+                    let host = serverHost(c.serverUrl)
+                    LabeledContent("Navidrome server", value: serverVersion.map { "\(host) · \($0)" } ?? host)
                 }
-                ForEach(model.allSpeakers, id: \.id) { target in
-                    Toggle(isOn: Binding(
-                        get: { !model.hiddenSpeakers.contains(target.id) },
-                        set: { model.core.cast.setHidden(target: target, hidden: !$0) }
-                    )) {
-                        Text(target.name)
-                        Text(target.detail)
-                    }
+                Link(destination: URL(string: "https://github.com/FilBr/groove")!) {
+                    LabeledContent("Source code") { Image(systemName: "arrow.up.right.square") }
                 }
-            } header: {
-                HStack {
-                    Text("Speakers")
-                    Spacer()
-                    if model.castSearching {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button { model.findSpeakers() } label: { Image(systemName: "arrow.clockwise") }
-                            .buttonStyle(.borderless)
-                            .help("Look for speakers again")
-                    }
-                }
-            } footer: {
-                Text(haSaved ? "Turn a speaker off to leave it out of Play On." : "Turn a speaker off to leave it out of Play On. Music Assistant speakers show up here once Home Assistant is set up under Integrations.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                Picker("When leaving home", selection: Binding(
-                    get: { leavingHome },
-                    set: { model.core.cast.leavingHome = $0; leavingHome = $0 }
-                )) {
-                    ForEach(LeavingHome.entries, id: \.name) { c in Text(c.label).tag(c) }
-                }
-            } footer: {
-                Text("When this Mac leaves your home Wi-Fi while playing on a DLNA speaker. Keep playing uses Music Assistant; speakers without it pause either way.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-        .onAppear {
-            haSaved = model.core.cast.homeAssistant.configured
-            leavingHome = model.core.cast.leavingHome
-        }
-    }
-}
-
-private struct IntegrationsSettings: View {
-    @Environment(AppModel.self) private var model
-    @State private var url = ""
-    @State private var key = ""
-    @State private var message: String?
-    @State private var ok = false
-    @State private var testing = false
-    @State private var haUrl = ""
-    @State private var haToken = ""
-    @State private var haMessage: String?
-    @State private var haSaved = false
-    @State private var spotifyId = ""
-    @State private var spotifySecret = ""
-    @State private var spotifySaved = false
-    @State private var spotifyMessage: String?
-    @State private var youTubeKey = ""
-    @State private var youTubeSaved = false
-    @State private var youTubeMessage: String?
-
-    var body: some View {
-        @Bindable var model = model
-        Form {
-            Section {
-                SettingsField("SoulSync URL", text: $url, prompt: "https://soulsync.example.com")
-                SettingsField("API key", text: $key, prompt: "Admin API key", secure: true)
-                Toggle("Show missing music", isOn: $model.showMissing)
-                    .disabled(model.soulSync == nil)
-                HStack {
-                    if testing {
-                        ProgressView().controlSize(.small)
-                    } else if let message {
+                Link(destination: URL(string: "https://github.com/FilBr/groove/blob/main/LICENSE")!) {
+                    LabeledContent("Licence") {
                         HStack(spacing: 6) {
-                            Circle().fill(ok ? .green : .red).frame(width: 8, height: 8)
-                            Text(message).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                            Text("GNU GPL v3.0")
+                            Image(systemName: "arrow.up.right.square")
                         }
                     }
-                    Spacer()
-                    if model.soulSync != nil {
-                        Button("Remove") {
-                            model.core.saveSoulSync(url: "", apiKey: "")
-                            url = ""
-                            key = ""
-                            message = nil
-                        }
-                    }
-                    Button("Test & Save", action: save)
-                        .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty || key.trimmingCharacters(in: .whitespaces).isEmpty || testing)
-                }
-                if model.soulSync != nil {
-                    LocalAddressRows(
-                        prompt: "http://192.168.1.30:8008",
-                        saved: { model.core.soulSyncSettings.localUrl },
-                        inUse: model.soulSyncUsingLocal,
-                        save: { model.core.saveSoulSyncLocal(url: $0) },
-                        test: { (try? await model.core.testSoulSyncLocal(url: $0)) ?? "Failed" }
-                    )
                 }
             } header: {
-                Text("SoulSync")
-            } footer: {
-                Text("Shows releases you don't own yet on artist, album and search pages and lets you request them. Create an admin API key in SoulSync under Settings → API; read-only keys can't add to the wishlist. The local address is used instead of the public one on your home Wi-Fi.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Text("Groove")
             }
             Section {
-                SettingsField("Public address", text: $haUrl, prompt: "https://home.example.com")
-                SettingsField("Token", text: $haToken, prompt: "Long-lived access token", secure: true)
                 HStack {
-                    if let haMessage { Text(haMessage).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
                     Spacer()
-                    if haSaved {
-                        Button("Remove") {
-                            model.core.cast.saveHomeAssistant(url: "", token: "")
-                            haUrl = ""
-                            haToken = ""
-                            haSaved = false
-                            haMessage = "Home Assistant removed"
-                        }
+                    Button("Run setup again") {
+                        model.core.restartSetup()
+                        NSApp.keyWindow?.close()
+                        openWindow(id: "main")
                     }
-                    Button("Test & Save") {
-                        haMessage = "Testing…"
-                        Task {
-                            haMessage = (try? await model.core.cast.testHomeAssistant(url: haUrl, token: haToken)) ?? "Failed"
-                            model.core.cast.saveHomeAssistant(url: haUrl, token: haToken)
-                            haSaved = true
-                        }
-                    }
-                    .disabled(blank(haUrl, haToken))
+                    .disabled(model.client == nil)
                 }
-                if haSaved {
-                    LocalAddressRows(
-                        prompt: "http://192.168.1.20:8123",
-                        saved: { model.core.cast.homeAssistant.localUrl },
-                        inUse: model.haUsingLocal,
-                        save: { model.core.cast.saveHomeAssistantLocal(url: $0) },
-                        test: { (try? await model.core.cast.testHomeAssistantLocal(url: $0)) ?? "Failed" }
-                    )
-                }
-            } header: {
-                Text("Home Assistant")
             } footer: {
-                Text("Plays Music Assistant speakers, also away from home. DLNA speakers at home work without it. Create a long-lived token under your Home Assistant profile → Security. The local address is used instead of the public one on your home Wi-Fi.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                SettingsField("Client ID", text: $spotifyId, prompt: "From your Spotify app")
-                SettingsField("Client secret", text: $spotifySecret, prompt: "From your Spotify app", secure: true)
-                KeyButtons(message: spotifyMessage, saved: spotifySaved, disabled: blank(spotifyId, spotifySecret)) {
-                    spotifyMessage = "Testing…"
-                    Task {
-                        do {
-                            try await model.core.testSpotify(clientId: spotifyId, clientSecret: spotifySecret)
-                            model.core.saveSpotify(clientId: spotifyId, clientSecret: spotifySecret)
-                            spotifySaved = true
-                            spotifyMessage = "Connected"
-                        } catch {
-                            spotifyMessage = error.localizedDescription
-                        }
-                    }
-                } remove: {
-                    model.core.saveSpotify(clientId: "", clientSecret: "")
-                    spotifyId = ""
-                    spotifySecret = ""
-                    spotifySaved = false
-                    spotifyMessage = "Spotify removed"
-                }
-            } header: {
-                KeyHeader(title: "Spotify", help: KeyHelp.spotify)
-            } footer: {
-                Text("Share and open songs and albums as their own Spotify page instead of a Spotify search.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                SettingsField("API key", text: $youTubeKey, prompt: "YouTube Data API v3 key", secure: true)
-                KeyButtons(message: youTubeMessage, saved: youTubeSaved, disabled: youTubeKey.trimmingCharacters(in: .whitespaces).isEmpty) {
-                    youTubeMessage = "Testing…"
-                    Task {
-                        do {
-                            try await model.core.testYouTube(apiKey: youTubeKey)
-                            model.core.saveYouTube(apiKey: youTubeKey)
-                            youTubeSaved = true
-                            youTubeMessage = "Connected"
-                        } catch {
-                            youTubeMessage = error.localizedDescription
-                        }
-                    }
-                } remove: {
-                    model.core.saveYouTube(apiKey: "")
-                    youTubeKey = ""
-                    youTubeSaved = false
-                    youTubeMessage = "YouTube removed"
-                }
-            } header: {
-                KeyHeader(title: "YouTube Music", help: KeyHelp.youTube)
-            } footer: {
-                Text("Share and open songs and albums as their own YouTube Music page instead of a search.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Footer("Walks through home network, speakers, discover sources and devices again in the main window.")
             }
         }
         .formStyle(.grouped)
-        .task {
-            let saved = model.core.soulSyncSettings
-            url = saved.url
-            key = saved.apiKey
-            if model.soulSync != nil { (ok, message) = (true, "Connected") }
-            let ha = model.core.cast.homeAssistant
-            haUrl = ha.url
-            haToken = ha.token
-            haSaved = ha.configured
-            spotifyId = model.core.spotifyClientId
-            spotifySecret = model.core.spotifyClientSecret
-            spotifySaved = model.core.spotifyConfigured
-            if spotifySaved { spotifyMessage = "Connected" }
-            youTubeKey = model.core.youTubeApiKey
-            youTubeSaved = model.core.youTubeConfigured
-            if youTubeSaved { youTubeMessage = "Connected" }
+        .task { serverVersion = try? await model.core.serverVersion() }
+    }
+}
+
+/// Gives the Settings window the unified toolbar, so the Discover back button sits beside the title as in System Settings.
+private struct UnifiedToolbar: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async { view.window?.toolbarStyle = .unified }
+    }
+}
+
+/// The Discover back button; always present but invisible on other pages so the toolbar height never changes.
+private struct BackItem: ToolbarContent {
+    @Binding var service: DiscoverService?
+
+    var body: some ToolbarContent {
+        if #available(macOS 26, *) {
+            item.sharedBackgroundVisibility(service == nil ? .hidden : .automatic)
+        } else {
+            item
         }
     }
 
-    private func blank(_ a: String, _ b: String) -> Bool {
-        a.trimmingCharacters(in: .whitespaces).isEmpty || b.trimmingCharacters(in: .whitespaces).isEmpty
-    }
-
-    private func save() {
-        testing = true
-        Task {
-            do {
-                let version = try await model.core.testSoulSync(url: url, apiKey: key)
-                model.core.saveSoulSync(url: url, apiKey: key)
-                (ok, message) = (true, version.isEmpty ? "Connected" : "Connected · SoulSync \(version)")
-            } catch {
-                (ok, message) = (false, error.localizedDescription)
+    private var item: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button { withAnimation(.snappy) { service = nil } } label: {
+                Image(systemName: "chevron.left")
             }
-            testing = false
-        }
-    }
-}
-
-/// Status, Remove and Test & Save for a service keyed by the user's own API keys.
-private struct KeyButtons: View {
-    let message: String?
-    let saved: Bool
-    let disabled: Bool
-    let save: () -> Void
-    let remove: () -> Void
-
-    var body: some View {
-        HStack {
-            if let message { Text(message).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
-            Spacer()
-            if saved { Button("Remove", action: remove) }
-            Button("Test & Save", action: save).disabled(disabled)
-        }
-    }
-}
-
-/// Where to create a service's keys, shown from the ⓘ button.
-struct KeyHelp {
-    let title: String
-    let steps: [String]
-    let note: String?
-    let link: String
-    let url: URL
-
-    static let spotify = KeyHelp(
-        title: "Spotify keys",
-        steps: [
-            "Open the Spotify developer dashboard and log in. Your account needs Spotify Premium.",
-            "Create an app with any name and description. Enter http://127.0.0.1:8888/callback as the redirect URI (Groove doesn't use it) and tick Web API.",
-            "In the app's Settings, copy the Client ID, then View client secret and copy that too.",
-        ],
-        note: nil,
-        link: "Open Spotify Dashboard",
-        url: URL(string: "https://developer.spotify.com/dashboard")!
-    )
-
-    static let youTube = KeyHelp(
-        title: "YouTube API key",
-        steps: [
-            "Open Google Cloud, log in, and create a project if you don't have one.",
-            "Enable the YouTube Data API v3.",
-            "Go to APIs & Services → Credentials → Create credentials → API key, and copy it. You can restrict the key to the YouTube Data API v3.",
-        ],
-        note: "The free quota covers about 100 lookups a day; Groove remembers each one until you quit.",
-        link: "Open Google Cloud",
-        url: URL(string: "https://console.cloud.google.com/apis/library/youtube.googleapis.com")!
-    )
-}
-
-private struct KeyHeader: View {
-    let title: String
-    let help: KeyHelp
-    @State private var open = false
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text(title)
-            Button { open.toggle() } label: { Image(systemName: "info.circle") }
-                .buttonStyle(.borderless)
-                .help("Where to get the keys")
-                .popover(isPresented: $open, arrowEdge: .bottom) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(help.title).font(.headline)
-                        ForEach(Array(help.steps.enumerated()), id: \.offset) { i, step in
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text("\(i + 1).").monospacedDigit().foregroundStyle(.secondary)
-                                Text(step).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        if let note = help.note {
-                            Text(note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        }
-                        Link(destination: help.url) { Label(help.link, systemImage: "arrow.up.right.square") }
-                    }
-                    .padding(16)
-                    .frame(width: 340)
-                }
+            .help("Back to Discover")
+            .keyboardShortcut("[", modifiers: .command)
+            .opacity(service == nil ? 0 : 1)
+            .disabled(service == nil)
         }
     }
 }

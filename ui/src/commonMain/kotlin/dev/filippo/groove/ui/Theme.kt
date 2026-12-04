@@ -192,6 +192,7 @@ private fun Pill(
     uppercase: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
+    busy: Boolean = false,
 ) {
     Row(
         modifier
@@ -204,7 +205,8 @@ private fun Pill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
     ) {
-        if (icon != null) Icon(icon, null, Modifier.size(if (uppercase) 15.dp else 14.dp), tint = foreground)
+        if (busy) CircularProgressIndicator(Modifier.size(14.dp), color = foreground, strokeWidth = 2.dp, trackColor = foreground.copy(alpha = 0.15f))
+        else if (icon != null) Icon(icon, null, Modifier.size(if (uppercase) 15.dp else 14.dp), tint = foreground)
         Text(
             if (uppercase) title.uppercase() else title,
             style = if (uppercase) kicker(11.sp).copy(letterSpacing = 0.12.em) else body(13.sp, FontWeight.SemiBold),
@@ -216,8 +218,8 @@ private fun Pill(
 
 /** Solid white pill, the primary action. */
 @Composable
-fun AccentButton(title: String, icon: ImageVector?, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
-    Pill(title, icon, Color.Black, Color.White.copy(alpha = if (enabled) 1f else 0.4f), null, 40.dp, modifier, true, enabled, onClick)
+fun AccentButton(title: String, icon: ImageVector?, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) =
+    Pill(title, icon, Color.Black, Color.White.copy(alpha = if (enabled || busy) 1f else 0.4f), null, 40.dp, modifier, true, enabled && !busy, onClick, busy)
 
 /** Translucent pill, the secondary action. */
 @Composable

@@ -1,80 +1,44 @@
 package dev.filippo.groove.ui
 
-import dev.filippo.groove.subsonic.Credentials
-import dev.filippo.groove.subsonic.redact
-import androidx.compose.foundation.horizontalScroll
-import kotlin.math.roundToInt
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Slider
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.BasicSecureTextField
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.platform.LocalAutofillManager
-import androidx.compose.ui.semantics.contentType
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Speaker
-import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.runtime.key
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import dev.filippo.groove.player.TrackVariant
-import dev.filippo.groove.player.VariantDisplay
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,163 +47,33 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import dev.filippo.groove.cast.CastTarget
-import dev.filippo.groove.cast.LeavingHome
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.filippo.groove.GrooveCore
+import dev.filippo.groove.cast.LeavingHome
+import dev.filippo.groove.subsonic.Credentials
+import dev.filippo.groove.subsonic.redact
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Labelled glass text field; [contentType] lets password managers autofill it. */
-@Composable
-fun GlassField(
-    label: String,
-    state: TextFieldState,
-    modifier: Modifier = Modifier,
-    placeholder: String = "",
-    secret: Boolean = false,
-    keyboard: KeyboardType = KeyboardType.Text,
-    singleLine: Boolean = true,
-    contentType: ContentType? = null,
-) {
-    Column(modifier.fillMaxWidth()) {
-        Kicker(label, Modifier.padding(start = 4.dp, bottom = 6.dp))
-        Box(
-            Modifier.fillMaxWidth().heightIn(min = 46.dp).clip(RoundedCornerShape(14.dp))
-                .background(Color.Black.copy(alpha = 0.28f)).border(1.dp, Ink.stroke, RoundedCornerShape(14.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (state.text.isEmpty()) Text(placeholder, style = body(15.sp, color = Ink.tertiary))
-            val field = Modifier.fillMaxWidth().then(if (contentType != null) Modifier.semantics { this.contentType = contentType } else Modifier)
-            if (secret) {
-                BasicSecureTextField(
-                    state, field, textStyle = body(15.sp), cursorBrush = SolidColor(Color.White),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                )
-            } else {
-                BasicTextField(
-                    state, field, textStyle = body(15.sp), cursorBrush = SolidColor(Color.White),
-                    lineLimits = if (singleLine) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(minHeightInLines = 2),
-                    keyboardOptions = KeyboardOptions(keyboardType = keyboard),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun LoginScreen(app: AppState) {
-    val saved = remember { app.core.savedServer }
-    val server = rememberTextFieldState(saved?.url.orEmpty())
-    val user = rememberTextFieldState(saved?.username.orEmpty())
-    val password = rememberTextFieldState()
-    val headers = rememberTextFieldState(saved?.headers.orEmpty())
-    var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val autofill = LocalAutofillManager.current
-
-    Box(Modifier.fillMaxSize().statusBarsPadding().imePadding().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
-        Column(Modifier.widthIn(max = 440.dp).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            var fromDevice by remember { mutableStateOf(false) }
-            Kicker("Groove")
-            Text(if (fromDevice) "Set up with\na code" else "Connect to\nNavidrome", style = display(40.sp, FontWeight.Black))
-            TitleRule()
-            Row(Modifier.fillMaxWidth().glassCard(radius = 50.dp).padding(4.dp)) {
-                listOf("Sign in" to false, "Use a setup code" to true).forEach { (label, value) ->
-                    val on = fromDevice == value
-                    Box(
-                        Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (on) Color.White else Color.Transparent)
-                            .tap { fromDevice = value }.padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { Text(label, style = body(14.sp, FontWeight.SemiBold, if (on) Color.Black else Ink.secondary)) }
-                }
-            }
-            if (fromDevice) Column(Modifier.glassCard(radius = 22.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("On a device that's already set up, open Settings → Sync between devices → Add a device, then enter the code it shows. Both need to be on the same network.", style = body(13.sp, color = Ink.secondary))
-                JoinWithCode(cancel = false) { fromDevice = false }
-            } else Column(Modifier.glassCard(radius = 22.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                GlassField("Server", server, placeholder = "https://music.example.com", keyboard = KeyboardType.Uri)
-                GlassField("Username", user, contentType = ContentType.Username)
-                GlassField("Password or API key", password, secret = true, contentType = ContentType.Password)
-                Text("A Navidrome API key (Navidrome → Players → this device) is safer than your password; with one, the username can stay empty.", style = body(12.sp, color = Ink.secondary))
-                var advanced by remember { mutableStateOf(false) }
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).tap { advanced = !advanced }.padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Kicker("Optional", Modifier.weight(1f))
-                    Icon(if (advanced) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, if (advanced) "Hide" else "Show", Modifier.size(20.dp), tint = Ink.secondary)
-                }
-                if (advanced) GlassField("Extra headers", headers, placeholder = "Header-Name: value", singleLine = false)
-            }
-            if (!fromDevice) error?.let { Text(it, style = body(13.sp, color = Color(0xFFFF8A80))) }
-            if (!fromDevice) AccentButton(
-                if (busy) "Connecting…" else "Connect", null, Modifier.fillMaxWidth(),
-                enabled = !busy && server.text.isNotBlank() && (user.text.isNotBlank() || password.text.trim().startsWith(Credentials.API_KEY_PREFIX)),
-            ) {
-                busy = true
-                error = null
-                scope.launch {
-                    try {
-                        val parsed = headers.text.lines().mapNotNull { l ->
-                            val i = l.indexOf(':')
-                            if (i <= 0) null else l.substring(0, i).trim() to l.substring(i + 1).trim()
-                        }.toMap()
-                        app.core.login(server.text.toString(), user.text.toString(), password.text.toString(), parsed)
-                        autofill?.commit()
-                    } catch (e: Exception) {
-                        error = e.message ?: "Could not connect"
-                    } finally {
-                        busy = false
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun SettingsCard(title: String, subtitle: String?, info: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().glassCard(radius = 22.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f), style = display(20.sp, FontWeight.Black))
-                if (info != null) Icon(
-                    Icons.Outlined.Info, "Where to get the keys",
-                    Modifier.clip(CircleShape).tap(onClick = info).padding(4.dp).size(22.dp), tint = Ink.secondary,
-                )
-            }
-            if (subtitle != null) Text(subtitle, Modifier.padding(top = 4.dp), style = body(13.sp, color = Ink.secondary))
-        }
-        content()
-    }
-}
-
-@Composable
-internal fun StatusLine(ok: Boolean, text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(if (ok) Color(0xFF6EE7A0) else Color(0xFFFF8A80)))
-        Text(text, style = body(13.sp, FontWeight.Medium, Ink.secondary))
-    }
-}
-
+/** Every settings page, in menu order; [group] is its menu heading (null: Account on top, About last). */
 enum class SettingsSection(val title: String, val group: String?, val icon: ImageVector) {
-    Account("Account & server", null, Icons.Default.Person),
+    Account("Account", null, Icons.Default.Person),
     Playback("Playback", "Listening", Icons.Default.PlayCircle),
     Storage("Downloads & storage", "Listening", Icons.Default.Download),
     Appearance("Appearance", "Look & feel", Icons.Default.Palette),
     NowPlaying("Now Playing", "Look & feel", Icons.Default.GraphicEq),
     Layout("Layout", "Look & feel", Icons.Default.Dashboard),
+    HomeNetwork("Home network", "Connections", Icons.Default.Wifi),
     Speakers("Speakers", "Connections", Icons.Default.Speaker),
-    Devices("Groove Connect", "Connections", Icons.Default.Devices),
-    Integrations("Integrations", "Connections", Icons.Default.Extension),
-    Sync("Sync between devices", "Connections", Icons.Default.Sync),
+    Discover("Discover", "Connections", Icons.Default.Extension),
+    Devices("Devices", "Connections", Icons.Default.Devices),
+    About("About", null, Icons.Default.Info),
 }
 
 /** Settings menu: the account on top, then the other sections in groups, each opening its own page. */
@@ -252,6 +86,7 @@ fun SettingsScreen() {
     val hub by core.hub.collectAsState()
     val usingLocal by core.usingLocal.collectAsState()
     val localSaved by core.localServer.collectAsState()
+    val homeWifi by core.homeWifi.collectAsState()
     val speakers by core.cast.targets.collectAsState()
     val soulSync by core.soulSync.collectAsState()
     val downloads by core.downloads.state.collectAsState()
@@ -277,15 +112,21 @@ fun SettingsScreen() {
             prefs.background.label.lowercase(),
         ).joinToString(" · ").replaceFirstChar { it.uppercase() }
         SettingsSection.Layout -> "${plural(app.tabs.size, "tab")} · ${plural(prefs.homeSections.size, "Home section")}"
-        SettingsSection.Speakers -> if (speakers.isEmpty()) "None found" else plural(speakers.size, "speaker")
-        SettingsSection.Devices -> "This device: ${hub.deviceName}"
-        SettingsSection.Integrations -> listOfNotNull(
-            "SoulSync".takeIf { soulSync != null },
+        SettingsSection.HomeNetwork -> listOfNotNull(
+            "Local address".takeIf { localSaved.isNotBlank() },
+            homeWifi.takeIf { it.isNotEmpty() }?.let { plural(it.size, "home Wi-Fi", "home Wi-Fi networks") },
+        ).joinToString(" · ").ifEmpty { "Not set up" }
+        SettingsSection.Speakers -> listOfNotNull(
+            if (speakers.isEmpty()) "None found" else plural(speakers.size, "speaker"),
             "Home Assistant".takeIf { core.cast.homeAssistant.configured },
+        ).joinToString(" · ")
+        SettingsSection.Discover -> listOfNotNull(
+            "SoulSync".takeIf { soulSync != null },
             "Spotify".takeIf { core.spotifyConfigured },
-            "YouTube".takeIf { core.youTubeConfigured },
-        ).let { if (it.isEmpty()) "SoulSync, Home Assistant, Spotify, YouTube" else it.joinToString(" · ") + " connected" }
-        SettingsSection.Sync -> if (sync.paired) "With " + sync.peers.joinToString(", ") { it.name }.ifEmpty { "your other devices" } else "Off"
+            "YouTube Music".takeIf { core.youTubeConfigured },
+        ).let { if (it.isEmpty()) "SoulSync, Spotify, YouTube Music" else it.joinToString(" · ") + " connected" }
+        SettingsSection.Devices -> "This device: ${hub.deviceName}" + if (sync.paired) " · sharing settings" else ""
+        SettingsSection.About -> "Version ${app.version}"
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { PageHeader("Preferences", "Settings", Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp, bottom = 8.dp)) }
@@ -301,22 +142,25 @@ fun SettingsScreen() {
                 }
                 Column(Modifier.weight(1f)) {
                     Text(creds?.username ?: "Not signed in", style = display(20.sp, FontWeight.Black), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(creds?.serverUrl?.substringAfter("://").orEmpty(), style = body(13.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (creds != null) Box(Modifier.padding(top = 6.dp)) {
-                        StatusLine(true, if (localSaved.isNotBlank() && usingLocal) "Connected at home" else "Connected through the public address")
+                    Text(creds?.serverUrl?.let(::host).orEmpty(), style = body(13.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (creds != null) when {
+                        app.offline -> StatusLine(Tone.Error, "Can't reach your server", Modifier.padding(top = 6.dp))
+                        localSaved.isNotBlank() && usingLocal -> StatusLine(Tone.Ok, "Connected at home", Modifier.padding(top = 6.dp))
+                        else -> StatusLine(Tone.Ok, "Connected via public address", Modifier.padding(top = 6.dp))
                     }
                 }
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(22.dp), tint = Ink.secondary)
             }
         }
-        SettingsSection.entries.filter { it.group != null }.groupBy { it.group!! }.forEach { (group, sections) ->
-            item(key = group) {
+        // Account sits on top; the rest keep the registry's order, untitled ones (About) in their own card.
+        SettingsSection.entries.filter { it != SettingsSection.Account }.groupBy { it.group }.forEach { (group, sections) ->
+            item(key = group ?: "untitled") {
                 Column(Modifier.padding(horizontal = Metrics.page).padding(top = 14.dp)) {
-                    Kicker(group, Modifier.padding(start = 6.dp, bottom = 8.dp))
+                    if (group != null) Kicker(group, Modifier.padding(start = 6.dp, bottom = 8.dp))
                     Column(Modifier.fillMaxWidth().glassCard(radius = 22.dp).padding(vertical = 4.dp)) {
                         sections.forEachIndexed { i, section ->
                             if (i > 0) Box(Modifier.fillMaxWidth().padding(start = 64.dp).height(1.dp).background(Ink.hairline))
-                            SettingsRow(section, summary(section)) { app.navigate(Screen.SettingsPage(section)) }
+                            SettingsMenuRow(section, summary(section)) { app.navigate(Screen.SettingsPage(section)) }
                         }
                     }
                 }
@@ -326,7 +170,7 @@ fun SettingsScreen() {
 }
 
 @Composable
-private fun SettingsRow(section: SettingsSection, summary: String, onClick: () -> Unit) {
+private fun SettingsMenuRow(section: SettingsSection, summary: String, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().tap(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -343,437 +187,317 @@ private fun SettingsRow(section: SettingsSection, summary: String, onClick: () -
     }
 }
 
+/** A settings page: its groups top to bottom, then Reset to defaults where the page has one. */
 @Composable
 fun SettingsPageScreen(section: SettingsSection) {
     val pad = LocalPagePadding.current
-    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    val groups: List<@Composable () -> Unit> = when (section) {
+        SettingsSection.Account -> listOf({ AccountGroup() }, { ApiKeyGroup() }, { LibraryGroup() }, { SignOutGroup() })
+        SettingsSection.Playback -> listOf({ PlayingSongsGroup() }, { SwipeGroup() }, { SkippedVersionsGroup() }, { VersionsGroup() }, { PlaybackReset() })
+        SettingsSection.Storage -> listOf({ DownloadsGroup() }, { SongCacheGroup() })
+        SettingsSection.Appearance -> listOf({ AccentGroup() }, { TextGroup() }, { AppearanceReset() })
+        SettingsSection.NowPlaying -> listOf({ PlayerGroup() }, { NowPlayingReset() })
+        SettingsSection.Layout -> listOf({ TabsGroup() }, { HomeSectionsGroup() }, { LibraryDefaultsGroup() }, { LayoutReset() })
+        SettingsSection.HomeNetwork -> listOf({ LocalServerGroup() }, { HomeWifiGroup() })
+        SettingsSection.Speakers -> listOf({ HomeAssistantGroup() }, { SpeakerListGroup() }, { LeavingHomeGroup() })
+        SettingsSection.Discover -> listOf({ DiscoverServicesGroup() })
+        SettingsSection.Devices -> listOf({ ThisDeviceGroup() }, { ShareSettingsGroup(full = true) })
+        SettingsSection.About -> listOf({ AboutGroup() }, { AboutActionsGroup() })
+    }
+    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(22.dp)) {
         item { PageHeader(section.group ?: "Settings", section.title, Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) }
-        val cards: List<@Composable () -> Unit> = when (section) {
-            SettingsSection.Account -> listOf({ ServerCard() }, { HomeWifiCard() })
-            SettingsSection.Playback -> listOf({ PlaybackPrefsCard() }, { SwipeCard() }, { VersionsCard() })
-            SettingsSection.Storage -> listOf({ DownloadsCard() }, { StorageCard() })
-            SettingsSection.Appearance -> listOf({ AccentCard() }, { TextCard() })
-            SettingsSection.NowPlaying -> listOf({ NowPlayingCard() })
-            SettingsSection.Layout -> listOf({ TabsCard() }, { HomeSectionsCard() }, { LibraryDefaultsCard() })
-            SettingsSection.Speakers -> listOf({ SpeakersFoundCard() }, { LeavingHomeCard() })
-            SettingsSection.Devices -> listOf({ DevicesCard() })
-            SettingsSection.Integrations -> listOf({ SoulSyncCard() }, { HomeAssistantCard() }, { SpotifyCard() }, { YouTubeCard() })
-            SettingsSection.Sync -> listOf({ SyncCard() })
-        }
         // Rebuilt when another device changes a synced setting, so fields show the new values.
-        cards.forEach { card -> item { val rev by LocalApp.current.core.syncRevision.collectAsState(); key(rev) { Box(Modifier.padding(horizontal = Metrics.page)) { card() } } } }
+        groups.forEach { group -> item { val rev by LocalApp.current.core.syncRevision.collectAsState(); key(rev) { Box(Modifier.padding(horizontal = Metrics.page)) { group() } } } }
     }
 }
 
+internal fun host(url: String): String = url.substringAfter("://").trimEnd('/')
+
 @Composable
-private fun ServerCard() {
-    val app = LocalApp.current
-    val core = app.core
-    val creds by core.credentials.collectAsState()
-    val usingLocal by core.usingLocal.collectAsState()
-    SettingsCard(creds?.let { "Signed in as ${it.username}" } ?: "Not signed in", creds?.serverUrl) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlineButton("Refresh library", Icons.Default.Refresh) { app.refresh() }
-            OutlineButton("Sign out", Icons.AutoMirrored.Filled.Logout) { app.logout() }
-        }
-        ApiKeyRow(creds?.usesApiKey == true)
-        LocalAddress(
-            "Streams straight from Navidrome at home instead of through the public address.", "http://192.168.1.10:4533", usingLocal,
-            { core.localServer.value }, { core.saveLocalServer(it) }, { core.testLocalServer(it) },
-        )
+private fun AccountGroup() {
+    val creds by LocalApp.current.core.credentials.collectAsState()
+    val c = creds ?: return
+    SettingsGroup {
+        ValueRow("Server", host(c.serverUrl))
+        ValueRow("Username", c.username)
+        ValueRow("Signed in with", if (c.usesApiKey) "API key" else "Password")
     }
 }
 
-/** Signed in with an API key, or a field to switch to one. */
+/** Signed in with a password: a field to switch to an API key instead. */
 @Composable
-private fun ApiKeyRow(usesKey: Boolean) {
+private fun ApiKeyGroup() {
     val core = LocalApp.current.core
+    val creds by core.credentials.collectAsState()
+    if (creds?.usesApiKey != false) return
     val scope = rememberCoroutineScope()
     val field = rememberTextFieldState()
-    var status by remember { mutableStateOf<String?>(null) }
-    if (usesKey) {
-        StatusLine(true, "Signed in with an API key")
-        return
-    }
-    GlassField("API key", field, placeholder = Credentials.API_KEY_PREFIX + "…", secret = true)
-    Text("Signed in with a password token. A Navidrome API key (Navidrome → Players → this device) can be revoked on its own and has nothing to do with your password.", style = body(12.sp, color = Ink.secondary))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlineButton("Use key", Icons.Default.Check, enabled = field.text.isNotBlank() && status != "Checking…") {
-            status = "Checking…"
-            scope.launch { status = runCatching { core.useApiKey(field.text.toString()); null }.getOrElse { it.message ?: "Failed" } }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    SettingsGroup("Switch to API key", "A Navidrome API key (Navidrome → Players → this device) can be revoked on its own and has nothing to do with your password.") {
+        GroupContent {
+            GlassField("API key", field, placeholder = Credentials.API_KEY_PREFIX + "…", secret = true)
+            error?.let { StatusLine(Tone.Error, it) }
+            AccentButton("Switch to API key", Icons.Default.Check, enabled = field.text.isNotBlank(), busy = busy) {
+                busy = true
+                error = null
+                scope.launch {
+                    error = runCatching { core.useApiKey(field.text.toString()); null }.getOrElse { it.message ?: "Failed" }
+                    busy = false
+                }
+            }
         }
     }
-    status?.let { StatusLine(false, it) }
 }
 
 @Composable
-private fun HomeWifiCard() {
+private fun LibraryGroup() {
+    val app = LocalApp.current
+    SettingsGroup(footer = "Loads albums, artists and playlists again from your server.") {
+        ButtonRow("Refresh library") { app.refresh(); app.showMessage("Library refreshed") }
+    }
+}
+
+@Composable
+private fun SignOutGroup() {
+    val app = LocalApp.current
+    var confirm by remember { mutableStateOf(false) }
+    SettingsGroup {
+        ButtonRow("Sign out…", destructive = true) { confirm = true }
+    }
+    if (confirm) ChoiceDialog(
+        "Sign out?", "This device forgets your sign-in and shows setup again after you sign back in. Downloads stay on the device.", { confirm = false },
+        Choice("Cancel", null) {},
+        Choice("Sign out", null, primary = true) { app.logout() },
+    )
+}
+
+private const val LOCAL_SERVER_HELP = "At home, Groove streams straight from your server's local address instead of through the public one: it's faster and keeps working when the internet is down."
+
+@Composable
+internal fun LocalServerGroup() {
+    SettingsGroup("Your server at home", LOCAL_SERVER_HELP) { ConnectionRows(localServerConnection(LocalApp.current.core)) }
+}
+
+/** Saved home networks, the current one, and a button to add it. */
+@Composable
+internal fun HomeWifiGroup() {
     val app = LocalApp.current
     val core = app.core
     val homeWifi by core.homeWifi.collectAsState()
     val wifiName by core.wifiName.collectAsState()
-    SettingsCard("Home Wi-Fi", "Local addresses (Navidrome above, Home Assistant and SoulSync under Integrations) are used only on these networks, public ones everywhere else. Leave empty to use them wherever they answer.") {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            homeWifi.forEach { name -> FilterChip("$name  ✕", true) { core.saveHomeWifi(homeWifi - name) } }
-            val current = wifiName
-            when {
-                !current.isNullOrEmpty() && current !in homeWifi -> FilterChip("+ Add \"$current\"", false) { core.saveHomeWifi(homeWifi + current) }
-                current == null && app.requestWifiName != null -> FilterChip("+ Add current Wi-Fi", false) { app.requestWifiName?.invoke() }
+    SettingsGroup(
+        "Home Wi-Fi",
+        "Local addresses (your server, Home Assistant and SoulSync) are used only on these networks, public ones everywhere else. With none saved, they're used wherever they answer.",
+    ) {
+        homeWifi.forEach { name ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(name, Modifier.weight(1f), style = body(15.sp, FontWeight.Medium))
+                Text("Remove", Modifier.clip(RoundedCornerShape(8.dp)).tap { core.saveHomeWifi(homeWifi - name) }.padding(6.dp), style = body(14.sp, FontWeight.SemiBold, ErrorRed))
             }
+        }
+        if (homeWifi.isNotEmpty()) RowDivider()
+        val current = wifiName
+        when {
+            current == null -> StatusLine(Tone.Neutral, "Wi-Fi name unknown", Modifier.padding(vertical = 10.dp))
+            current == "" -> StatusLine(Tone.Neutral, "Not on Wi-Fi", Modifier.padding(vertical = 10.dp))
+            current in homeWifi -> StatusLine(Tone.Ok, "On “$current” · home", Modifier.padding(vertical = 10.dp))
+            else -> StatusLine(Tone.Neutral, "On “$current”", Modifier.padding(vertical = 10.dp))
         }
         when {
-            wifiName == null -> Text("Allow Location access so the Wi-Fi name can be read; until then local addresses are used wherever they answer.", style = body(12.sp, color = Ink.secondary))
-            wifiName == "" -> StatusLine(false, "Not on Wi-Fi")
-            else -> StatusLine(wifiName in homeWifi || homeWifi.isEmpty(), "On \"$wifiName\"" + if (wifiName in homeWifi) " · home" else "")
+            !current.isNullOrEmpty() && current !in homeWifi -> ButtonRow("This is my home Wi-Fi") { core.saveHomeWifi(homeWifi + current) }
+            current == null && app.requestWifiName != null -> ButtonRow("Allow access to the Wi-Fi name") { app.requestWifiName?.invoke() }
         }
     }
 }
 
-/** A service's local address inside its card: field, Save / Test / Remove, and which address is in use now. */
-@Composable
-private fun LocalAddress(note: String, placeholder: String, usingLocal: Boolean, read: () -> String, save: (String) -> Unit, test: suspend (String) -> String) {
-    var saved by remember { mutableStateOf(read()) }
-    val field = remember(saved) { TextFieldState(saved) }
-    var status by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    GlassField("Local address", field, placeholder = placeholder, keyboard = KeyboardType.Uri)
-    Text(note, style = body(12.sp, color = Ink.secondary))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlineButton("Save", Icons.Default.Check, enabled = field.text.toString().trim() != saved) { save(field.text.toString()); saved = read(); status = null }
-        OutlineButton("Test", null, enabled = field.text.isNotBlank()) {
-            status = "Testing…"
-            scope.launch { status = runCatching { test(field.text.toString()) }.getOrElse { it.message ?: "Failed" } }
-        }
-        if (saved.isNotBlank()) OutlineButton("Remove", null) { save(""); saved = ""; status = "Local address removed" }
-    }
-    if (saved.isNotBlank()) StatusLine(true, if (usingLocal) "Now: local address" else "Now: public address")
-    status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
-}
+private const val HA_HELP = "Adds Music Assistant speakers, and lets you keep playing on speakers when you're away from home. DLNA speakers at home work without it."
 
+/** Home Assistant, with its local address once connected; [extra] adds rows below that. */
 @Composable
-private fun HomeAssistantCard() {
+internal fun HomeAssistantGroup(extra: @Composable () -> Unit = {}) {
     val core = LocalApp.current.core
-    val ha = remember { core.cast.homeAssistant }
-    val url = rememberTextFieldState(ha.url)
-    val token = rememberTextFieldState(ha.token)
-    var status by remember { mutableStateOf<String?>(null) }
-    var saved by remember { mutableStateOf(ha.configured) }
-    val usingLocal by core.cast.haUsingLocal.collectAsState()
-    val scope = rememberCoroutineScope()
-    SettingsCard("Home Assistant", "Plays Music Assistant speakers, also away from home. DLNA speakers at home work without it. Create a long-lived token under your Home Assistant profile → Security.") {
-        GlassField("Public address", url, placeholder = "https://home.example.com", keyboard = KeyboardType.Uri)
-        GlassField("Token", token, secret = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            AccentButton("Test & save", Icons.Default.Check, enabled = url.text.isNotBlank() && token.text.isNotBlank()) {
-                status = "Testing…"
-                scope.launch {
-                    status = core.cast.testHomeAssistant(url.text.toString().trim(), token.text.toString().trim())
-                    core.cast.saveHomeAssistant(url.text.toString().trim(), token.text.toString().trim())
-                    saved = true
-                }
-            }
-            if (saved) OutlineButton("Remove", null) {
-                core.cast.saveHomeAssistant("", "")
-                url.clearText()
-                token.clearText()
-                saved = false
-                status = "Home Assistant removed"
-            }
-        }
-        status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
-        if (saved) LocalAddress(
-            "Used instead of the public address on your home Wi-Fi when it answers.", "http://192.168.1.20:8123", usingLocal,
-            { core.cast.homeAssistant.localUrl }, { core.cast.saveHomeAssistantLocal(it) }, { core.cast.testHomeAssistantLocal(it) },
-        )
+    ConnectionGroup(homeAssistantConnection(core), footer = HA_HELP) {
+        RowDivider()
+        ConnectionRows(homeAssistantLocalConnection(core))
+        extra()
     }
 }
 
-/** Steps for creating a service's keys, with a button to its developer console. */
+/** Speakers found on the network, each switchable in or out of Play on. */
 @Composable
-private fun KeyHelp(title: String, steps: String, link: String, url: String, onDismiss: () -> Unit) {
-    val uri = LocalUriHandler.current
-    ChoiceDialog(
-        title, steps, onDismiss,
-        Choice("Close", null) {},
-        Choice(link, Icons.AutoMirrored.Filled.OpenInNew, primary = true) { runCatching { uri.openUri(url) } },
-    )
-}
-
-@Composable
-private fun SpotifyCard() {
+internal fun SpeakerListGroup() {
     val core = LocalApp.current.core
-    val id = remember { TextFieldState(core.spotifyClientId) }
-    val secret = remember { TextFieldState(core.spotifyClientSecret) }
-    var saved by remember { mutableStateOf(core.spotifyConfigured) }
-    var status by remember { mutableStateOf(if (core.spotifyConfigured) "Connected" else null) }
-    var help by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    SettingsCard("Spotify", "Share and open songs and albums as their own Spotify page instead of a Spotify search.", info = { help = true }) {
-        GlassField("Client ID", id)
-        GlassField("Client secret", secret, secret = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            AccentButton("Test & save", Icons.Default.Check, enabled = id.text.isNotBlank() && secret.text.isNotBlank()) {
-                status = "Testing…"
-                scope.launch {
-                    status = runCatching {
-                        core.testSpotify(id.text.toString(), secret.text.toString())
-                        core.saveSpotify(id.text.toString(), secret.text.toString())
-                        saved = true
-                        "Connected"
-                    }.getOrElse { it.message ?: "Failed" }
-                }
-            }
-            if (saved) OutlineButton("Remove", null) {
-                core.saveSpotify("", "")
-                id.clearText()
-                secret.clearText()
-                saved = false
-                status = "Spotify removed"
-            }
-        }
-        status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
-    }
-    if (help) KeyHelp("Spotify keys", SPOTIFY_STEPS, "Open dashboard", SPOTIFY_DASHBOARD) { help = false }
-}
-
-@Composable
-private fun YouTubeCard() {
-    val core = LocalApp.current.core
-    val key = remember { TextFieldState(core.youTubeApiKey) }
-    var saved by remember { mutableStateOf(core.youTubeConfigured) }
-    var status by remember { mutableStateOf(if (core.youTubeConfigured) "Connected" else null) }
-    var help by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    SettingsCard("YouTube Music", "Share and open songs and albums as their own YouTube Music page instead of a search.", info = { help = true }) {
-        GlassField("API key", key, secret = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            AccentButton("Test & save", Icons.Default.Check, enabled = key.text.isNotBlank()) {
-                status = "Testing…"
-                scope.launch {
-                    status = runCatching {
-                        core.testYouTube(key.text.toString())
-                        core.saveYouTube(key.text.toString())
-                        saved = true
-                        "Connected"
-                    }.getOrElse { it.message ?: "Failed" }
-                }
-            }
-            if (saved) OutlineButton("Remove", null) {
-                core.saveYouTube("")
-                key.clearText()
-                saved = false
-                status = "YouTube removed"
-            }
-        }
-        status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
-    }
-    if (help) KeyHelp("YouTube API key", YOUTUBE_STEPS, "Open Google Cloud", YOUTUBE_CONSOLE) { help = false }
-}
-
-@Composable
-private fun LeavingHomeCard() {
-    val cast = LocalApp.current.core.cast
-    var choice by remember { mutableStateOf(cast.leavingHome) }
-    SettingsCard("Leaving home", "When this device leaves your home Wi-Fi while playing on a DLNA speaker. Keep playing uses Music Assistant; speakers without it pause either way.") {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            LeavingHome.entries.forEach { c ->
-                FilterChip(c.label, c == choice) {
-                    cast.leavingHome = c
-                    choice = c
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SpeakersFoundCard() {
-    val app = LocalApp.current
-    val core = app.core
     val speakers by core.cast.allTargets.collectAsState()
     val hidden by core.cast.hidden.collectAsState()
     val searching by core.cast.searching.collectAsState()
-    SettingsCard("Speakers", if (speakers.isEmpty()) null else "Untick a speaker to leave it out of Play On.") {
-        if (speakers.isEmpty()) StatusLine(false, if (searching) "Looking for speakers…" else "No speakers found")
-        speakers.forEach { t ->
-            StatusLine(t.id !in hidden, "${t.name} · ${t.detail}")
-        }
-        if (speakers.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            speakers.forEach { t -> FilterChip(t.name, t.id !in hidden) { core.cast.setHidden(t, t.id !in hidden) } }
-        }
-        OutlineButton(if (searching) "Looking…" else "Look again", Icons.Default.Refresh, enabled = !searching) { core.cast.refresh() }
-        if (!core.cast.homeAssistant.configured) {
-            Text("Music Assistant speakers show up here once Home Assistant is set up.", style = body(12.sp, color = Ink.secondary))
-            OutlineButton("Open Integrations", null) { app.navigate(Screen.SettingsPage(SettingsSection.Integrations)) }
-        }
+    SettingsGroup("Speakers on your network", "Turn a speaker off to leave it out of Play on. Music Assistant speakers show up once Home Assistant is connected.") {
+        if (speakers.isEmpty()) StatusLine(Tone.Neutral, if (searching) "Looking for speakers…" else "No speakers found", Modifier.padding(vertical = 10.dp))
+        speakers.forEach { t -> ToggleRow(t.name, t.detail, t.id !in hidden) { core.cast.setHidden(t, !it) } }
+        RowDivider()
+        ButtonRow(if (searching) "Looking…" else "Look again", enabled = !searching) { core.cast.refresh() }
     }
 }
 
 @Composable
-private fun VersionsCard() {
+internal fun LeavingHomeRow() {
+    val cast = LocalApp.current.core.cast
+    var choice by remember { mutableStateOf(cast.leavingHome) }
+    ChoiceRow("When leaving home", LeavingHome.entries, choice, { it.label }) {
+        cast.leavingHome = it
+        choice = it
+    }
+}
+
+@Composable
+private fun LeavingHomeGroup() {
+    SettingsGroup(footer = "When this device leaves your home Wi-Fi while playing on a DLNA speaker. Keep playing uses Music Assistant; speakers without it pause either way.") {
+        LeavingHomeRow()
+    }
+}
+
+/** The services Discover can use; setup's Discover step and Settings both list them from here. */
+enum class DiscoverService(val title: String, val pitch: String) {
+    SoulSync("SoulSync", "Releases you don't own yet, ready to request"),
+    Spotify("Spotify", "Open songs on their own Spotify page"),
+    YouTube("YouTube Music", "Open songs on their own YouTube Music page");
+
+    fun connection(core: GrooveCore): Connection = when (this) {
+        SoulSync -> soulSyncConnection(core)
+        Spotify -> spotifyConnection(core)
+        YouTube -> youTubeConnection(core)
+    }
+}
+
+/** A service's connection group, with [title] above it (its page or fold already names the service). */
+@Composable
+internal fun DiscoverServiceGroup(service: DiscoverService, title: String? = "Connection") = when (service) {
+    DiscoverService.SoulSync -> SoulSyncGroup(title)
+    DiscoverService.Spotify -> SpotifyGroup(title)
+    DiscoverService.YouTube -> YouTubeGroup(title)
+}
+
+@Composable
+private fun DiscoverServicesGroup() {
+    val app = LocalApp.current
+    SettingsGroup(footer = "Each service is optional. Groove works without them.") {
+        DiscoverService.entries.forEachIndexed { i, service ->
+            if (i > 0) RowDivider()
+            NavigationRow(service.title, status = app.connectionStatus(service.connection(app.core))) {
+                app.navigate(Screen.DiscoverServicePage(service))
+            }
+        }
+    }
+}
+
+/** One Discover service's own page, pushed from Settings → Discover. */
+@Composable
+fun DiscoverServiceScreen(service: DiscoverService) {
+    val pad = LocalPagePadding.current
+    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        item { PageHeader(SettingsSection.Discover.title, service.title, Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) }
+        item { Box(Modifier.padding(horizontal = Metrics.page)) { DiscoverServiceGroup(service) } }
+    }
+}
+
+@Composable
+private fun SoulSyncGroup(title: String?) {
     val app = LocalApp.current
     val core = app.core
-    var skipped by remember { mutableStateOf(core.skippedVariants) }
-    var display by remember { mutableStateOf(core.variantDisplay) }
-    SettingsCard("Versions", "Live recordings, demos, remixes and the like, recognised from the title, e.g. \"(Live)\".") {
-        Kicker("Leave out of shuffle and autoplay", Modifier.padding(start = 4.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TrackVariant.entries.forEach { v ->
-                FilterChip(v.label, v in skipped) {
-                    core.setVariantSkipped(v, v !in skipped)
-                    skipped = core.skippedVariants
-                    app.variantRevision++
-                }
-            }
-        }
-        Kicker("On album pages and popular songs", Modifier.padding(start = 4.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            VariantDisplay.entries.forEach { d ->
-                FilterChip(d.label, d == display) {
-                    core.variantDisplay = d
-                    display = d
-                    app.variantRevision++
-                }
-            }
-        }
-        Text("Albums made only of them, like live albums, always show everything.", style = body(12.sp, color = Ink.secondary))
+    ConnectionGroup(soulSyncConnection(core), title, footer = "Shows releases you don't own yet and lets you request them.") {
+        RowDivider()
+        ToggleRow("Show missing music", "On artist pages, in Discover and on Home.", app.showMissing) { app.updateShowMissing(it) }
+        RowDivider()
+        ConnectionRows(soulSyncLocalConnection(core))
     }
 }
 
 @Composable
-internal fun SettingSwitch(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = body(15.sp, FontWeight.Medium))
-            detail?.let { Text(it, style = body(12.sp, color = Ink.secondary)) }
-        }
-        Switch(
-            checked, onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = Color.White, checkedThumbColor = Color.Black, uncheckedTrackColor = Ink.fill, uncheckedBorderColor = Ink.stroke, uncheckedThumbColor = Ink.secondary),
-        )
-    }
-}
-
-/** A slider over a few fixed values; [onPick] runs when the thumb is let go. */
-@Composable
-internal fun <T> StepSlider(title: String, values: List<T>, selected: T, label: (T) -> String, onPick: (T) -> Unit) {
-    var position by remember(selected) { mutableFloatStateOf(values.indexOf(selected).coerceAtLeast(0).toFloat()) }
-    val current = values[position.roundToInt().coerceIn(values.indices)]
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), style = body(15.sp, FontWeight.Medium))
-            Text(label(current), style = body(15.sp, FontWeight.SemiBold))
-        }
-        Slider(
-            position, { position = it },
-            valueRange = 0f..values.lastIndex.toFloat(),
-            steps = (values.size - 2).coerceAtLeast(0),
-            onValueChangeFinished = { if (current != selected) onPick(current) },
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Ink.fill,
-                activeTickColor = Color.Black.copy(alpha = 0.4f), inactiveTickColor = Ink.secondary,
-            ),
-        )
-        Row {
-            Text(label(values.first()), Modifier.weight(1f), style = body(12.sp, color = Ink.secondary))
-            Text(label(values.last()), style = body(12.sp, color = Ink.secondary))
-        }
-    }
-}
+private fun SpotifyGroup(title: String?) =
+    ConnectionGroup(spotifyConnection(LocalApp.current.core), title, footer = "Share and open songs and albums as their own Spotify page instead of a Spotify search.")
 
 @Composable
-private fun DownloadsCard() {
+private fun YouTubeGroup(title: String?) =
+    ConnectionGroup(youTubeConnection(LocalApp.current.core), title, footer = "Share and open songs and albums as their own YouTube Music page instead of a search.")
+
+internal const val GROOVE_CONNECT_HELP = "Groove Connect moves playback between your devices and lets one act as a remote for another."
+
+/** The device name field; [save] shows a Save button (Settings), setup saves it on Continue instead. */
+@Composable
+internal fun DeviceNameField(name: TextFieldState, save: Boolean) {
     val core = LocalApp.current.core
-    val downloads = core.downloads
-    val state by downloads.state.collectAsState()
-    val wifiOnly by core.downloadsWifiOnly.collectAsState()
-    val metered by core.networkMetered.collectAsState()
-    val offlineOnly by core.offlineOnly.collectAsState()
-    var confirm by remember { mutableStateOf(false) }
-    SettingsCard("Downloads", "Albums and playlists you download play from this device, with or without a connection.") {
-        StatusLine(state.collections.isNotEmpty(), if (state.collections.isEmpty()) "Nothing downloaded" else "${plural(state.collections.size, "album or playlist", "albums and playlists")} · ${formatBytes(state.bytes)}")
-        if (state.waitingForWifi && state.progress.values.any { !it.paused }) StatusLine(false, "Waiting for Wi-Fi")
-        if (metered != null) SettingSwitch("Download on Wi-Fi only", "Holds downloads on mobile data and metered hotspots.", wifiOnly) { core.setDownloadsWifiOnly(it) }
-        SettingSwitch("Offline mode", "Plays only what's downloaded and makes no requests to your server.", offlineOnly) { core.setOfflineOnly(it) }
-        val unfinished = state.progress.values
-        if (unfinished.any { !it.paused }) OutlineButton("Pause all", Icons.Default.Pause) { downloads.pauseAll() }
-        else if (unfinished.any { it.paused }) OutlineButton("Resume all", Icons.Default.PlayArrow) { downloads.resumeAll() }
-        OutlineButton("Remove all downloads", Icons.Default.Delete, enabled = state.collections.isNotEmpty()) { confirm = true }
-    }
-    if (confirm) ConfirmDialog("Remove all downloads?", "They'll stream again while online.", "Remove all", onDismiss = { confirm = false }) { downloads.removeAll() }
-}
-
-@Composable
-private fun StorageCard() {
-    val core = LocalApp.current.core
-    val state by core.downloads.state.collectAsState()
-    val limit by core.songCacheLimit.collectAsState()
-    SettingsCard("Song cache", "Songs you play, and the next ones up, are kept on the device so replays don't use data and still play offline. The least recently played go first when it's full.") {
-        StatusLine(state.cached.isNotEmpty(), if (limit == 0L) "Off" else "${plural(state.cached.size, "song")} · ${formatBytes(state.cacheBytes)} of ${formatBytes(limit)}")
-        StepSlider("Cache size", CACHE_SIZES, limit, { if (it == 0L) "Off" else "${it / GB} GB" }) { core.setSongCacheLimit(it) }
-        OutlineButton("Clear cache", Icons.Default.Delete, enabled = state.cached.isNotEmpty()) { core.downloads.clearCache() }
+    val hub by core.hub.collectAsState()
+    GlassField("This device's name", name)
+    if (save) AccentButton("Save", Icons.Default.Check, enabled = name.text.isNotBlank() && name.text.toString().trim() != hub.deviceName) {
+        core.saveHub(hub.copy(deviceName = name.text.toString().trim()))
     }
 }
 
-private const val DEVICES_HELP = "Your devices at home (paired under Sync between devices) can hand playback to each other and act as remotes. Signed in elsewhere, they can continue what another one was playing."
-private const val AWAY_ON = "Away from home: on, through the Groove sidecar on your server."
-private const val AWAY_OFF = "Away from home: remote control needs the Groove sidecar on your server (optional)."
-
 @Composable
-private fun DevicesCard() {
+private fun ThisDeviceGroup() {
     val core = LocalApp.current.core
     val hub by core.hub.collectAsState()
     val continuity by core.continuity.collectAsState()
-    val name = remember(hub) { TextFieldState(hub.deviceName) }
     val away by core.sidecarConnected.collectAsState()
-    SettingsCard("This device", DEVICES_HELP) {
-        GlassField("This device's name", name)
-        AccentButton("Save", Icons.Default.Check, enabled = name.text.isNotBlank() && name.text.toString().trim() != hub.deviceName) {
-            core.saveHub(hub.copy(deviceName = name.text.toString().trim()))
+    val name = remember(hub) { TextFieldState(hub.deviceName) }
+    SettingsGroup(
+        "This device",
+        "$GROOVE_CONNECT_HELP At home that works on its own; signed in elsewhere, devices can continue what another one was playing. " +
+            if (away) "Away from home it runs through the Groove sidecar on your server." else "Remote control away from home needs the Groove sidecar on your server (optional).",
+    ) {
+        GroupContent {
+            DeviceNameField(name, save = true)
+            continuity?.let { c ->
+                val connected by c.connected.collectAsState()
+                val error by c.lastError.collectAsState()
+                val devices by c.devices.collectAsState()
+                val others = devices.size - 1
+                when {
+                    connected -> StatusLine(Tone.Ok, if (others <= 0) "Groove Connect on · no other devices online" else "Groove Connect on · ${plural(others, "other device")} online")
+                    error != null -> StatusLine(Tone.Error, "Not connected: $error")
+                    else -> StatusLine(Tone.Neutral, "Not connected")
+                }
+            }
         }
-        continuity?.let { c ->
-            val connected by c.connected.collectAsState()
-            val error by c.lastError.collectAsState()
-            val devices by c.devices.collectAsState()
-            val others = devices.size - 1
-            StatusLine(connected, if (connected) (if (others == 0) "No other devices online" else "${plural(others, "other device")} online") else "Not connected" + (error?.let { ": $it" } ?: ""))
-        }
-        Text(if (away) AWAY_ON else AWAY_OFF, style = body(13.sp, color = Ink.secondary))
     }
 }
 
+private const val SHARE_HELP = "Keeps the server sign-in, home addresses, service keys, hidden speakers and version settings the same on all your devices. They swap changes whenever they're on the same network; nothing is stored anywhere else. Appearance and layout stay per device."
+
+/** Sharing settings with other devices: pairing code, peers, and (in Settings) join, sync now and stop. */
 @Composable
-private fun SyncCard() {
+internal fun ShareSettingsGroup(full: Boolean) {
     val core = LocalApp.current.core
     val state by core.sync.state.collectAsState()
     var joining by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
-    SettingsCard(
-        "Shared settings",
-        "Keeps the server sign-in, home addresses, integration keys, hidden speakers and version settings the same on all your devices. They swap changes whenever they're on the same network; nothing is stored anywhere else. Appearance and layout stay per device.",
-    ) {
-        if (state.paired) {
-            StatusLine(true, if (state.peers.isEmpty()) "On" else "Synced with " + state.peers.joinToString(", ") { it.name })
-            state.peers.forEach { Text("${it.name} · last synced ${ago(it.lastSyncMs)}", style = body(13.sp, color = Ink.secondary)) }
-        }
-        val code = state.code
-        if (code != null) {
-            Text(code.chunked(3).joinToString(" "), style = display(40.sp, FontWeight.Black))
-            CodeCountdown(state.codeExpiresMs)
-            Text("Enter this code on the other device, under Settings → Sync between devices → Join, or with Use a setup code when signing in. It works once, on the same network.", style = body(13.sp, color = Ink.secondary))
-        }
-        state.message?.let { Text(it, style = body(13.sp, FontWeight.Medium, Ink.secondary)) }
-        if (joining) JoinWithCode { joining = false }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (code != null) OutlineButton("Cancel", null) { core.sync.stopPairing() }
-            else if (!joining) {
-                AccentButton("Add a device", Icons.Default.Add) { core.sync.startPairing() }
-                OutlineButton("Join with a code", null) { joining = true }
+    SettingsGroup("Share settings with another device", SHARE_HELP) {
+        GroupContent {
+            when {
+                !state.paired -> StatusLine(Tone.Neutral, "Not sharing settings yet")
+                state.peers.isEmpty() -> StatusLine(Tone.Ok, "Sharing settings")
+                else -> StatusLine(Tone.Ok, "Sharing settings with " + state.peers.joinToString(", ") { it.name })
             }
-        }
-        if (state.paired && code == null) FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlineButton("Sync now", Icons.Default.Refresh) { core.sync.syncNow() }
-            OutlineButton("Stop syncing", null) { confirmLeave = true }
+            if (state.paired) state.peers.forEach { Text("${it.name} · last synced ${ago(it.lastSyncMs)}", style = body(13.sp, color = Ink.secondary)) }
+            val code = state.code
+            if (code != null) {
+                Text(code.chunked(3).joinToString(" "), style = display(40.sp, FontWeight.Black))
+                CodeCountdown(state.codeExpiresMs)
+                Text("On the other device, choose “$SETUP_CODE_LABEL” when signing in, or Settings → Devices → Join with a code, and enter this code. It works once, on the same network.", style = body(13.sp, color = Ink.secondary))
+            }
+            state.message?.let { Text(it, style = body(13.sp, FontWeight.Medium, Ink.secondary)) }
+            if (joining) JoinWithCode { joining = false }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (code != null) OutlineButton("Cancel", null) { core.sync.stopPairing() }
+                else if (!joining) {
+                    AccentButton("Add another device", Icons.Default.Add) { core.sync.startPairing() }
+                    if (full) OutlineButton("Join with a code", null) { joining = true }
+                }
+                if (full && state.paired && code == null && !joining) {
+                    OutlineButton("Sync now", null) { core.sync.syncNow() }
+                    OutlineButton("Stop syncing…", null) { confirmLeave = true }
+                }
+            }
         }
     }
     if (confirmLeave) ChoiceDialog(
@@ -793,10 +517,10 @@ private fun CodeCountdown(expiresMs: Long) {
             seconds = left()
         }
     }
-    Text("Expires in ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", style = body(13.sp, FontWeight.Medium, if (seconds < 30) Color(0xFFFF8A80) else Ink.secondary))
+    Text("Expires in ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", style = body(13.sp, FontWeight.Medium, if (seconds < 30) ErrorRed else Ink.secondary))
 }
 
-/** Code field for joining another device's sync; signs in too when used from the login screen. */
+/** Code field for joining another device's sync; signs in too when used from the sign-in screen. */
 @Composable
 internal fun JoinWithCode(cancel: Boolean = true, onDone: () -> Unit) {
     val core = LocalApp.current.core
@@ -805,9 +529,9 @@ internal fun JoinWithCode(cancel: Boolean = true, onDone: () -> Unit) {
     var status by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     GlassField("Code shown on the other device", code, placeholder = "123 456", keyboard = KeyboardType.Number)
-    status?.let { Text(it, style = body(13.sp, color = Color(0xFFFF8A80))) }
+    status?.let { Text(it, style = body(13.sp, FontWeight.Medium, ErrorRed)) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        AccentButton(if (busy) "Joining…" else "Join", Icons.Default.Check, enabled = !busy && code.text.count { it.isDigit() } == 6) {
+        AccentButton(if (busy) "Joining…" else "Join", Icons.Default.Check, enabled = code.text.count { it.isDigit() } == 6, busy = busy) {
             busy = true
             status = null
             scope.launch {
@@ -816,7 +540,6 @@ internal fun JoinWithCode(cancel: Boolean = true, onDone: () -> Unit) {
                     onDone()
                 } catch (e: Exception) {
                     println("GrooveSync join failed: ${redact(e.message)}")
-                    e.printStackTrace()
                     status = e.message ?: "Couldn't join (${e::class.simpleName})"
                 } finally {
                     busy = false
@@ -837,61 +560,33 @@ private fun ago(ms: Long): String {
     }
 }
 
+private const val SOURCE_CODE = "https://github.com/FilBr/groove"
+private const val LICENSE = "$SOURCE_CODE/blob/main/LICENSE"
+
 @Composable
-private fun SoulSyncCard() {
+private fun AboutGroup() {
     val app = LocalApp.current
-    val core = app.core
-    val ss = remember { core.soulSyncSettings }
-    val url = remember { TextFieldState(ss.url) }
-    val key = remember { TextFieldState(ss.apiKey) }
-    var status by remember { mutableStateOf<String?>(null) }
-    val soulSync by core.soulSync.collectAsState()
-    val usingLocal by core.soulSyncUsingLocal.collectAsState()
-    val scope = rememberCoroutineScope()
-    SettingsCard("SoulSync", "Shows releases you don't own yet and lets you request them.") {
-        GlassField("SoulSync URL", url, placeholder = "https://soulsync.example.com", keyboard = KeyboardType.Uri)
-        GlassField("API key", key, secret = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            AccentButton("Test & save", Icons.Default.Check, enabled = url.text.isNotBlank() && key.text.isNotBlank()) {
-                status = "Testing…"
-                scope.launch {
-                    status = runCatching {
-                        val version = core.testSoulSync(url.text.toString().trim(), key.text.toString().trim())
-                        core.saveSoulSync(url.text.toString().trim(), key.text.toString().trim())
-                        if (version.isEmpty()) "Connected" else "Connected · SoulSync $version"
-                    }.getOrElse { it.message ?: "Failed" }
-                }
-            }
-            if (soulSync != null) OutlineButton("Remove", null) {
-                core.saveSoulSync("", "")
-                url.clearText()
-                key.clearText()
-                status = "SoulSync removed"
-            }
+    val creds by app.core.credentials.collectAsState()
+    var serverVersion by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(creds) { serverVersion = app.core.serverVersion() }
+    SettingsGroup {
+        ValueRow("Version", app.version)
+        creds?.let {
+            RowDivider()
+            ValueRow("Server", listOfNotNull(serverVersion, host(it.serverUrl)).joinToString("\n"))
         }
-        status?.let { Text(it, style = body(13.sp, color = Ink.secondary)) }
-        if (soulSync != null) SettingSwitch("Show missing music", "On artist pages, in Discover and on Home.", app.showMissing) { app.updateShowMissing(it) }
-        if (soulSync != null) LocalAddress(
-            "Used instead of the public address on your home Wi-Fi when it answers.", "http://192.168.1.30:8008", usingLocal,
-            { core.soulSyncSettings.localUrl }, { core.saveSoulSyncLocal(it) }, { core.testSoulSyncLocal(it) },
-        )
     }
 }
 
-private const val SPOTIFY_DASHBOARD = "https://developer.spotify.com/dashboard"
-private const val SPOTIFY_STEPS = """1. Open the Spotify developer dashboard and log in. Your account needs Spotify Premium.
-2. Create an app with any name and description. Enter http://127.0.0.1:8888/callback as the redirect URI (Groove doesn't use it) and tick Web API.
-3. In the app's Settings, copy the Client ID, then View client secret and copy that too."""
-private const val YOUTUBE_CONSOLE = "https://console.cloud.google.com/apis/library/youtube.googleapis.com"
-private const val YOUTUBE_STEPS = """1. Open Google Cloud, log in, and create a project if you don't have one.
-2. Enable the YouTube Data API v3.
-3. Go to APIs & Services → Credentials → Create credentials → API key, and copy it. You can restrict the key to the YouTube Data API v3.
-The free quota covers about 100 lookups a day; Groove remembers each one until you quit."""
-
-private const val GB = 1024L * 1024 * 1024
-private val CACHE_SIZES = listOf(0L, 1 * GB, 2 * GB, 5 * GB, 10 * GB, 20 * GB)
-
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= GB -> "${(bytes * 10 / GB) / 10.0} GB"
-    else -> "${bytes / (1024 * 1024)} MB"
+@Composable
+private fun AboutActionsGroup() {
+    val core = LocalApp.current.core
+    val uri = LocalUriHandler.current
+    SettingsGroup(footer = "Setup walks through your home network, speakers, discover sources and devices again. Nothing is removed.") {
+        ButtonRow("Run setup again") { core.restartSetup() }
+        RowDivider()
+        ButtonRow("Source code", external = true) { runCatching { uri.openUri(SOURCE_CODE) } }
+        RowDivider()
+        ButtonRow("Licence", value = "GNU GPL v3.0", external = true) { runCatching { uri.openUri(LICENSE) } }
+    }
 }

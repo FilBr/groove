@@ -35,6 +35,7 @@ sealed interface Screen {
     data class Playlist(val id: String) : Screen
     data class Shelf(val type: String, val title: String) : Screen
     data class SettingsPage(val section: SettingsSection) : Screen
+    data class DiscoverServicePage(val service: DiscoverService) : Screen
     data class RemoteAlbum(val album: dev.filippo.groove.discover.RemoteAlbum) : Screen
     data class RemoteArtist(val artist: dev.filippo.groove.discover.RemoteArtist) : Screen
     data class DiscoverMix(val key: String) : Screen
@@ -42,7 +43,18 @@ sealed interface Screen {
 }
 
 /** Compose-side navigation and UI state around the shared core. */
-class AppState(val core: GrooveCore) {
+class AppState(val core: GrooveCore, /** App version (and build), shown under About. */ val version: String) {
+    /** Each connection's latest check this run, by name; unchecked ones fall back to what's saved. */
+    val connectionStatuses = mutableStateMapOf<String, ConnectionStatus>()
+    fun connectionStatus(c: Connection): ConnectionStatus =
+        connectionStatuses[c.name] ?: if (c.saved()) ConnectionStatus.Connected(c.detail()) else ConnectionStatus.NotSetUp
+
+    /** Mirrors core.setupDone as Compose state. */
+    var setupDone by mutableStateOf(core.setupDone.value)
+        private set
+    /** Where the setup flow is; back to the first step whenever setup starts again. */
+    var setupPage by mutableStateOf(SetupPage.first)
+
     /** Asks for the permission needed to read the Wi-Fi name (Android); null where it isn't available. */
     var requestWifiName: (() -> Unit)? = null
     /** Loudness of a song in evenly spaced slices, 0..1, for the waveform seek bar; null where it isn't available. */
@@ -127,6 +139,12 @@ class AppState(val core: GrooveCore) {
     init {
         core.scope.launch { core.soulSync.collect { soulSync = it; acquire = null; completedDownloads = null } }
         core.scope.launch { core.soulSyncUnavailable.collect { soulSyncUnavailable = it } }
+        core.scope.launch {
+            core.setupDone.collect { done ->
+                if (!done) setupPage = SetupPage.first
+                setupDone = done
+            }
+        }
         core.scope.launch { core.downloads.state.collect { downloads = it } }
         core.scope.launch { core.syncRevision.collect { showMissing = core.showMissing } }
         core.scope.launch {
@@ -169,7 +187,7 @@ class AppState(val core: GrooveCore) {
 
     val stack: List<Screen> get() = stacks.getValue(tab)
     val screen: Screen get() = stack.last()
-    val canGoBack: Boolean get() = selection.isNotEmpty() || playerOpen || stack.size > 1 || tab != Tab.Home
+    val canGoBack: Boolean get() = if (!setupDone) setupPage != SetupPage.first else selection.isNotEmpty() || playerOpen || stack.size > 1 || tab != Tab.Home
 
     /** Tracks picked in a list; while non-empty, tapping a row toggles it instead of playing. */
     val selection = mutableStateListOf<Song>()
@@ -379,6 +397,7 @@ class AppState(val core: GrooveCore) {
     fun back() {
         val s = stacks.getValue(tab)
         when {
+            !setupDone -> setupPage.previous?.let { setupPage = it }
             selection.isNotEmpty() -> selection.clear()
             playerOpen && playerPage != PlayerPage.Cover -> playerPage = PlayerPage.Cover
             playerOpen -> playerOpen = false
