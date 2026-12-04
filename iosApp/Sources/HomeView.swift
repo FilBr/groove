@@ -33,7 +33,7 @@ struct IOSHomeView: View {
             }
             .padding(.horizontal, Metrics.pagePadding)
             .padding(.top, 8)
-            .padding(.bottom, 96)
+            .padding(.bottom, 20)
         }
         .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
         .navigationTitle("Home")
@@ -286,10 +286,13 @@ private struct FeaturedHeroCard: View {
 
 struct AlbumShelf: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let title: String
     let albums: [Album]
     let style: ShelfStyle
     let route: IOSRoute?
+
+    private var isRegular: Bool { sizeClass == .regular }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -312,18 +315,30 @@ struct AlbumShelf: View {
 
             switch style {
             case .list:
-                LazyVStack(spacing: 6) {
-                    ForEach(albums.prefix(6), id: \.id) { album in
-                        NavigationLink(value: IOSRoute.album(album.id)) {
-                            AlbumListCard(album: album)
+                if isRegular {
+                    let cols = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+                    LazyVGrid(columns: cols, spacing: 8) {
+                        ForEach(albums.prefix(8), id: \.id) { album in
+                            NavigationLink(value: IOSRoute.album(album.id)) {
+                                AlbumListCard(album: album)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                    }
+                } else {
+                    LazyVStack(spacing: 6) {
+                        ForEach(albums.prefix(6), id: \.id) { album in
+                            NavigationLink(value: IOSRoute.album(album.id)) {
+                                AlbumListCard(album: album)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             case .quickGrid:
-                let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+                let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: isRegular ? 3 : 2)
                 LazyVGrid(columns: cols, spacing: 10) {
-                    ForEach(albums.prefix(6), id: \.id) { album in
+                    ForEach(albums.prefix(isRegular ? 9 : 6), id: \.id) { album in
                         NavigationLink(value: IOSRoute.album(album.id)) {
                             HStack(spacing: 10) {
                                 CoverView(coverArt: album.coverArt, size: 160, corner: 6, serverId: model.serverId(of: album.id))
@@ -340,9 +355,9 @@ struct AlbumShelf: View {
                     }
                 }
             default:
-                let tileSize: CGFloat = style == .compact ? 128 : 156
+                let tileSize: CGFloat = isRegular ? (style == .compact ? 144 : 176) : (style == .compact ? 128 : 156)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 14) {
+                    LazyHStack(alignment: .top, spacing: isRegular ? 18 : 14) {
                         ForEach(albums, id: \.id) { album in
                             NavigationLink(value: IOSRoute.album(album.id)) {
                                 AlbumTileCard(album: album, width: tileSize)
@@ -357,24 +372,21 @@ struct AlbumShelf: View {
 }
 
 private struct DiscoverMixShelf: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let title: String
     let mixes: [DiscoverMix]
 
     var body: some View {
+        let tileSize: CGFloat = sizeClass == .regular ? 176 : 156
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.display(22))
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
+                LazyHStack(alignment: .top, spacing: sizeClass == .regular ? 18 : 14) {
                     ForEach(mixes, id: \.key) { mix in
                         NavigationLink(value: IOSRoute.discoverMix(key: mix.key, name: mix.name)) {
                             VStack(alignment: .leading, spacing: 8) {
-                                CoverView(
-                                    coverArt: nil,
-                                    size: 360,
-                                    corner: 12,
-                                    url: mix.covers.first.flatMap(URL.init(string:))
-                                )
-                                .frame(width: 156, height: 156)
+                                MixCollageView(mix: mix, corner: 12)
+                                    .frame(width: tileSize, height: tileSize)
                                 Text(mix.name)
                                     .font(.subheadline.weight(.semibold))
                                     .lineLimit(1)
@@ -385,11 +397,53 @@ private struct DiscoverMixShelf: View {
                                         .lineLimit(2)
                                 }
                             }
-                            .frame(width: 156, alignment: .leading)
+                            .frame(width: tileSize, alignment: .leading)
                         }
                         .buttonStyle(.plain)
                     }
                 }
+            }
+        }
+    }
+}
+
+private struct MixCollageView: View {
+    let mix: DiscoverMix
+    var corner: CGFloat = 12
+
+    private static let flowImage: UIImage? = Bundle.main.url(forResource: "Flow", withExtension: "jpg")
+        .flatMap { UIImage(contentsOfFile: $0.path) }
+
+    var body: some View {
+        let parsed = mix.covers.compactMap(URL.init(string:))
+        Group {
+            if mix.generated, let image = Self.flowImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .aspectRatio(1, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: corner))
+            } else if parsed.count >= 4 {
+                Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                    GridRow {
+                        CoverView(coverArt: nil, size: 200, corner: 0, url: parsed[0])
+                        CoverView(coverArt: nil, size: 200, corner: 0, url: parsed[1])
+                    }
+                    GridRow {
+                        CoverView(coverArt: nil, size: 200, corner: 0, url: parsed[2])
+                        CoverView(coverArt: nil, size: 200, corner: 0, url: parsed[3])
+                    }
+                }
+                .aspectRatio(1, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: corner))
+            } else if let first = parsed.first {
+                CoverView(coverArt: nil, size: 360, corner: corner, url: first)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: corner).fill(.white.opacity(0.08))
+                    Image(systemName: "sparkles").font(.title).foregroundStyle(.tertiary)
+                }
+                .aspectRatio(1, contentMode: .fit)
             }
         }
     }
@@ -482,7 +536,7 @@ struct IOSShelfAllView: View {
                 }
             }
             .padding(.horizontal, Metrics.pagePadding)
-            .padding(.bottom, 96)
+            .padding(.bottom, 20)
         }
         .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
         .navigationTitle(title)

@@ -109,10 +109,22 @@ private class GrooveRouteProvider(context: Context, private val core: GrooveCore
 
     private fun deviceRoute(d: DeviceInfo, on: Boolean) =
         MediaRouteDescriptor.Builder(GrooveRoutes.device(d.id), d.name)
-            .setDescription(when (d.platform) { "android" -> "Groove on Android"; "macos" -> "Groove on Mac"; "windows" -> "Groove on Windows"; else -> "Groove" })
+            .setDescription(when (d.platform) {
+                "android" -> "Groove on Android"
+                "ios" -> "Groove on iPhone"
+                "ipados" -> "Groove on iPad"
+                "macos" -> "Groove on Mac"
+                "windows" -> "Groove on Windows"
+                "linux" -> "Groove on Linux"
+                else -> "Groove"
+            })
             .addControlFilters(filters)
             .setPlaybackType(MediaRouter.RouteInfo.PLAYBACK_TYPE_REMOTE)
-            .setDeviceType(if (d.platform == "android") MediaRouter.RouteInfo.DEVICE_TYPE_SMARTPHONE else MediaRouter.RouteInfo.DEVICE_TYPE_COMPUTER)
+            .setDeviceType(when (d.platform) {
+                "android", "ios" -> MediaRouter.RouteInfo.DEVICE_TYPE_SMARTPHONE
+                "ipados" -> MediaRouter.RouteInfo.DEVICE_TYPE_TABLET
+                else -> MediaRouter.RouteInfo.DEVICE_TYPE_COMPUTER
+            })
             .setVolumeHandling(MediaRouter.RouteInfo.PLAYBACK_VOLUME_FIXED)
             .setConnectionState(if (on) MediaRouter.RouteInfo.CONNECTION_STATE_CONNECTED else MediaRouter.RouteInfo.CONNECTION_STATE_DISCONNECTED)
             .build()

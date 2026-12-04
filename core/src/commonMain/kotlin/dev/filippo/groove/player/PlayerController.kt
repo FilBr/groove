@@ -139,15 +139,23 @@ class PlayerController(
         _userActions.tryEmit(Unit)
     }
 
-    /** Moves an upcoming or earlier song; the playing one keeps playing. */
+    /** Moves a song in the queue; moving a track ahead of or out of the playing slot hands playback to the new song in that slot. */
     fun move(from: Int, to: Int) {
         val s = state.value
-        if (from !in s.queue.indices || to !in s.queue.indices || from == to || from == s.index) return
+        if (from !in s.queue.indices || to !in s.queue.indices || from == to) return
         val q = s.queue.toMutableList().apply { add(to, removeAt(from)) }
         val items = itemsFor(q) ?: return
+        val takesOver = (from == s.index && to > s.index) || (from > s.index && to <= s.index)
+        if (takesOver) {
+            val newIndex = if (from == s.index) s.index else to
+            queue.value = q
+            engine.setQueue(items, newIndex, startPositionMs = 0, playWhenReady = s.playing)
+            _userActions.tryEmit(Unit)
+            return
+        }
         val index = when {
+            from == s.index -> to
             from < s.index && to >= s.index -> s.index - 1
-            from > s.index && to <= s.index -> s.index + 1
             else -> s.index
         }
         queue.value = q

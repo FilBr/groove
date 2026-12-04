@@ -4,6 +4,7 @@ import GrooveCore
 /// Plays the queue with AVPlayer; reports state back to the Kotlin core.
 public final class AVEngine: NSObject, AudioEngine {
     private let player = AVPlayer()
+    public var avPlayer: AVPlayer { player }
     private var items: [EngineItem] = []
     private var index: Int32 = -1
     private var repeatMode: Int32 = 0

@@ -812,18 +812,48 @@ struct QueueView: View {
                         Kicker(text: model.playingOn.map { "Playing on \($0)" } ?? "Now playing")
                             .foregroundStyle(model.palette.accentColor)
                         HStack(spacing: 12) {
-                            CoverView(coverArt: song.coverArt, size: 300, corner: 4, serverId: model.serverId(of: song.id)).frame(width: 64)
+                            CoverView(coverArt: song.coverArt, size: 300, corner: 6, serverId: model.serverId(of: song.id)).frame(width: 60, height: 60)
                                 .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(song.title).font(.display(17))
                                 Text(song.artist ?? "").font(.system(size: 12)).foregroundStyle(.secondary)
                             }
                             .lineLimit(2)
+                            Spacer(minLength: 4)
+                            Image(systemName: "line.3.horizontal")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.5))
                         }
+                        .padding(8)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.06)))
+                        .overlay(alignment: .top) {
+                            if dropTarget == index { Capsule().fill(.tint).frame(height: 2).offset(y: -1) }
+                        }
+                        .contentShape(Rectangle())
+                        .draggable("groove-queue:\(index)") {
+                            Text(song.title).font(.system(size: 13)).padding(8).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        .dropDestination(for: String.self) { items, _ in
+                            dropTarget = nil
+                            guard let from = items.first.flatMap({ $0.hasPrefix("groove-queue:") ? Int($0.dropFirst(13)) : nil }), from != index else { return false }
+                            model.moveInQueue(from: from, to: from < index ? index - 1 : index)
+                            return true
+                        } isTargeted: { on in
+                            if on { dropTarget = index } else if dropTarget == index { dropTarget = nil }
+                        }
+                        .help("Drag to move in queue")
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Up Next").font(.display(22))
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Up Next").font(.display(22))
+                        Spacer()
+                        if queue.count > 1 {
+                            Text("Drag to reorder")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
                     TitleRule(width: 32)
                 }
                 let upcoming = queue.indices.filter { $0 > index }
@@ -834,6 +864,22 @@ struct QueueView: View {
                         ForEach(upcoming, id: \.self) { i in
                             QueueRow(song: queue[i], number: i - index, index: i, first: index + 1, last: queue.count - 1, target: $dropTarget, compact: compact) { model.skip(to: i) }
                         }
+                        // Bottom drop target so any row (including Now Playing) can be dropped at the end of Up Next.
+                        Color.clear
+                            .frame(height: 28)
+                            .overlay(alignment: .top) {
+                                if dropTarget == queue.count { Capsule().fill(.tint).frame(height: 2) }
+                            }
+                            .contentShape(Rectangle())
+                            .dropDestination(for: String.self) { items, _ in
+                                dropTarget = nil
+                                guard let from = items.first.flatMap({ $0.hasPrefix("groove-queue:") ? Int($0.dropFirst(13)) : nil }),
+                                      from != queue.count - 1 else { return false }
+                                model.moveInQueue(from: from, to: queue.count - 1)
+                                return true
+                            } isTargeted: { on in
+                                if on { dropTarget = queue.count } else if dropTarget == queue.count { dropTarget = nil }
+                            }
                     }
                 }
             }
@@ -868,7 +914,14 @@ private struct QueueRow: View {
                 Text(song.artist ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
             }
             .lineLimit(1)
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(hover ? 0.85 : 0.42))
+                .padding(.trailing, 4)
+                .onHover { inside in
+                    if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
+                }
         }
         .padding(.vertical, compact ? 3 : 6)
         .padding(.horizontal, 4)

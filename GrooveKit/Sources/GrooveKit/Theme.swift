@@ -65,12 +65,21 @@ public struct GlassCard: ViewModifier {
     public init(radius: CGFloat = 22) { self.radius = radius }
 
     public func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content.background {
-            RoundedRectangle(cornerRadius: radius)
+            #if os(iOS)
+            shape
                 .fill(.ultraThinMaterial)
-                .overlay(RoundedRectangle(cornerRadius: radius).fill(.black.opacity(0.22)))
-                .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(.white.opacity(0.12)))
+                .overlay(shape.fill(.black.opacity(0.22)))
+                .overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.75))
+                .clipShape(shape)
+            #else
+            shape
+                .fill(.ultraThinMaterial)
+                .overlay(shape.fill(.black.opacity(0.22)))
+                .overlay(shape.strokeBorder(.white.opacity(0.12)))
                 .shadow(color: .black.opacity(0.3), radius: 30, y: 14)
+            #endif
         }
     }
 }
@@ -475,40 +484,152 @@ public final class EqualizerView: NSView {
     }
 }
 #elseif os(iOS)
-private struct AmbientMeshView: View {
+private struct AmbientMeshView: UIViewRepresentable {
     let palette: Palette
     var still = false
-    @State private var drift = false
 
-    var body: some View {
-        MeshGradient(
+    func makeUIView(context: Context) -> AmbientUIView {
+        let view = AmbientUIView()
+        view.show(palette, animated: false)
+        view.still = still
+        return view
+    }
+
+    func updateUIView(_ view: AmbientUIView, context: Context) {
+        view.show(palette, animated: true)
+        view.still = still
+    }
+}
+
+/// Pre-rendered Core Animation mesh backdrop for iOS/iPadOS (matches macOS AmbientView, zero SwiftUI repeatForever).
+public final class AmbientUIView: UIView {
+    private var current: Palette?
+    public var still = false { didSet { if still != oldValue { movers.forEach(freeze) } } }
+    private var movers: [CALayer] { (layer.sublayers ?? []).compactMap { $0.sublayers?.first } }
+
+    private static let phases: [[Float]] = [[1, -1, 1, 1, -1, -1], [-1, 1, -1, -1, 1, 1], [1, 1, -1, 1, 1, -1]]
+
+    public override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = UIColor(red: 0.08, green: 0.08, blue: 0.10, alpha: 1)
+        layer.masksToBounds = true
+    }
+
+    public required init?(coder: NSCoder) { fatalError() }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for group in layer.sublayers ?? [] {
+            group.frame = bounds
+            for mover in group.sublayers ?? [] {
+                mover.bounds = bounds
+                mover.position = CGPoint(x: bounds.midX, y: bounds.midY)
+                for frame in mover.sublayers ?? [] { frame.frame = bounds }
+            }
+        }
+        CATransaction.commit()
+    }
+
+    private func freeze(_ mover: CALayer) {
+        if still {
+            guard mover.speed != 0 else { return }
+            let t = mover.convertTime(CACurrentMediaTime(), from: nil)
+            mover.speed = 0
+            mover.timeOffset = t
+        } else {
+            guard mover.speed == 0 else { return }
+            let paused = mover.timeOffset
+            mover.speed = 1
+            mover.timeOffset = 0
+            mover.beginTime = 0
+            mover.beginTime = mover.convertTime(CACurrentMediaTime(), from: nil) - paused
+        }
+    }
+
+    public func show(_ palette: Palette, animated: Bool) {
+        guard palette != current else { return }
+        current = palette
+        let colors = palette.meshColors
+        let group = CALayer()
+        group.frame = bounds
+        let mover = CALayer()
+        mover.bounds = bounds
+        mover.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        group.addSublayer(mover)
+        for (i, phase) in Self.phases.enumerated() {
+            let frame = CALayer()
+            frame.contents = Self.render(colors, phase)
+            frame.contentsGravity = .resize
+            frame.frame = bounds
+            if i > 0 {
+                frame.opacity = 0
+                frame.add(Self.fade(duration: i == 1 ? 13 : 19), forKey: "fade")
+            }
+            mover.addSublayer(frame)
+        }
+        mover.add(Self.drift(), forKey: "drift")
+        if still { freeze(mover) }
+
+        let old = layer.sublayers ?? []
+        layer.addSublayer(group)
+        guard animated, !old.isEmpty else {
+            old.forEach { $0.removeFromSuperlayer() }
+            return
+        }
+        let fadeIn = CABasicAnimation(keyPath: "opacity")
+        fadeIn.fromValue = 0
+        fadeIn.toValue = 1
+        fadeIn.duration = 1.2
+        fadeIn.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        group.add(fadeIn, forKey: "in")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { old.forEach { $0.removeFromSuperlayer() } }
+    }
+
+    private static func fade(duration: CFTimeInterval) -> CAAnimation {
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = 0
+        a.toValue = 1
+        a.duration = duration
+        a.autoreverses = true
+        a.repeatCount = .infinity
+        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        a.isRemovedOnCompletion = false
+        a.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12)
+        return a
+    }
+
+    private static func drift() -> CAAnimation {
+        func t(_ scale: CGFloat, _ x: CGFloat, _ y: CGFloat) -> NSValue {
+            NSValue(caTransform3D: CATransform3DScale(CATransform3DMakeTranslation(x, y, 0), scale, scale, 1))
+        }
+        let a = CAKeyframeAnimation(keyPath: "transform")
+        a.values = [t(1.12, 0, 0), t(1.2, 22, -16), t(1.15, -20, 14), t(1.12, 0, 0)]
+        a.duration = 47
+        a.calculationMode = .cubic
+        a.repeatCount = .infinity
+        a.isRemovedOnCompletion = false
+        a.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12)
+        return a
+    }
+
+    @MainActor private static func render(_ colors: [Color], _ s: [Float]) -> CGImage? {
+        let mesh = MeshGradient(
             width: 3, height: 3,
-            points: drift && !still ? [
-                [0, 0], [0.35, 0], [1, 0],
-                [0, 0.7], [0.35, 0.3], [1, 0.7],
-                [0, 1], [0.65, 1], [1, 1],
-            ] : [
-                [0, 0], [0.65, 0], [1, 0],
-                [0, 0.3], [0.65, 0.65], [1, 0.3],
-                [0, 1], [0.35, 1], [1, 1],
+            points: [
+                [0, 0], [0.5 + 0.15 * s[0], 0], [1, 0],
+                [0, 0.5 + 0.2 * s[1]], [0.5 + 0.2 * s[2], 0.45 + 0.2 * s[3]], [1, 0.5 + 0.2 * s[4]],
+                [0, 1], [0.5 + 0.15 * s[5], 1], [1, 1],
             ],
-            colors: palette.meshColors
+            colors: colors
         )
-        .overlay(Color.black.opacity(0.18))
-        .animation(.easeInOut(duration: 1.0), value: palette)
-        .onAppear {
-            guard !still else { return }
-            withAnimation(.easeInOut(duration: 16).repeatForever(autoreverses: true)) {
-                drift = true
-            }
-        }
-        .onChange(of: still) { _, isStill in
-            if isStill {
-                withAnimation(.easeOut(duration: 0.4)) { drift = false }
-            } else {
-                withAnimation(.easeInOut(duration: 16).repeatForever(autoreverses: true)) { drift = true }
-            }
-        }
+        .overlay(Color.black.opacity(0.16))
+        .frame(width: 320, height: 200)
+        let renderer = ImageRenderer(content: mesh)
+        renderer.scale = 1
+        return renderer.cgImage
     }
 }
 

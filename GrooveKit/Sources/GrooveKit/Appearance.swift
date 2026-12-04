@@ -245,8 +245,9 @@ public final class Appearance: @unchecked Sendable {
 
     private init() {
         read()
-        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.read()
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { [weak self] _ in
+            // Dispatch asynchronously so off-main UserDefaults writes never block on the main thread.
+            DispatchQueue.main.async { self?.read() }
         }
     }
 

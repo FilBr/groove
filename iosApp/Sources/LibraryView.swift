@@ -24,31 +24,43 @@ struct IOSLibraryView: View {
 
     private var gridColumns: [GridItem] {
         let layout = Appearance.shared.libraryLayout(for: section)
-        let count: Int
-        switch (sizeClass == .regular, layout) {
-        case (true, .compact): count = 5
-        case (true, _): count = 4
-        case (false, .compact): count = 3
-        case (false, _): count = 2
+        if sizeClass == .regular {
+            let minWidth: CGFloat = layout == .compact ? 140 : 176
+            return [GridItem(.adaptive(minimum: minWidth, maximum: 230), spacing: 16)]
         }
+        let count = layout == .compact ? 3 : 2
         return Array(repeating: GridItem(.flexible(), spacing: 14), count: count)
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Picker("Section", selection: $section) {
-                    ForEach(LibrarySectionKind.allCases) { kind in
-                        Text(kind.title).tag(kind)
+                if sizeClass == .regular {
+                    HStack(spacing: 14) {
+                        Picker("Section", selection: $section) {
+                            ForEach(LibrarySectionKind.allCases) { kind in
+                                Text(kind.title).tag(kind)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 340)
+
+                        Spacer(minLength: 8)
+                        filterControls
                     }
+                } else {
+                    Picker("Section", selection: $section) {
+                        ForEach(LibrarySectionKind.allCases) { kind in
+                            Text(kind.title).tag(kind)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    filterRow
                 }
-                .pickerStyle(.segmented)
 
                 if model.enabledServers.count > 1 && !model.showDownloaded {
                     SourceFilterBar()
                 }
-
-                filterRow
 
                 switch section {
                 case .albums:
@@ -61,7 +73,7 @@ struct IOSLibraryView: View {
             }
             .padding(.horizontal, Metrics.pagePadding)
             .padding(.top, 8)
-            .padding(.bottom, 96)
+            .padding(.bottom, 20)
         }
         .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
         .navigationTitle("Library")
@@ -73,51 +85,55 @@ struct IOSLibraryView: View {
 
     private var filterRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                FilterChip(title: "Downloaded", selected: model.showDownloaded) {
-                    if !model.offline { model.downloadedOnly.toggle() }
-                }
-                .opacity(model.offline ? 0.7 : 1)
+            filterControls
+        }
+    }
 
-                if section == .albums && !model.showDownloaded {
-                    Menu {
-                        ForEach(GrooveKit.AlbumSort.allCases) { sort in
-                            Button {
-                                albumSortRaw = sort.rawValue
-                            } label: {
-                                if sort == currentSort {
-                                    Label(sort.title, systemImage: "checkmark")
-                                } else {
-                                    Text(sort.title)
-                                }
-                            }
-                        }
-                    } label: {
-                        Label(currentSort.title, systemImage: "arrow.up.arrow.down")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .frame(height: 32)
-                            .background(Capsule().fill(.white.opacity(0.1)))
-                    }
-                }
+    private var filterControls: some View {
+        HStack(spacing: 10) {
+            FilterChip(title: "Downloaded", selected: model.showDownloaded) {
+                if !model.offline { model.downloadedOnly.toggle() }
+            }
+            .opacity(model.offline ? 0.7 : 1)
 
+            if section == .albums && !model.showDownloaded {
                 Menu {
-                    ForEach(LibraryLayout.allCases) { layout in
+                    ForEach(GrooveKit.AlbumSort.allCases) { sort in
                         Button {
-                            Appearance.shared.setLibraryLayout(layout, for: section)
+                            albumSortRaw = sort.rawValue
                         } label: {
-                            Label(layout.title, systemImage: layout.symbol)
+                            if sort == currentSort {
+                                Label(sort.title, systemImage: "checkmark")
+                            } else {
+                                Text(sort.title)
+                            }
                         }
                     }
                 } label: {
-                    let layout = Appearance.shared.libraryLayout(for: section)
-                    Image(systemName: layout.symbol)
+                    Label(currentSort.title, systemImage: "arrow.up.arrow.down")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 34, height: 32)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
                         .background(Capsule().fill(.white.opacity(0.1)))
                 }
+            }
+
+            Menu {
+                ForEach(LibraryLayout.allCases) { layout in
+                    Button {
+                        Appearance.shared.setLibraryLayout(layout, for: section)
+                    } label: {
+                        Label(layout.title, systemImage: layout.symbol)
+                    }
+                }
+            } label: {
+                let layout = Appearance.shared.libraryLayout(for: section)
+                Image(systemName: layout.symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 32)
+                    .background(Capsule().fill(.white.opacity(0.1)))
             }
         }
     }

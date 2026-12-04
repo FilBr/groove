@@ -17,8 +17,46 @@ targets:
     sources:
       - path: Sources
       - path: Assets.xcassets
+      - path: Resources
+        buildPhase: resources
     info:
       path: Info.plist
+      properties:
+        CFBundleDisplayName: Groove
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: ""
+        UIBackgroundModes:
+          - audio
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        "UISupportedInterfaceOrientations~ipad":
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSCameraUsageDescription: Groove uses the camera to scan a pairing QR code from another Groove device.
+        NSLocalNetworkUsageDescription: Groove uses your local network to find speakers, reach your local music server, and sync settings with your other devices.
+        NSLocationWhenInUseUsageDescription: Groove optionally reads your current Wi-Fi network name to switch automatically to your home music server address.
+        NSBonjourServices:
+          - _groove._tcp
+          - _groove._udp
+        INIntentsSupported:
+          - INPlayMediaIntent
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).WindowSceneDelegate
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneConfigurationName: CarPlay Configuration
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
     entitlements:
       path: Groove.entitlements
     dependencies:

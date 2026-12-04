@@ -47,10 +47,13 @@ import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PhoneIphone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Repeat
@@ -59,6 +62,7 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material.icons.filled.TabletMac
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -273,19 +277,59 @@ private fun PlayerPages(song: Song, p: Palette, modifier: Modifier) {
     }
 }
 
-@Composable
-private fun PlayerTitle(song: Song, compact: Boolean = false) {
-    val app = LocalApp.current
-    Text(song.title, style = display(if (compact) 22.sp else 26.sp, FontWeight.Black), maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-    Text(
-        song.artist.orEmpty(),
-        Modifier.padding(top = 4.dp).tap(enabled = song.artistId != null || song.artists.isNotEmpty()) { app.openArtist(song, inLibrary = true) },
-        style = body(if (compact) 14.sp else 16.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
-    )
+internal fun audioQualityLabel(song: Song): String? {
+    val format = song.suffix?.uppercase()?.trim()?.takeIf { it.isNotEmpty() }
+    val depth = song.bitDepth?.takeIf { it > 0 }
+    val rate = song.samplingRate?.takeIf { it > 0 }
+    val bitrate = song.bitRate?.takeIf { it > 0 }
+    val parts = buildList {
+        if (format != null) add(format)
+        if (depth != null && rate != null) {
+            val khz = rate / 1000.0
+            val khzText = if (khz % 1.0 == 0.0) "${khz.toInt()}" else ((khz * 10).toInt() / 10.0).toString()
+            add("$depth-bit/${khzText}kHz")
+        } else if (bitrate != null) {
+            add("$bitrate kbps")
+        }
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
 @Composable
-private fun PlayerTransport(now: NowPlaying, p: Palette, modifier: Modifier = Modifier) {
+private fun PlayerTitle(song: Song, compact: Boolean = false) {
+    val app = LocalApp.current
+    val p = rememberNowPalette() ?: Palette.Fallback
+    val starred = app.isStarred(song)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(song.title, style = display(if (compact) 22.sp else 26.sp, FontWeight.Black), maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    song.artist.orEmpty(),
+                    Modifier.weight(1f, fill = false).tap(enabled = song.artistId != null || song.artists.isNotEmpty()) { app.openArtist(song, inLibrary = true) },
+                    style = body(if (compact) 14.sp else 16.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                audioQualityLabel(song)?.let { quality ->
+                    Text(
+                        quality,
+                        Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.11f)).padding(horizontal = 7.dp, vertical = 2.dp),
+                        style = body(10.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.72f)),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Icon(
+            if (starred) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+            if (starred) "Remove favourite" else "Favourite",
+            Modifier.size(36.dp).clip(CircleShape).tap { app.toggleStar(song) }.padding(6.dp),
+            tint = if (starred) p.accent else Color.White.copy(alpha = 0.85f),
+        )
+    }
+}
+
+@Composable
+internal fun PlayerTransport(now: NowPlaying, p: Palette, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         ShuffleButton(now, p.accent)
@@ -329,7 +373,7 @@ private fun RepeatButton(now: NowPlaying, accent: Color) {
 }
 
 @Composable
-private fun SeekBar(now: NowPlaying, modifier: Modifier = Modifier, waveform: FloatArray? = null) {
+internal fun SeekBar(now: NowPlaying, modifier: Modifier = Modifier, waveform: FloatArray? = null) {
     val app = LocalApp.current
     val position = rememberPosition(now, 250)
     var drag by remember { mutableStateOf<Float?>(null) }
@@ -371,7 +415,7 @@ private fun SeekBar(now: NowPlaying, modifier: Modifier = Modifier, waveform: Fl
 
 /** The song's loudness for the waveform seek bar, once analysed; null while loading, when off or unavailable. */
 @Composable
-private fun rememberWaveform(song: Song): FloatArray? {
+internal fun rememberWaveform(song: Song): FloatArray? {
     val app = LocalApp.current
     val source = app.waveform
     val on = app.waveformSeekBar
@@ -546,7 +590,7 @@ fun QueuePane(modifier: Modifier = Modifier) {
     Column(modifier) {
         SectionHeader("Up next", size = 22.sp, trailing = { Text(plural(now.queue.size - now.index - 1, "song"), style = body(12.sp, color = Ink.secondary)) })
         // Queue positions in the order shown; dragging reorders this, letting go applies the move.
-        var order by remember(now.queue) { mutableStateOf(now.queue.indices.toList()) }
+        var order by remember(now.queue, now.index) { mutableStateOf(now.queue.indices.toList()) }
         var dragged by remember { mutableStateOf<Int?>(null) }
         var offset by remember { mutableFloatStateOf(0f) }
         var rowHeight by remember { mutableIntStateOf(1) }
@@ -554,7 +598,7 @@ fun QueuePane(modifier: Modifier = Modifier) {
         LazyColumn(Modifier.padding(top = 10.dp).weight(1f), state = list) {
             itemsIndexed(order, key = { _, qi -> "$qi-${now.queue[qi].id}" }) { _, qi ->
                 val song = now.queue[qi]
-                val upcoming = qi > now.index
+                val reorderable = qi >= now.index
                 val active = dragged == qi
                 Box(
                     Modifier
@@ -567,7 +611,7 @@ fun QueuePane(modifier: Modifier = Modifier) {
                         song, qi, RowStyle.Artwork, p.accent, { app.core.skipTo(qi) },
                         swipeRight = null,
                         swipeLeft = if (qi == now.index) null else SwipeAction("Remove from queue", Icons.Default.RemoveCircleOutline, Color(0xFFB3261E)) { app.core.removeFromQueue(qi) },
-                        trailing = if (!upcoming) null else ({
+                        trailing = if (!reorderable) null else ({
                             Icon(
                                 Icons.Default.DragHandle, "Drag to reorder",
                                 Modifier.size(40.dp).pointerInput(qi) {
@@ -584,11 +628,11 @@ fun QueuePane(modifier: Modifier = Modifier) {
                                         change.consume()
                                         offset += amount.y
                                         val at = order.indexOf(qi)
-                                        // Swaps with a neighbour once dragged past half of it; never above the playing song.
+                                        // Swaps with a neighbour once dragged past half of it.
                                         if (offset > rowHeight / 2f && at < order.lastIndex) {
                                             order = order.toMutableList().apply { add(at + 1, removeAt(at)) }
                                             offset -= rowHeight
-                                        } else if (offset < -rowHeight / 2f && at - 1 > now.index) {
+                                        } else if (offset < -rowHeight / 2f && at > 0) {
                                             order = order.toMutableList().apply { add(at - 1, removeAt(at)) }
                                             offset += rowHeight
                                         }
@@ -668,15 +712,29 @@ fun DeviceList(onDismiss: () -> Unit) {
         devices.sortedByDescending { it.id == app.core.deviceId }.forEach { d ->
             val self = d.id == app.core.deviceId
             val isActive = casting == null && (d.id == active || (active == null && self))
-            val kind = when (d.platform) { "android" -> "Android"; "macos" -> "Mac"; "windows" -> "Windows"; "linux" -> "Linux"; else -> "Computer" }
+            val kind = when (d.platform) {
+                "android" -> "Android"
+                "ios" -> "iPhone"
+                "ipados" -> "iPad"
+                "macos" -> "Mac"
+                "windows" -> "Windows"
+                "linux" -> "Linux"
+                else -> "Computer"
+            }
             val status = when {
                 self && isActive && localPlaying -> "Playing"
                 self -> d.name
                 isActive -> "Playing · " + (app.core.nowPlaying.value.remote?.state?.speaker?.let { "on $it" } ?: kind)
                 else -> kind
             }
+            val icon = when (d.platform) {
+                "android" -> Icons.Default.PhoneAndroid
+                "ios" -> Icons.Default.PhoneIphone
+                "ipados" -> Icons.Default.TabletMac
+                else -> Icons.Default.Computer
+            }
             DeviceRow(
-                if (d.platform == "android") Icons.Default.PhoneAndroid else Icons.Default.Computer,
+                icon,
                 if (self) "This device" else d.name, status, isActive, playing = isActive && (!self || localPlaying),
             ) { onDismiss(); app.core.playOn(d.id) }
         }

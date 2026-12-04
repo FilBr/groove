@@ -156,28 +156,13 @@ struct MainView: View {
                     .transition(.opacity.combined(with: .offset(y: -6)).animation(.easeOut(duration: 0.15)))
                     .zIndex(2)
                 }
-
-                if showLyrics {
-                    LyricsCardBackground()
-                        .matchedGeometryEffect(id: "lyrics", in: lyricsSpace)
-                        .padding(.top, 8)
-                        .transition(.opacity.animation(.easeOut(duration: 0.2)))
-                    LyricsView(close: { setLyrics(false) })
-                        .clipShape(RoundedRectangle(cornerRadius: 22))
-                        .padding(.top, 8)
-                        .transition(.asymmetric(
-                            insertion: .opacity.animation(.easeOut(duration: 0.35).delay(0.18)),
-                            removal: .opacity.animation(.easeIn(duration: 0.12))
-                        ))
-                        .zIndex(1)
-                }
             }
 
-            if queueSpace { Color.clear.frame(width: 320) }
+            if queueSpace && !showLyrics { Color.clear.frame(width: 320) }
         }
         .padding(.horizontal, 8)
         .overlay(alignment: .trailing) {
-            if showQueue {
+            if showQueue && !showLyrics {
                 QueueView().environment(\.router, router)
                     .frame(width: 320)
                     .glassCard()
@@ -187,9 +172,11 @@ struct MainView: View {
             }
         }
         .overlay(alignment: .topLeading) {
-            CircleIconButton(icon: "sidebar.left", help: compactSidebar ? "Expand Sidebar" : "Collapse Sidebar", size: 26, action: toggleSidebar)
-                .padding(.leading, Self.toggleX)
-                .padding(.top, 14)
+            if !showLyrics {
+                CircleIconButton(icon: "sidebar.left", help: compactSidebar ? "Expand Sidebar" : "Collapse Sidebar", size: 26, action: toggleSidebar)
+                    .padding(.leading, Self.toggleX)
+                    .padding(.top, 14)
+            }
         }
         .ignoresSafeArea(.container, edges: .top)
         .task(id: showQueue) {
@@ -198,15 +185,31 @@ struct MainView: View {
             if !Task.isCancelled { queueSpace = showQueue }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            PlayerBar(
-                showQueue: $showQueue,
-                showLyrics: Binding(get: { showLyrics }, set: { setLyrics($0) }),
-                lyricsSpace: lyricsSpace,
-                openAlbum: { song in song.albumId.map { open(.album($0)) } },
-                openArtist: openArtist,
-                openArtistId: { open(.artist($0)) }
-            )
-            .padding(8)
+            if !showLyrics {
+                PlayerBar(
+                    showQueue: $showQueue,
+                    showLyrics: Binding(get: { showLyrics }, set: { setLyrics($0) }),
+                    lyricsSpace: lyricsSpace,
+                    openAlbum: { song in song.albumId.map { open(.album($0)) } },
+                    openArtist: openArtist,
+                    openArtistId: { open(.artist($0)) }
+                )
+                .padding(8)
+            }
+        }
+        .overlay {
+            if showLyrics {
+                LyricsView(
+                    showQueue: $showQueue,
+                    openAlbum: { song in song.albumId.map { open(.album($0)) } },
+                    openArtist: openArtist,
+                    openArtistId: { open(.artist($0)) },
+                    close: { setLyrics(false) }
+                )
+                .environment(\.router, router)
+                .transition(.opacity.animation(.easeInOut(duration: 0.22)))
+                .zIndex(10)
+            }
         }
         .overlay(alignment: .bottom) { ToastView().padding(.bottom, 120) }
         .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())

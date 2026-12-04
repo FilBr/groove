@@ -3,6 +3,7 @@ import SwiftUI
 
 struct IOSAlbumDetailView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let client: SubsonicClient
     let id: String
     @State private var detail: AlbumDetail?
@@ -38,7 +39,7 @@ struct IOSAlbumDetailView: View {
                     Text(formatTotal(visibleSongs))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .padding(.bottom, 84)
+                        .padding(.bottom, 20)
                 }
             } else if loading {
                 ProgressView()
@@ -61,53 +62,69 @@ struct IOSAlbumDetailView: View {
     private func albumHeader(_ album: AlbumDetail) -> some View {
         let saved = model.downloads.isSaved(id: album.id)
         let progress = model.downloads.progress[album.id]
-        VStack(spacing: 14) {
-            CoverView(coverArt: album.coverArt, size: 600, corner: 16, serverId: model.serverId(of: album.id))
-                .frame(width: 220, height: 220)
-                .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
-
-            VStack(spacing: 4) {
-                Text(album.name)
-                    .font(.display(24))
-                    .multilineTextAlignment(.center)
-                if let artist = album.artist {
-                    if let artistId = album.artistId {
-                        NavigationLink(value: IOSRoute.artist(artistId)) {
-                            Text(artist).font(.subheadline.weight(.medium)).foregroundStyle(model.palette.accentColor)
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        Text(artist).font(.subheadline).foregroundStyle(.secondary)
+        let isRegular = sizeClass == .regular
+        let art = CoverView(coverArt: album.coverArt, size: 600, corner: 16, serverId: model.serverId(of: album.id))
+            .frame(width: isRegular ? 220 : 210, height: isRegular ? 220 : 210)
+            .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+        let meta = VStack(alignment: isRegular ? .leading : .center, spacing: 6) {
+            Text(album.name)
+                .font(.display(isRegular ? 32 : 24))
+                .multilineTextAlignment(isRegular ? .leading : .center)
+            if let artist = album.artist {
+                if let artistId = album.artistId {
+                    NavigationLink(value: IOSRoute.artist(artistId)) {
+                        Text(artist).font(.subheadline.weight(.medium)).foregroundStyle(model.palette.accentColor)
                     }
-                }
-                if let year = album.year?.int32Value, year > 0 {
-                    Text("\(year)").font(.caption).foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
+                } else {
+                    Text(artist).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
-
-            HStack(spacing: 12) {
-                AccentButton(title: "Play", icon: "play.fill") {
-                    model.play(album.song)
-                }
-                OutlineButton(title: "Shuffle", icon: "shuffle") {
-                    model.play(album.song, shuffle: true)
-                }
-                Button {
-                    if saved {
-                        model.core.downloads.remove(collectionId: album.id)
-                    } else {
-                        model.core.downloads.saveAlbum(album: album)
-                    }
-                } label: {
-                    Image(systemName: progress != nil ? "arrow.down.circle.dotted" : saved ? "checkmark.circle.fill" : "arrow.down.circle")
-                        .font(.title2)
-                        .foregroundStyle(saved ? model.palette.accentColor : .white)
-                        .frame(width: 38, height: 38)
-                }
-                .buttonStyle(.plain)
+            if let year = album.year?.int32Value, year > 0 {
+                Text("\(year)").font(.caption).foregroundStyle(.secondary)
             }
         }
-        .frame(maxWidth: .infinity)
+        let actions = HStack(spacing: 12) {
+            AccentButton(title: "Play", icon: "play.fill") {
+                model.play(album.song)
+            }
+            OutlineButton(title: "Shuffle", icon: "shuffle") {
+                model.play(album.song, shuffle: true)
+            }
+            Button {
+                if saved {
+                    model.core.downloads.remove(collectionId: album.id)
+                } else {
+                    model.core.downloads.saveAlbum(album: album)
+                }
+            } label: {
+                Image(systemName: progress != nil ? "arrow.down.circle.dotted" : saved ? "checkmark.circle.fill" : "arrow.down.circle")
+                    .font(.title2)
+                    .foregroundStyle(saved ? model.palette.accentColor : .white)
+                    .frame(width: 38, height: 38)
+            }
+            .buttonStyle(.plain)
+        }
+
+        if isRegular {
+            HStack(alignment: .bottom, spacing: 26) {
+                art
+                VStack(alignment: .leading, spacing: 16) {
+                    meta
+                    actions
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+        } else {
+            VStack(spacing: 14) {
+                art
+                meta
+                actions
+            }
+            .frame(maxWidth: .infinity)
+        }
     }
 
     private func load() async {
@@ -124,6 +141,7 @@ struct IOSAlbumDetailView: View {
 
 struct IOSPlaylistDetailView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let client: SubsonicClient
     let id: String
     @State private var detail: PlaylistDetail?
@@ -134,29 +152,47 @@ struct IOSPlaylistDetailView: View {
             if let playlist = detail {
                 Section {
                     let saved = model.downloads.isSaved(id: playlist.id)
-                    VStack(spacing: 14) {
-                        CoverView(coverArt: playlist.coverArt, size: 500, corner: 16, serverId: model.serverId(of: playlist.id))
-                            .frame(width: 200, height: 200)
-                        Text(playlist.name).font(.display(24)).multilineTextAlignment(.center)
-                        Text(formatTotal(playlist.entry)).font(.caption).foregroundStyle(.secondary)
-                        HStack(spacing: 12) {
-                            AccentButton(title: "Play", icon: "play.fill") { model.play(playlist.entry) }
-                            OutlineButton(title: "Shuffle", icon: "shuffle") { model.play(playlist.entry, shuffle: true) }
-                            Button {
-                                if saved {
-                                    model.core.downloads.remove(collectionId: playlist.id)
-                                } else {
-                                    model.core.downloads.savePlaylist(playlist: playlist)
-                                }
-                            } label: {
-                                Image(systemName: saved ? "checkmark.circle.fill" : "arrow.down.circle")
-                                    .font(.title2)
-                                    .foregroundStyle(saved ? model.palette.accentColor : .white)
+                    let isRegular = sizeClass == .regular
+                    let art = CoverView(coverArt: playlist.coverArt, size: 500, corner: 16, serverId: model.serverId(of: playlist.id))
+                        .frame(width: isRegular ? 200 : 190, height: isRegular ? 200 : 190)
+                    let actions = HStack(spacing: 12) {
+                        AccentButton(title: "Play", icon: "play.fill") { model.play(playlist.entry) }
+                        OutlineButton(title: "Shuffle", icon: "shuffle") { model.play(playlist.entry, shuffle: true) }
+                        Button {
+                            if saved {
+                                model.core.downloads.remove(collectionId: playlist.id)
+                            } else {
+                                model.core.downloads.savePlaylist(playlist: playlist)
                             }
-                            .buttonStyle(.plain)
+                        } label: {
+                            Image(systemName: saved ? "checkmark.circle.fill" : "arrow.down.circle")
+                                .font(.title2)
+                                .foregroundStyle(saved ? model.palette.accentColor : .white)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Group {
+                        if isRegular {
+                            HStack(alignment: .bottom, spacing: 24) {
+                                art
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text(playlist.name).font(.display(32))
+                                    Text(formatTotal(playlist.entry)).font(.subheadline).foregroundStyle(.secondary)
+                                    actions.padding(.top, 4)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.vertical, 8)
+                        } else {
+                            VStack(spacing: 14) {
+                                art
+                                Text(playlist.name).font(.display(24)).multilineTextAlignment(.center)
+                                Text(formatTotal(playlist.entry)).font(.caption).foregroundStyle(.secondary)
+                                actions
+                            }
                         }
                     }
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: isRegular ? .leading : .center)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
@@ -171,7 +207,7 @@ struct IOSPlaylistDetailView: View {
                         Task { await load() }
                     }
                 } footer: {
-                    Color.clear.frame(height: 84)
+                    Color.clear.frame(height: 20)
                 }
             } else if loading {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 240).listRowBackground(Color.clear)
@@ -203,22 +239,43 @@ struct IOSArtistDetailView: View {
     @State private var loading = true
 
     var body: some View {
-        let cols = Array(repeating: GridItem(.flexible(), spacing: 14), count: sizeClass == .regular ? 4 : 2)
+        let isRegular = sizeClass == .regular
+        let cols: [GridItem] = isRegular
+            ? [GridItem(.adaptive(minimum: 168, maximum: 220), spacing: 18)]
+            : Array(repeating: GridItem(.flexible(), spacing: 14), count: 2)
         ScrollView {
             if let artist {
                 VStack(alignment: .leading, spacing: 24) {
-                    VStack(spacing: 12) {
-                        CoverView(coverArt: artist.coverArt, size: 400, corner: 90, serverId: model.serverId(of: artist.id))
-                            .frame(width: 150, height: 150)
-                        Text(artist.name).font(.display(28))
-                        if !topSongs.isEmpty {
-                            HStack(spacing: 12) {
-                                AccentButton(title: "Play", icon: "play.fill") { model.play(topSongs) }
-                                OutlineButton(title: "Shuffle", icon: "shuffle") { model.play(topSongs, shuffle: true) }
+                    if isRegular {
+                        HStack(alignment: .center, spacing: 24) {
+                            CoverView(coverArt: artist.coverArt, size: 400, corner: 90, serverId: model.serverId(of: artist.id))
+                                .frame(width: 160, height: 160)
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text(artist.name).font(.display(36))
+                                if !topSongs.isEmpty {
+                                    HStack(spacing: 12) {
+                                        AccentButton(title: "Play", icon: "play.fill") { model.play(topSongs) }
+                                        OutlineButton(title: "Shuffle", icon: "shuffle") { model.play(topSongs, shuffle: true) }
+                                    }
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.top, 8)
+                    } else {
+                        VStack(spacing: 12) {
+                            CoverView(coverArt: artist.coverArt, size: 400, corner: 90, serverId: model.serverId(of: artist.id))
+                                .frame(width: 150, height: 150)
+                            Text(artist.name).font(.display(28))
+                            if !topSongs.isEmpty {
+                                HStack(spacing: 12) {
+                                    AccentButton(title: "Play", icon: "play.fill") { model.play(topSongs) }
+                                    OutlineButton(title: "Shuffle", icon: "shuffle") { model.play(topSongs, shuffle: true) }
+                                }
                             }
                         }
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity)
 
                     if !topSongs.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
@@ -244,7 +301,7 @@ struct IOSArtistDetailView: View {
                     }
                 }
                 .padding(.horizontal, Metrics.pagePadding)
-                .padding(.bottom, 96)
+                .padding(.bottom, 20)
             } else if loading {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 240)
             } else {
@@ -295,7 +352,7 @@ struct IOSDiscoverView: View {
                 }
             }
             .padding(.horizontal, Metrics.pagePadding)
-            .padding(.bottom, 96)
+            .padding(.bottom, 20)
         }
         .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
         .navigationTitle("Discover")

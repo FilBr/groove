@@ -120,15 +120,20 @@ public final class DefaultsStore: NSObject, KeyValueStore {
 
     public func read(key: String) -> String? {
         guard SecretKeys.shared.isSecret(key: key) else { return defaults.string(forKey: key) }
-        lock.lock(); defer { lock.unlock() }
-        if let cached = secrets[key] { return cached }
-        var value = keychain.read(key)
-        if value == nil, let legacy = defaults.string(forKey: key) {
-            value = legacy
-            if keychain.write(key, legacy) { defaults.removeObject(forKey: key) }
-        }
-        secrets[key] = .some(value)
-        return value
+        var clearLegacy = false
+        let result: String? = {
+            lock.lock(); defer { lock.unlock() }
+            if let cached = secrets[key] { return cached }
+            var value = keychain.read(key)
+            if value == nil, let legacy = defaults.string(forKey: key) {
+                value = legacy
+                if keychain.write(key, legacy) { clearLegacy = true }
+            }
+            secrets[key] = .some(value)
+            return value
+        }()
+        if clearLegacy { defaults.removeObject(forKey: key) }
+        return result
     }
 
     public func write(key: String, value: String?) {
@@ -136,14 +141,23 @@ public final class DefaultsStore: NSObject, KeyValueStore {
             if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
             return
         }
-        lock.lock(); defer { lock.unlock() }
+        var fallbackPlain: String?
+        var removePlain = false
+        lock.lock()
         if let value, !keychain.write(key, value) {
-            defaults.set(value, forKey: key)
+            fallbackPlain = value
         } else {
             if value == nil { keychain.delete(key) }
-            defaults.removeObject(forKey: key)
+            removePlain = true
         }
         secrets[key] = .some(value)
+        lock.unlock()
+        // Mutate UserDefaults outside lock so its change notifications can never deadlock with main-thread reads.
+        if let fallbackPlain {
+            defaults.set(fallbackPlain, forKey: key)
+        } else if removePlain {
+            defaults.removeObject(forKey: key)
+        }
     }
 }
 

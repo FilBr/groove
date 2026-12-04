@@ -5,7 +5,11 @@ import SwiftUI
 struct NowPlayingSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @AppStorage(UIKey.waveformSeekBar) private var waveformSeekBar = true
+    @AppStorage(UIKey.lyricsPreview) private var lyricsPreview = true
+
+    var onNavigate: ((IOSRoute) -> Void)? = nil
 
     enum Panel: String, CaseIterable {
         case artwork = "Playing"
@@ -14,52 +18,415 @@ struct NowPlayingSheet: View {
     }
 
     @State private var panel: Panel = .artwork
+    @State private var showQueueDrawer = false
+    @State private var showLandscapeLyrics = true
+    @State private var showFullLyrics = false
     @State private var scrubbing = false
     @State private var scrubMs: Double = 0
+    @State private var showRemaining = true
     @State private var showDevices = false
+    @State private var shareURL: URL?
 
     var body: some View {
         ZStack {
             AmbientBackground(palette: model.palette, still: !model.now.playing)
                 .ignoresSafeArea()
 
-            VStack(spacing: 18) {
-                topBar
+            GeometryReader { geo in
+                let isRegular = sizeClass == .regular
+                let isLandscape = geo.size.width > geo.size.height
 
-                Picker("View", selection: $panel) {
-                    ForEach(Panel.allCases, id: \.self) { p in
-                        Text(p.rawValue).tag(p)
+                VStack(spacing: isRegular ? 16 : 14) {
+                    topBar
+
+                    if isRegular {
+                        HStack(spacing: showQueueDrawer && isLandscape ? 22 : 28) {
+                            if let song = model.current {
+                                if isLandscape {
+                                    iPadLandscapeStage(song: song, size: geo.size)
+                                } else {
+                                    iPadPortraitStage(song: song, size: geo.size)
+                                }
+                            } else {
+                                ContentUnavailableView("Nothing Playing", systemImage: "music.note")
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+
+                            if showQueueDrawer {
+                                queueDrawer(width: isLandscape ? min(300, geo.size.width * 0.27) : 340)
+                            }
+                        }
+                        .padding(.horizontal, isLandscape ? (showQueueDrawer ? 28 : 40) : 32)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .animation(.snappy, value: showQueueDrawer)
+                        .animation(.snappy, value: showLandscapeLyrics)
+
+                        // Anchored bottom-right so Up Next sits directly under the right-hand queue drawer and never jumps.
+                        HStack(spacing: 18) {
+                            Spacer()
+                            let lyricsActive = isLandscape ? showLandscapeLyrics : showFullLyrics
+                            Button {
+                                if isLandscape {
+                                    withAnimation(.snappy) { showLandscapeLyrics.toggle() }
+                                } else {
+                                    showFullLyrics = true
+                                }
+                            } label: {
+                                Image(systemName: "quote.bubble")
+                                    .font(.title3)
+                                    .foregroundStyle(lyricsActive ? model.palette.accentColor : .white.opacity(0.85))
+                                    .frame(width: 38, height: 38)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Lyrics")
+
+                            Button {
+                                withAnimation(.snappy) { showQueueDrawer.toggle() }
+                            } label: {
+                                Image(systemName: "list.bullet")
+                                    .font(.title3)
+                                    .foregroundStyle(showQueueDrawer ? model.palette.accentColor : .white.opacity(0.85))
+                                    .frame(width: 38, height: 38)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Up Next")
+                        }
+                        .padding(.horizontal, 28)
+                    } else {
+                        Picker("View", selection: $panel) {
+                            ForEach(Panel.allCases, id: \.self) { p in
+                                Text(p.rawValue).tag(p)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal, 24)
+
+                        Group {
+                            switch panel {
+                            case .artwork:
+                                if let song = model.current {
+                                    phoneArtworkStage(song: song, size: geo.size)
+                                } else {
+                                    ContentUnavailableView("Nothing Playing", systemImage: "music.note")
+                                }
+                            case .lyrics:
+                                SyncedLyricsView(centered: true)
+                                    .padding(.horizontal, 12)
+                                    .background(Color(red: 0.07, green: 0.07, blue: 0.09).opacity(0.86), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                    .padding(.horizontal, 16)
+                            case .queue:
+                                QueueListView()
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        if let song = model.current {
+                            transportControls(song: song, isRegular: false)
+                        }
                     }
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 24)
-
-                Group {
-                    switch panel {
-                    case .artwork:
-                        artworkView
-                    case .lyrics:
-                        SyncedLyricsView()
-                            .padding(.horizontal, 12)
-                    case .queue:
-                        QueueListView()
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if let song = model.current {
-                    transportControls(song: song)
-                }
+                .padding(.top, 10)
+                .padding(.bottom, isRegular ? 28 : 20)
             }
-            .padding(.top, 12)
-            .padding(.bottom, 24)
+        }
+        .fullScreenCover(isPresented: $showFullLyrics) {
+            IOSLyricsView { showFullLyrics = false }
+                .environment(model)
+                .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showDevices) {
             DevicesSpeakersSheet()
                 .environment(model)
                 .preferredColorScheme(.dark)
-                .presentationDetents([.medium, .large])
+                .presentationSizing(.fitted)
         }
+        .sheet(item: Binding(
+            get: { shareURL.map(ShareItem.init) },
+            set: { if $0 == nil { shareURL = nil } }
+        )) { item in
+            ActivityShareSheet(url: item.url)
+        }
+    }
+
+    private func queueDrawer(width: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Up Next")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    withAnimation(.snappy) { showQueueDrawer = false }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+
+            Divider().overlay(.white.opacity(0.12))
+
+            QueueListView()
+        }
+        .frame(width: width)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color(red: 0.09, green: 0.09, blue: 0.11).opacity(0.95))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.75))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .transition(.move(edge: .trailing).combined(with: .opacity))
+    }
+
+    @ViewBuilder
+    private func iPadLandscapeStage(song: Song, size: CGSize) -> some View {
+        let hasLyrics = model.lyricsLoading || (model.lyrics?.lines.isEmpty == false)
+        let showingLyrics = showLandscapeLyrics && hasLyrics
+        let threeColumns = showingLyrics && showQueueDrawer
+
+        if showingLyrics {
+            let playerWidth: CGFloat = threeColumns ? min(340, max(290, size.width * 0.30)) : min(420, size.width * 0.39)
+            let coverSide: CGFloat = threeColumns
+                ? min(size.height * 0.34, playerWidth - 36, 250)
+                : min(size.height * 0.42, playerWidth - 24, 320)
+
+            HStack(alignment: .center, spacing: threeColumns ? 22 : 36) {
+                VStack(spacing: threeColumns ? 14 : 18) {
+                    Spacer(minLength: 4)
+                    swipeableCover(song: song, side: coverSide, corner: 18)
+                    Spacer(minLength: 4)
+                    trackHeader(song: song, titleSize: threeColumns ? 24 : 28)
+                    transportControls(
+                        song: song,
+                        isRegular: true,
+                        isLandscape: true,
+                        compact: threeColumns,
+                        horizontalPadding: 0
+                    )
+                }
+                .frame(width: playerWidth)
+                .frame(maxHeight: .infinity)
+
+                SyncedLyricsView(centered: true, compact: threeColumns)
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: .black, location: 0.09),
+                                .init(color: .black, location: 0.91),
+                                .init(color: .clear, location: 1),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            let maxSide = min(size.height * 0.66, showQueueDrawer ? 360 : 460)
+            HStack(alignment: .center, spacing: 44) {
+                swipeableCover(song: song, side: maxSide, corner: 22)
+
+                VStack(alignment: .leading, spacing: 20) {
+                    trackHeader(song: song, titleSize: 32)
+                    transportControls(song: song, isRegular: true, isLandscape: true, horizontalPadding: 0)
+                }
+                .frame(maxWidth: 440)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func iPadPortraitStage(song: Song, size: CGSize) -> some View {
+        let availableWidth = showQueueDrawer ? max(300, size.width - 420) : min(size.width - 96, 620)
+        let coverSide = min(availableWidth, size.height * 0.43, 460)
+        VStack(spacing: 22) {
+            Spacer(minLength: 8)
+            swipeableCover(song: song, side: coverSide, corner: 22)
+            Spacer(minLength: 8)
+            VStack(alignment: .leading, spacing: 18) {
+                trackHeader(song: song, titleSize: 32)
+                if lyricsPreview {
+                    lyricsPeekBlock(song: song)
+                }
+                transportControls(song: song, isRegular: true, isLandscape: false, horizontalPadding: 0)
+            }
+            .frame(maxWidth: max(coverSide, 560))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func phoneArtworkStage(song: Song, size: CGSize) -> some View {
+        let coverSide = min(size.width - 56, size.height * 0.40, 360)
+        VStack(spacing: 16) {
+            Spacer(minLength: 4)
+            swipeableCover(song: song, side: coverSide, corner: 18)
+            Spacer(minLength: 4)
+            VStack(alignment: .leading, spacing: 12) {
+                trackHeader(song: song, titleSize: 24)
+                if lyricsPreview {
+                    lyricsPeekBlock(song: song)
+                }
+            }
+            .padding(.horizontal, 28)
+        }
+    }
+
+    private func swipeableCover(song: Song, side: CGFloat, corner: CGFloat) -> some View {
+        CoverView(coverArt: song.coverArt, size: 900, corner: corner, serverId: model.serverId(of: song.id))
+            .frame(width: side, height: side)
+            .shadow(color: .black.opacity(0.45), radius: 32, y: 16)
+            .scaleEffect(model.now.playing ? 1 : 0.94)
+            .animation(.spring(response: 0.45, dampingFraction: 0.78), value: model.now.playing)
+            .gesture(
+                DragGesture(minimumDistance: 28)
+                    .onEnded { value in
+                        if abs(value.translation.width) > abs(value.translation.height) * 1.4 {
+                            if value.translation.width < -80 { model.next() }
+                            else if value.translation.width > 80 { model.previous() }
+                        } else if value.translation.height > 110 && abs(value.translation.width) < 80 {
+                            dismiss()
+                        }
+                    }
+            )
+    }
+
+    @ViewBuilder
+    private func trackHeader(song: Song, titleSize: CGFloat) -> some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(song.title)
+                    .font(.display(titleSize))
+                    .lineLimit(2)
+
+                HStack(spacing: 8) {
+                    artistLink(song)
+                    if let quality = audioQualityLabel(song) {
+                        Text(quality)
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.7))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(.white.opacity(0.11), in: Capsule())
+                    }
+                }
+            }
+            Spacer(minLength: 8)
+            Button { model.toggleStar(song) } label: {
+                Image(systemName: model.isStarred(song) ? "heart.fill" : "heart")
+                    .font(.title2)
+                    .foregroundStyle(model.isStarred(song) ? model.palette.accentColor : .white)
+                    .frame(width: 40, height: 40)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(model.isStarred(song) ? "Remove Favourite" : "Favourite")
+        }
+    }
+
+    @ViewBuilder
+    private func artistLink(_ song: Song) -> some View {
+        let credited = song.artists
+        if credited.count > 1, let onNavigate {
+            Menu {
+                ForEach(credited, id: \.id) { ref in
+                    Button(ref.name) { onNavigate(.artist(ref.id)) }
+                }
+            } label: {
+                Text(song.artist ?? "")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+            }
+        } else if let artistId = song.artistId ?? credited.first?.id, let onNavigate {
+            Button {
+                onNavigate(.artist(artistId))
+            } label: {
+                Text(song.artist ?? "")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+            }
+            .buttonStyle(.plain)
+        } else {
+            Text(song.artist ?? "")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.white.opacity(0.72))
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private func lyricsPeekBlock(song: Song) -> some View {
+        if let lyrics = model.lyrics {
+            let nonEmpty = lyrics.lines.filter { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }
+            if !nonEmpty.isEmpty {
+                let rawIdx = lyrics.synced ? model.lyricLine : 0
+                let currentText: String = {
+                    if lyrics.synced && rawIdx < 0 { return "♪" }
+                    let idx = max(0, min(rawIdx, lyrics.lines.count - 1))
+                    let text = lyrics.lines[idx].value.trimmingCharacters(in: .whitespaces)
+                    return text.isEmpty ? "♪" : text
+                }()
+                let nextText: String? = {
+                    let start = (lyrics.synced && rawIdx < 0) ? 0 : max(0, rawIdx) + 1
+                    guard start < lyrics.lines.count else { return nil }
+                    return lyrics.lines[start...].first { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }?.value
+                }()
+                let lineSize: CGFloat = sizeClass == .regular ? 21 : 19
+
+                Button {
+                    if sizeClass == .regular {
+                        showFullLyrics = true
+                    } else {
+                        panel = .lyrics
+                    }
+                } label: {
+                    // Matches Android LyricsPeek: centered equal-size display serif, white active + dimmed next.
+                    VStack(alignment: .center, spacing: 6) {
+                        Text(currentText)
+                            .font(.display(lineSize, weight: .bold))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                        if let nextText {
+                            Text(nextText)
+                                .font(.display(lineSize, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.45))
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 76, alignment: .center)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .animation(.easeInOut(duration: 0.25), value: rawIdx)
+            }
+        }
+    }
+
+    private func audioQualityLabel(_ song: Song) -> String? {
+        let format = song.suffix?.uppercased().trimmingCharacters(in: .whitespaces)
+        let depth = song.bitDepth?.intValue
+        let rate = song.samplingRate?.intValue
+        let bitrate = song.bitRate?.intValue
+        var parts: [String] = []
+        if let format, !format.isEmpty { parts.append(format) }
+        if let depth, depth > 0, let rate, rate > 0 {
+            let khz = Double(rate) / 1000.0
+            let khzText = khz.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(khz))" : String(format: "%.1f", khz)
+            parts.append("\(depth)-bit/\(khzText)kHz")
+        } else if let bitrate, bitrate > 0 {
+            parts.append("\(bitrate) kbps")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private var topBar: some View {
@@ -67,81 +434,109 @@ struct NowPlayingSheet: View {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.down")
                     .font(.title3.weight(.semibold))
-                    .frame(width: 36, height: 36)
+                    .frame(width: 40, height: 40)
             }
             .buttonStyle(.plain)
 
             Spacer()
 
             VStack(spacing: 2) {
-                Kicker(model.playingOn.map { "Playing on \($0)" } ?? "Now Playing", size: 9)
-                    .foregroundStyle(.secondary)
-                if let album = model.current?.album, !album.isEmpty {
-                    Text(album)
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
+                Kicker(model.playingOn.map { "Playing on \($0)" } ?? "Now Playing", size: 10)
+                    .foregroundStyle(model.playingOn != nil ? model.palette.accentColor : .secondary)
+                if let song = model.current, let album = song.album, !album.isEmpty {
+                    if let albumId = song.albumId, let onNavigate {
+                        Button {
+                            onNavigate(.album(albumId))
+                        } label: {
+                            Text(album)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Text(album)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                    }
                 }
             }
 
             Spacer()
 
-            Button {
-                model.findSpeakersIfStale()
-                showDevices = true
-            } label: {
-                Image(systemName: model.castTarget != nil ? "hifispeaker.fill" : "hifispeaker")
-                    .font(.title3)
-                    .foregroundStyle(model.castTarget != nil ? model.palette.accentColor : .primary)
-                    .frame(width: 36, height: 36)
+            if let song = model.current {
+                Menu {
+                    Menu("Rate Song") {
+                        ForEach(1...5, id: \.self) { stars in
+                            Button {
+                                model.setRating(song, stars)
+                            } label: {
+                                Label(String(repeating: "★", count: stars), systemImage: Int(song.userRating?.int32Value ?? 0) == stars ? "checkmark" : "star")
+                            }
+                        }
+                        if Int(song.userRating?.int32Value ?? 0) > 0 {
+                            Button("Clear Rating", role: .destructive) { model.setRating(song, 0) }
+                        }
+                    }
+                    if let albumId = song.albumId, let onNavigate {
+                        Button { onNavigate(.album(albumId)) } label: {
+                            Label("Go to Album", systemImage: "square.stack")
+                        }
+                    }
+                    if let artistId = song.artistId ?? song.artists.first?.id, let onNavigate {
+                        Button { onNavigate(.artist(artistId)) } label: {
+                            Label("Go to Artist", systemImage: "music.mic")
+                        }
+                    }
+                    Button {
+                        shareSong(song)
+                    } label: {
+                        Label("Share Song Link", systemImage: "square.and.arrow.up")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.title3)
+                        .frame(width: 40, height: 40)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("More Options")
+            } else {
+                Color.clear.frame(width: 40, height: 40)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Speakers & Devices")
         }
         .padding(.horizontal, 20)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 20)
+                .onEnded { value in
+                    if value.translation.height > 80 && abs(value.translation.width) < 80 {
+                        dismiss()
+                    }
+                }
+        )
     }
 
-    @ViewBuilder
-    private var artworkView: some View {
-        if let song = model.current {
-            VStack(spacing: 20) {
-                Spacer(minLength: 8)
-                CoverView(coverArt: song.coverArt, size: 800, corner: 20, serverId: model.serverId(of: song.id))
-                    .frame(maxWidth: 340, maxHeight: 340)
-                    .shadow(color: .black.opacity(0.45), radius: 28, y: 14)
-                    .scaleEffect(model.now.playing ? 1 : 0.94)
-                    .animation(.spring(response: 0.45, dampingFraction: 0.78), value: model.now.playing)
-                Spacer(minLength: 8)
-                HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(song.title)
-                            .font(.display(22))
-                            .lineLimit(1)
-                        Text(song.artist ?? "")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 12)
-                    Button { model.toggleStar(song) } label: {
-                        Image(systemName: model.isStarred(song) ? "heart.fill" : "heart")
-                            .font(.title2)
-                            .foregroundStyle(model.isStarred(song) ? model.palette.accentColor : .white)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 28)
+    private func shareSong(_ song: Song) {
+        Task {
+            if let links = try? await model.core.songLinks(title: song.title, artist: song.artist ?? "", isrc: song.isrc.first),
+               let link = URL(string: links.songLink ?? links.spotify) {
+                shareURL = link
             }
-        } else {
-            ContentUnavailableView("Nothing Playing", systemImage: "music.note")
         }
     }
 
     @ViewBuilder
-    private func transportControls(song: Song) -> some View {
+    private func transportControls(
+        song: Song,
+        isRegular: Bool,
+        isLandscape: Bool = false,
+        compact: Bool = false,
+        horizontalPadding: CGFloat = 28
+    ) -> some View {
         let duration = max(1, Double(model.now.durationMs))
         let shownMs = scrubbing ? scrubMs : Double(model.position)
 
-        VStack(spacing: 14) {
+        VStack(spacing: compact ? 12 : (isRegular ? 18 : 14)) {
             VStack(spacing: 6) {
                 if waveformSeekBar {
                     WaveformSeekView(
@@ -155,7 +550,7 @@ struct NowPlayingSheet: View {
                         scrubbing = false
                         model.seek(to: Int64(frac * duration))
                     }
-                    .frame(height: 36)
+                    .frame(height: compact ? 34 : (isRegular ? 44 : 36))
                 } else {
                     Slider(
                         value: Binding(
@@ -174,63 +569,115 @@ struct NowPlayingSheet: View {
                 HStack {
                     Text(formatTime(Int64(shownMs)))
                     Spacer()
-                    Text(formatTime(model.now.durationMs))
+                    Button {
+                        showRemaining.toggle()
+                    } label: {
+                        Text(showRemaining ? "-\(formatTime(max(0, model.now.durationMs - Int64(shownMs))))" : formatTime(model.now.durationMs))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .font(.caption2.monospacedDigit())
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, horizontalPadding)
 
-            HStack(spacing: 28) {
+            HStack(spacing: compact ? 18 : (isRegular ? 34 : 26)) {
                 Button { model.toggleShuffle() } label: {
                     Image(systemName: "shuffle")
-                        .font(.title3)
-                        .foregroundStyle(model.now.shuffle ? model.palette.accentColor : .secondary)
+                        .font(compact ? .body : .title3)
+                        .foregroundStyle(model.now.shuffle ? model.palette.accentColor : .white.opacity(0.65))
                 }
                 Button { model.previous() } label: {
-                    Image(systemName: "backward.fill").font(.title)
+                    Image(systemName: "backward.fill").font(compact ? .title3 : (isRegular ? .title : .title2))
                 }
                 Button { model.toggle() } label: {
                     Image(systemName: model.now.playing ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.system(size: 62))
+                        .font(.system(size: compact ? 58 : (isRegular ? 74 : 64)))
+                        .shadow(color: model.palette.accentColor.opacity(0.35), radius: 18, y: 4)
                 }
                 Button { model.next() } label: {
-                    Image(systemName: "forward.fill").font(.title)
+                    Image(systemName: "forward.fill").font(compact ? .title3 : (isRegular ? .title : .title2))
                 }
                 Button { model.cycleRepeat() } label: {
                     Image(systemName: model.now.repeat == RepeatMode.shared.ONE ? "repeat.1" : "repeat")
-                        .font(.title3)
-                        .foregroundStyle(model.now.repeat != RepeatMode.shared.OFF ? model.palette.accentColor : .secondary)
+                        .font(compact ? .body : .title3)
+                        .foregroundStyle(model.now.repeat != RepeatMode.shared.OFF ? model.palette.accentColor : .white.opacity(0.65))
                 }
             }
             .buttonStyle(.plain)
 
-            HStack {
-                AirPlayPickerView()
-                    .frame(width: 32, height: 32)
-                Spacer()
+            HStack(spacing: compact ? 8 : 14) {
+                Button {
+                    model.autoplay.toggle()
+                } label: {
+                    Image(systemName: "infinity")
+                        .font(compact ? .body : .title3)
+                        .foregroundStyle(model.autoplay ? model.palette.accentColor : .white.opacity(0.68))
+                        .frame(width: 34, height: 34)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.autoplay ? "Autoplay On" : "Autoplay Off")
+
+                if isRegular { Spacer() }
+
                 Button {
                     model.findSpeakersIfStale()
                     showDevices = true
                 } label: {
                     Label(model.playingOn ?? "Speakers & Devices", systemImage: "hifispeaker.and.appletv")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .foregroundStyle(model.playingOn != nil ? model.palette.accentColor : .white.opacity(0.88))
+                        .background(.white.opacity(0.1), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                Spacer()
-                Button {
-                    panel = panel == .lyrics ? .artwork : .lyrics
-                } label: {
-                    Image(systemName: "quote.bubble")
-                        .font(.title3)
-                        .foregroundStyle(panel == .lyrics ? model.palette.accentColor : .secondary)
+                .accessibilityLabel("Speakers & Devices")
+
+                if !isRegular {
+                    Spacer()
+
+                    HStack(spacing: 18) {
+                        Button {
+                            panel = panel == .lyrics ? .artwork : .lyrics
+                        } label: {
+                            Image(systemName: "quote.bubble")
+                                .font(.title3)
+                                .foregroundStyle(panel == .lyrics ? model.palette.accentColor : .white.opacity(0.85))
+                                .frame(width: 34, height: 34)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Lyrics")
+
+                        Button {
+                            panel = panel == .queue ? .artwork : .queue
+                        } label: {
+                            Image(systemName: "list.bullet")
+                                .font(.title3)
+                                .foregroundStyle(panel == .queue ? model.palette.accentColor : .white.opacity(0.85))
+                                .frame(width: 34, height: 34)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Up Next")
+                    }
                 }
-                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 32)
+            .padding(.horizontal, horizontalPadding)
         }
     }
+}
+
+private struct ShareItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+private struct ActivityShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 /// Deterministic waveform scrubber for iOS Now Playing.
@@ -277,31 +724,235 @@ struct WaveformSeekView: View {
     }
 }
 
+/// Dedicated full-screen high-contrast lyrics view (mirrors macOS LyricsView; full player controls on iPad left column).
+struct IOSLyricsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @AppStorage(UIKey.waveformSeekBar) private var waveformSeekBar = true
+    let close: () -> Void
+
+    @State private var scrubbing = false
+    @State private var scrubMs: Double = 0
+    @State private var showDevices = false
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.07, green: 0.07, blue: 0.09)
+                .ignoresSafeArea()
+
+            if let song = model.current {
+                CoverView(coverArt: song.coverArt, size: 300, corner: 0, serverId: model.serverId(of: song.id))
+                    .scaleEffect(1.6)
+                    .blur(radius: 90)
+                    .opacity(0.22)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+
+                if sizeClass == .regular {
+                    HStack(alignment: .center, spacing: 44) {
+                        iPadPlayerColumn(song: song)
+                            .frame(width: 300)
+
+                        SyncedLyricsView(centered: true)
+                            .frame(maxWidth: 660, maxHeight: .infinity)
+                    }
+                    .padding(.horizontal, 44)
+                    .padding(.vertical, 32)
+                } else {
+                    VStack(spacing: 12) {
+                        VStack(spacing: 2) {
+                            Text(song.title).font(.headline).lineLimit(1)
+                            if let artist = song.artist {
+                                Text(artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                        .padding(.top, 16)
+                        SyncedLyricsView(centered: true)
+                    }
+                    .padding(.horizontal, 12)
+                }
+            } else {
+                ContentUnavailableView("No Lyrics", systemImage: "quote.bubble", description: Text("Play something to see its lyrics."))
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            Button(action: close) {
+                Image(systemName: "chevron.down")
+                    .font(.body.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(.white.opacity(0.14), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(20)
+            .accessibilityLabel("Close Lyrics")
+        }
+        .sheet(isPresented: $showDevices) {
+            DevicesSpeakersSheet()
+                .environment(model)
+                .preferredColorScheme(.dark)
+                .presentationSizing(.fitted)
+        }
+    }
+
+    @ViewBuilder
+    private func iPadPlayerColumn(song: Song) -> some View {
+        let duration = max(1, Double(model.now.durationMs))
+        let shownMs = scrubbing ? scrubMs : Double(model.position)
+
+        VStack(alignment: .leading, spacing: 16) {
+            CoverView(coverArt: song.coverArt, size: 600, corner: 18, serverId: model.serverId(of: song.id))
+                .frame(width: 280, height: 280)
+                .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Kicker(model.playingOn.map { "Playing on \($0)" } ?? "Now Playing", size: 10)
+                    .foregroundStyle(model.palette.accentColor)
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(song.title)
+                            .font(.display(26))
+                            .lineLimit(2)
+                        if let artist = song.artist {
+                            Text(artist)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.74))
+                                .lineLimit(1)
+                        }
+                        if let album = song.album, !album.isEmpty {
+                            Text(album)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.48))
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Button { model.toggleStar(song) } label: {
+                        Image(systemName: model.isStarred(song) ? "heart.fill" : "heart")
+                            .font(.title3)
+                            .foregroundStyle(model.isStarred(song) ? model.palette.accentColor : .white.opacity(0.85))
+                            .frame(width: 34, height: 34)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            VStack(spacing: 6) {
+                if waveformSeekBar {
+                    WaveformSeekView(
+                        progress: min(1, max(0, shownMs / duration)),
+                        seed: song.id.hashValue,
+                        accent: model.palette.accentColor
+                    ) { frac in
+                        scrubbing = true
+                        scrubMs = frac * duration
+                    } onCommit: { frac in
+                        scrubbing = false
+                        model.seek(to: Int64(frac * duration))
+                    }
+                    .frame(height: 32)
+                } else {
+                    Slider(
+                        value: Binding(
+                            get: { shownMs },
+                            set: { scrubMs = $0 }
+                        ),
+                        in: 0...duration,
+                        onEditingChanged: { editing in
+                            scrubbing = editing
+                            if !editing { model.seek(to: Int64(scrubMs)) }
+                        }
+                    )
+                    .tint(model.palette.accentColor)
+                }
+
+                HStack {
+                    Text(formatTime(Int64(shownMs)))
+                    Spacer()
+                    Text(formatTime(model.now.durationMs))
+                }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+
+            HStack {
+                Button { model.toggleShuffle() } label: {
+                    Image(systemName: "shuffle")
+                        .font(.body)
+                        .foregroundStyle(model.now.shuffle ? model.palette.accentColor : .white.opacity(0.65))
+                }
+                Spacer()
+                Button { model.previous() } label: {
+                    Image(systemName: "backward.fill").font(.title3)
+                }
+                Spacer()
+                Button { model.toggle() } label: {
+                    Image(systemName: model.now.playing ? "pause.circle.fill" : "play.circle.fill")
+                        .font(.system(size: 52))
+                }
+                Spacer()
+                Button { model.next() } label: {
+                    Image(systemName: "forward.fill").font(.title3)
+                }
+                Spacer()
+                Button { model.cycleRepeat() } label: {
+                    Image(systemName: model.now.repeat == RepeatMode.shared.ONE ? "repeat.1" : "repeat")
+                        .font(.body)
+                        .foregroundStyle(model.now.repeat != RepeatMode.shared.OFF ? model.palette.accentColor : .white.opacity(0.65))
+                }
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                model.findSpeakersIfStale()
+                showDevices = true
+            } label: {
+                Label(model.playingOn ?? "Speakers & Devices", systemImage: "hifispeaker.and.appletv")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(model.playingOn != nil ? model.palette.accentColor : .white.opacity(0.85))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(.white.opacity(0.1), in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
 struct SyncedLyricsView: View {
     @Environment(AppModel.self) private var model
+    var centered: Bool = false
+    var compact: Bool = false
 
     var body: some View {
         if model.lyricsLoading {
             ProgressView("Loading lyrics…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let lyrics = model.lyrics, !lyrics.lines.isEmpty {
+            let activeSize: CGFloat = compact ? 23 : 28
+            let inactiveSize: CGFloat = compact ? 18 : 22
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
+                    LazyVStack(alignment: centered ? .center : .leading, spacing: compact ? 16 : 20) {
                         ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { idx, line in
                             let active = lyrics.synced && idx == model.lyricLine
                             Text(line.value.isEmpty ? "♪" : line.value)
-                                .font(.display(active ? 24 : 20, weight: active ? .bold : .semibold))
-                                .foregroundStyle(active ? .white : .white.opacity(0.42))
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .font(.display(active ? activeSize : inactiveSize, weight: active ? .bold : .semibold))
+                                .foregroundStyle(active ? Color.white : Color.white.opacity(0.58))
+                                .multilineTextAlignment(centered ? .center : .leading)
+                                .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
                                 .id(idx)
                                 .onTapGesture {
                                     if lyrics.synced { model.seek(to: line.start) }
                                 }
                         }
                     }
-                    .padding(24)
+                    .padding(.horizontal, compact ? 14 : 24)
+                    .padding(.vertical, 48)
                 }
+                .scrollIndicators(.never)
                 .onChange(of: model.lyricLine) { _, newLine in
                     guard newLine >= 0 else { return }
                     withAnimation(.easeInOut(duration: 0.35)) {
@@ -318,64 +969,125 @@ struct SyncedLyricsView: View {
 struct QueueListView: View {
     @Environment(AppModel.self) private var model
 
+    private struct QueueEntry: Identifiable {
+        let queueIndex: Int
+        let song: Song
+        var id: String { "\(queueIndex):\(song.id)" }
+    }
+
     var body: some View {
         let queue = model.now.queue
+        let currentIndex = Int(model.now.index)
         if queue.isEmpty {
             ContentUnavailableView("Queue Empty", systemImage: "list.bullet")
         } else {
+            let base = max(0, currentIndex)
+            let entries: [QueueEntry] = base < queue.count
+                ? (base..<queue.count).map { QueueEntry(queueIndex: $0, song: queue[$0]) }
+                : []
+            let upcomingCount = max(0, queue.count - currentIndex - 1)
+
             List {
-                ForEach(Array(queue.enumerated()), id: \.offset) { idx, song in
-                    let isCurrent = idx == Int(model.now.index)
-                    Button {
-                        model.skip(to: idx)
-                    } label: {
+                Section(upcomingCount > 0 ? "Queue · \(upcomingCount) up next" : "Queue") {
+                    ForEach(entries) { entry in
+                        let isCurrent = entry.queueIndex == currentIndex
                         HStack(spacing: 12) {
-                            CoverView(coverArt: song.coverArt, size: 100, corner: 6, serverId: model.serverId(of: song.id))
-                                .frame(width: 40, height: 40)
+                            CoverView(
+                                coverArt: entry.song.coverArt,
+                                size: isCurrent ? 160 : 100,
+                                corner: isCurrent ? 8 : 6,
+                                serverId: model.serverId(of: entry.song.id)
+                            )
+                            .frame(width: isCurrent ? 48 : 40, height: isCurrent ? 48 : 40)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(song.title)
+                                if isCurrent {
+                                    Text("NOW PLAYING")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .tracking(1.0)
+                                        .foregroundStyle(model.palette.accentColor)
+                                }
+                                Text(entry.song.title)
                                     .font(.subheadline.weight(isCurrent ? .bold : .medium))
                                     .foregroundStyle(isCurrent ? model.palette.accentColor : .primary)
                                     .lineLimit(1)
-                                Text(song.artist ?? "")
+                                Text(entry.song.artist ?? "")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
-                            Spacer()
+                            Spacer(minLength: 4)
                             if isCurrent {
                                 EqualizerIcon(playing: model.now.playing, color: model.palette.accent)
                                     .frame(width: 14, height: 12)
                             }
                         }
+                        .padding(.vertical, isCurrent ? 4 : 0)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if !isCurrent { model.skip(to: entry.queueIndex) }
+                        }
+                        .listRowBackground(isCurrent ? Color.white.opacity(0.07) : Color.clear)
+                        // Disabling edit-mode delete buttons leaves clean Apple Music grabber handles on the right.
+                        .deleteDisabled(true)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            if !isCurrent {
+                                Button(role: .destructive) {
+                                    model.removeFromQueue(entry.queueIndex)
+                                } label: {
+                                    Label("Remove", systemImage: "minus.circle")
+                                }
+                            }
+                        }
+                        .contextMenu {
+                            if !isCurrent {
+                                Button { model.skip(to: entry.queueIndex) } label: {
+                                    Label("Play Now", systemImage: "play.fill")
+                                }
+                            }
+                            if entry.queueIndex > base {
+                                Button { model.moveInQueue(from: entry.queueIndex, to: base) } label: {
+                                    Label("Move to Top", systemImage: "arrow.up.to.line")
+                                }
+                            }
+                            if entry.queueIndex < queue.count - 1 {
+                                Button { model.moveInQueue(from: entry.queueIndex, to: queue.count - 1) } label: {
+                                    Label("Move to Bottom", systemImage: "arrow.down.to.line")
+                                }
+                            }
+                            if !isCurrent {
+                                Divider()
+                                Button(role: .destructive) { model.removeFromQueue(entry.queueIndex) } label: {
+                                    Label("Remove from Queue", systemImage: "minus.circle")
+                                }
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .listRowBackground(Color.clear)
-                }
-                .onMove { from, to in
-                    if let source = from.first {
-                        let dest = to > source ? to - 1 : to
-                        model.moveInQueue(from: source, to: dest)
-                    }
-                }
-                .onDelete { offsets in
-                    for idx in offsets.sorted(by: >) {
-                        model.removeFromQueue(idx)
+                    .onMove { from, to in
+                        guard let source = from.first else { return }
+                        let destOffset = to > source ? to - 1 : to
+                        let fromIndex = base + source
+                        let toIndex = base + destOffset
+                        if fromIndex != toIndex {
+                            model.moveInQueue(from: fromIndex, to: toIndex)
+                        }
                     }
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .environment(\.editMode, .constant(.active))
         }
     }
 }
 
-/// Native AirPlay route picker button.
+/// Native AirPlay route picker button; when [fullRow] is true, stretches to cover a full tappable row.
 struct AirPlayPickerView: UIViewRepresentable {
+    var fullRow: Bool = false
+
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
-        picker.tintColor = .white
-        picker.activeTintColor = .systemOrange
+        picker.tintColor = fullRow ? .clear : .white
+        picker.activeTintColor = fullRow ? .clear : .systemOrange
         picker.prioritizesVideoDevices = false
         return picker
     }
@@ -388,88 +1100,209 @@ struct DevicesSpeakersSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("This Device & Groove Connect") {
-                    Button {
-                        if model.castTarget != nil { model.stopCasting() }
-                        model.playHere()
-                    } label: {
-                        HStack {
-                            Label(UIDevice.current.name, systemImage: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")
-                            Spacer()
-                            if model.playingHere {
-                                Image(systemName: "checkmark").foregroundStyle(model.palette.accentColor)
-                            }
-                        }
+        let content = VStack(spacing: 0) {
+            HStack {
+                Text("Speakers & Devices")
+                    .font(.headline)
+                Spacer()
+                Button("Done") { dismiss() }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(model.palette.accentColor)
+                    .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            Divider().overlay(.white.opacity(0.1))
+
+            ViewThatFits(in: .vertical) {
+                contentStack
+                ScrollView { contentStack }
+                    .frame(maxHeight: 540)
+            }
+        }
+        .background(Color(red: 0.09, green: 0.09, blue: 0.11).ignoresSafeArea())
+
+        // Sheets on iPad report compact horizontalSizeClass, so check userInterfaceIdiom for fitted sheet width.
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            content
+                .frame(width: 440)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            content
+                .frame(maxWidth: .infinity)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var contentStack: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            sheetSection(title: "This Device & Groove Connect") {
+                deviceRow(
+                    title: UIDevice.current.name,
+                    icon: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone",
+                    selected: model.playingHere
+                ) {
+                    if model.castTarget != nil { model.stopCasting() }
+                    model.playHere()
+                }
+
+                ForEach(model.devices.filter { $0.id != model.deviceId }, id: \.id) { device in
+                    Divider().overlay(.white.opacity(0.08)).padding(.leading, 42)
+                    deviceRow(
+                        title: device.name,
+                        icon: Self.deviceIcon(device.platform),
+                        selected: device.id == model.activeDeviceId && model.castTarget == nil
+                    ) {
+                        model.playOn(device)
                     }
-                    ForEach(model.devices.filter { $0.id != model.deviceId }, id: \.id) { device in
-                        Button {
-                            model.playOn(device)
-                        } label: {
-                            HStack {
-                                Label(device.name, systemImage: "laptopcomputer.and.iphone")
-                                Spacer()
-                                if device.id == model.activeDeviceId && model.castTarget == nil {
-                                    Image(systemName: "checkmark").foregroundStyle(model.palette.accentColor)
-                                }
-                            }
+                }
+            }
+
+            sheetSection(
+                title: "Network Speakers",
+                trailing: AnyView(
+                    Button("Refresh") { model.findSpeakers() }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(model.palette.accentColor)
+                        .buttonStyle(.plain)
+                )
+            ) {
+                if model.castTargets.isEmpty {
+                    Text(model.castSearching ? "Searching for speakers…" : "No network speakers found.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                } else {
+                    ForEach(Array(model.castTargets.enumerated()), id: \.element.id) { idx, target in
+                        if idx > 0 { Divider().overlay(.white.opacity(0.08)).padding(.leading, 42) }
+                        let active = target.id == model.castTarget?.id
+                        deviceRow(title: target.name, icon: "hifispeaker.fill", selected: active) {
+                            if active { model.stopCasting() } else { model.castTo(target) }
                         }
                     }
                 }
 
-                Section {
-                    if model.castTargets.isEmpty {
-                        Text(model.castSearching ? "Searching for speakers…" : "No network speakers found.")
+                if model.castTarget != nil {
+                    Divider().overlay(.white.opacity(0.08))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Speaker Volume")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(model.castTargets, id: \.id) { target in
-                            let active = target.id == model.castTarget?.id
-                            Button {
-                                if active { model.stopCasting() } else { model.castTo(target) }
-                            } label: {
-                                HStack {
-                                    Label(target.name, systemImage: "hifispeaker.fill")
-                                    Spacer()
-                                    if active {
-                                        Image(systemName: "checkmark").foregroundStyle(model.palette.accentColor)
-                                    }
-                                }
-                            }
-                        }
+                        Slider(value: Binding(
+                            get: { model.outputVolume },
+                            set: { model.outputVolume = $0 }
+                        ), in: 0...1)
+                        .tint(model.palette.accentColor)
                     }
-                    if model.castTarget != nil {
-                        VStack(alignment: .leading) {
-                            Text("Speaker Volume").font(.caption).foregroundStyle(.secondary)
-                            Slider(value: Binding(
-                                get: { model.outputVolume },
-                                set: { model.outputVolume = $0 }
-                            ), in: 0...1)
-                        }
-                    }
-                } header: {
-                    HStack {
-                        Text("Network Speakers")
-                        Spacer()
-                        Button("Refresh") { model.findSpeakers() }.font(.caption)
-                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
                 }
+            }
 
-                Section("AirPlay") {
-                    HStack {
+            sheetSection(title: "AirPlay") {
+                #if targetEnvironment(simulator)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "airplayaudio")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22)
                         Text("AirPlay & Bluetooth Audio")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                         Spacer()
-                        AirPlayPickerView().frame(width: 32, height: 32)
                     }
+                    Text("Only available on a physical iPhone or iPad.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 34)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                #else
+                ZStack {
+                    AirPlayPickerView(fullRow: true)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                    HStack(spacing: 12) {
+                        Image(systemName: "airplayaudio")
+                            .font(.body)
+                            .foregroundStyle(.white.opacity(0.85))
+                            .frame(width: 22)
+                        Text("AirPlay & Bluetooth Audio")
+                            .font(.subheadline)
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .allowsHitTesting(false)
+                }
+                #endif
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+    }
+
+    private func sheetSection<Content: View>(
+        title: String,
+        trailing: AnyView? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+                Spacer()
+                if let trailing { trailing }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+    }
+
+    private func deviceRow(title: String, icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.body)
+                    .foregroundStyle(selected ? model.palette.accentColor : .white.opacity(0.85))
+                    .frame(width: 22)
+                Text(title)
+                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? model.palette.accentColor : .white)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(model.palette.accentColor)
                 }
             }
-            .navigationTitle("Speakers & Devices")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private static func deviceIcon(_ platform: String) -> String {
+        switch platform {
+        case "android": "smartphone"
+        case "ios": "iphone"
+        case "ipados": "ipad"
+        case "macos": "laptopcomputer"
+        default: "desktopcomputer"
         }
     }
 }

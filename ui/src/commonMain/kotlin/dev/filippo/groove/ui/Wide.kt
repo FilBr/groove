@@ -59,6 +59,10 @@ import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -185,22 +189,27 @@ internal fun WideLayout(app: AppState) {
                         ) {
                             SearchDropdown(app, entries)
                         }
-                        androidx.compose.animation.AnimatedVisibility(app.lyricsOpen && song != null, enter = fadeIn(tween(300)), exit = fadeOut(tween(150))) {
-                            WideLyrics(app, Modifier.fillMaxSize().padding(top = 8.dp))
-                        }
                         SelectionBar(Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).padding(16.dp))
                     }
-                    if (queueSpace) Spacer(Modifier.width(QueueWidth + 8.dp))
+                    if (queueSpace && !app.lyricsOpen) Spacer(Modifier.width(QueueWidth + 8.dp))
                 }
-                if (song != null) WidePlayerBar(app, now, song, Modifier.padding(8.dp))
+                if (song != null && !app.lyricsOpen) WidePlayerBar(app, now, song, Modifier.padding(8.dp))
             }
             AnimatedVisibility(
-                app.queueOpen && song != null,
+                app.queueOpen && !app.lyricsOpen && song != null,
                 Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp, bottom = if (song != null) 90.dp else 8.dp),
                 enter = slideInHorizontally(tween(300)) { it } + fadeIn(tween(300)),
                 exit = slideOutHorizontally(tween(250)) { it } + fadeOut(tween(250)),
             ) {
                 WideQueue(Modifier.width(QueueWidth).fillMaxHeight().glassCard())
+            }
+            AnimatedVisibility(
+                app.lyricsOpen && song != null,
+                Modifier.fillMaxSize(),
+                enter = fadeIn(tween(220)),
+                exit = fadeOut(tween(150)),
+            ) {
+                WideLyrics(app, Modifier.fillMaxSize())
             }
         }
     }
@@ -408,6 +417,7 @@ private fun WidePlayerBar(app: AppState, now: NowPlaying, song: Song, modifier: 
                 BarToggle(Icons.AutoMirrored.Outlined.FormatListBulleted, "Up next", app.queueOpen, accent) { app.queueOpen = !app.queueOpen }
                 BarDevices(app, accent)
                 BarVolume(app, accent)
+                BarToggle(Icons.Default.OpenInFull, "Now playing", app.lyricsOpen, accent) { app.lyricsOpen = !app.lyricsOpen }
             }
         }
     }
@@ -684,27 +694,137 @@ private fun WideQueue(modifier: Modifier) {
     }
 }
 
+/** Full-window Now Playing stage for Windows, Linux, and Android tablets: Player + Full Lyrics + simultaneous Up Next Queue. */
 @Composable
 private fun WideLyrics(app: AppState, modifier: Modifier) {
     val now by app.core.nowPlaying.collectAsState()
     val song = now.current ?: return
-    val shape = RoundedCornerShape(22.dp)
-    Box(modifier.clip(shape).background(Color(0xF7140E1A)).border(1.dp, Color.White.copy(alpha = 0.12f), shape)) {
-        val sid = app.core.serverIdOf(song.id)
-        Cover(song.coverArt, Modifier.fillMaxSize().scale(1.6f).blur(90.dp).alpha(0.25f), corner = 0.dp, serverId = sid)
-        Row(Modifier.fillMaxSize().padding(horizontal = 56.dp).padding(top = 28.dp), horizontalArrangement = Arrangement.spacedBy(56.dp, Alignment.CenterHorizontally)) {
-            Column(Modifier.width(260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Cover(song.coverArt, Modifier.size(260.dp).shadow(18.dp, RoundedCornerShape(10.dp)), corner = 10.dp, serverId = sid)
-                Text(song.title, Modifier.padding(top = 14.dp), style = display(26.sp), maxLines = 3, overflow = TextOverflow.Ellipsis)
-                song.artist?.let {
-                    Text(it, Modifier.tap { app.lyricsOpen = false; app.openArtist(song) }, style = body(14.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val p = rememberNowPalette() ?: Palette.Fallback
+    val accent by animateColorAsState(p.accent, tween(600))
+    var showLyricsCol by remember { mutableStateOf(true) }
+    val threeColumns = showLyricsCol && app.queueOpen
+    val sid = app.core.serverIdOf(song.id)
+    val starred = app.isStarred(song)
+
+    Box(modifier.background(Color(0xF5110E16))) {
+        Cover(song.coverArt, Modifier.fillMaxSize().scale(1.6f).blur(90.dp).alpha(0.24f), corner = 0.dp, serverId = sid)
+        Column(Modifier.fillMaxSize().padding(horizontal = if (threeColumns) 28.dp else 44.dp, vertical = 16.dp)) {
+            Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlassCircleButton(Icons.Default.KeyboardArrowDown, "Close now playing", 34.dp) { app.lyricsOpen = false }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val elsewhere = playingOn()
+                    Kicker(elsewhere?.let { "Playing on $it" } ?: "Now playing", color = if (elsewhere != null) accent else Ink.secondary, size = 9.sp)
+                    song.album?.let { album ->
+                        Text(
+                            album,
+                            Modifier.padding(top = 2.dp).tap(enabled = song.albumId != null) {
+                                song.albumId?.let { id -> app.lyricsOpen = false; app.navigate(Screen.Album(id)) }
+                            },
+                            style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                song.album?.let { Text(it, style = body(12.sp, color = Ink.tertiary), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                Spacer(Modifier.size(34.dp))
             }
-            LyricsPane(Modifier.widthIn(max = 640.dp).weight(1f, fill = false).fillMaxHeight())
-        }
-        Box(Modifier.align(Alignment.TopEnd).padding(14.dp)) {
-            GlassCircleButton(Icons.Default.Close, "Close lyrics", 30.dp) { app.lyricsOpen = false }
+
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp, bottom = 12.dp)) {
+                val boxW = maxWidth
+                val boxH = maxHeight
+                val playerWidth = if (threeColumns) (boxW * 0.29f).coerceIn(280.dp, 360.dp) else (boxW * 0.37f).coerceIn(320.dp, 440.dp)
+                val coverSize = if (threeColumns) minOf(boxH * 0.34f, playerWidth - 32.dp, 240.dp) else minOf(boxH * 0.42f, playerWidth - 20.dp, 320.dp)
+                val soloCoverSize = minOf(boxH * 0.48f, 380.dp)
+                val queueWidth = if (threeColumns) (boxW * 0.25f).coerceIn(260.dp, 320.dp) else 330.dp
+                Row(
+                    Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(if (threeColumns) 24.dp else 36.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        if (showLyricsCol) Modifier.width(playerWidth).fillMaxHeight() else Modifier.widthIn(max = 440.dp).fillMaxHeight(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Cover(
+                            song.coverArt,
+                            Modifier.size(if (showLyricsCol) coverSize else soloCoverSize)
+                                .shadow(28.dp, RoundedCornerShape(18.dp)),
+                            size = 900, corner = 18.dp, serverId = sid,
+                        )
+                        Spacer(Modifier.height(if (threeColumns) 16.dp else 22.dp))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(song.title, style = display(if (threeColumns) 22.sp else 28.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    song.artist?.let { artist ->
+                                        Text(
+                                            artist,
+                                            Modifier.weight(1f, fill = false).tap(enabled = song.artistId != null || song.artists.isNotEmpty()) {
+                                                app.lyricsOpen = false; app.openArtist(song)
+                                            },
+                                            style = body(14.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    audioQualityLabel(song)?.let { quality ->
+                                        Text(
+                                            quality,
+                                            Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.11f)).padding(horizontal = 7.dp, vertical = 2.dp),
+                                            style = body(10.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.72f)), maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            Icon(
+                                if (starred) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                if (starred) "Remove favourite" else "Favourite",
+                                Modifier.size(34.dp).clip(CircleShape).tap { app.toggleStar(song) }.padding(5.dp),
+                                tint = if (starred) accent else Color.White.copy(alpha = 0.85f),
+                            )
+                        }
+                        SeekBar(now, Modifier.padding(top = if (threeColumns) 12.dp else 18.dp), waveform = rememberWaveform(song))
+                        PlayerTransport(now, p, Modifier.padding(top = if (threeColumns) 6.dp else 12.dp))
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = if (threeColumns) 10.dp else 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            var autoplay by remember { mutableStateOf(app.core.autoplay) }
+                            BarToggle(Icons.Default.AllInclusive, "Autoplay similar songs", autoplay, accent) {
+                                autoplay = !autoplay
+                                app.core.autoplay = autoplay
+                            }
+                            Spacer(Modifier.weight(1f))
+                            BarDevices(app, accent)
+                            BarVolume(app, accent)
+                        }
+                    }
+
+                    if (showLyricsCol) {
+                        LyricsPane(Modifier.weight(1f).fillMaxHeight())
+                    }
+
+                    if (app.queueOpen) {
+                        val queueShape = RoundedCornerShape(20.dp)
+                        QueuePane(
+                            Modifier.width(queueWidth)
+                                .fillMaxHeight()
+                                .clip(queueShape)
+                                .background(Color(0xF216141B))
+                                .border(1.dp, Color.White.copy(alpha = 0.12f), queueShape)
+                                .padding(14.dp),
+                        )
+                    }
+                }
+            }
+
+            // Anchored bottom-right so toggling Up Next or Lyrics never shifts the buttons.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                BarToggle(Icons.Outlined.FormatQuote, if (showLyricsCol) "Hide lyrics" else "Show lyrics", showLyricsCol, accent) {
+                    showLyricsCol = !showLyricsCol
+                }
+                BarToggle(Icons.AutoMirrored.Outlined.FormatListBulleted, if (app.queueOpen) "Hide up next" else "Show up next", app.queueOpen, accent) {
+                    app.queueOpen = !app.queueOpen
+                }
+            }
         }
     }
 }

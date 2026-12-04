@@ -183,11 +183,12 @@ public final class AppModel {
         pagePalette = nil
     }
 
-    public nonisolated static var defaultPlatform: String {
+    @MainActor
+    public static var defaultPlatform: String {
         #if os(macOS)
         return "macos"
         #elseif os(iOS)
-        return "ios"
+        return UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"
         #else
         return "apple"
         #endif
@@ -205,10 +206,11 @@ public final class AppModel {
     }
 
     public init(
-        platform: String = AppModel.defaultPlatform,
+        platform: String? = nil,
         defaultDeviceName: String? = nil,
         wifi: (any WifiProvider)? = nil
     ) {
+        let resolvedPlatform = platform ?? Self.defaultPlatform
         self.wifiProvider = wifi
         var headers: [String: String] = [:]
         let engine = AVEngine { headers }
@@ -216,7 +218,7 @@ public final class AppModel {
         core = GrooveCore(
             store: DefaultsStore(),
             engine: engine,
-            platform: platform,
+            platform: resolvedPlatform,
             defaultDeviceName: defaultDeviceName ?? Self.defaultHostDeviceName,
             cache: DiskCache(),
             libraryDbPath: Self.libraryDbFile.path
