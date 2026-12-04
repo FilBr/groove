@@ -453,7 +453,7 @@ private fun MusicSourcesGroup() {
             )
         }
         if (servers.isNotEmpty()) RowDivider()
-        ActionRow("Add server", "Connect another OpenSubsonic server.", Icons.Default.Add) { adding = true }
+        ActionRow("Add server", "Connect an OpenSubsonic, Jellyfin, or Emby server.", Icons.Default.Add) { adding = true }
         if (servers.size > 1) {
             RowDivider()
             ActionRow(
@@ -526,15 +526,33 @@ private fun ServerSourceRow(
 private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
     val app = LocalApp.current
     val core = app.core
+    val supportedTypes = remember { listOf(ProviderType.OPENSUBSONIC, ProviderType.JELLYFIN, ProviderType.EMBY) }
+    var selectedType by remember { mutableStateOf(existing?.type ?: ProviderType.OPENSUBSONIC) }
+    var useApiKey by remember { mutableStateOf(false) }
     val name = rememberTextFieldState(existing?.name.orEmpty())
     val url = rememberTextFieldState(existing?.url.orEmpty())
     val localUrl = rememberTextFieldState(existing?.localUrl.orEmpty())
     val username = rememberTextFieldState(existing?.username.orEmpty())
     val secret = rememberTextFieldState()
+    val apiKey = rememberTextFieldState()
     val headers = rememberTextFieldState(existing?.let { core.formatHeaders(it.headers) }.orEmpty())
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    val isJellyfinFamily = selectedType == ProviderType.JELLYFIN || selectedType == ProviderType.EMBY
+    val subtitle = when (selectedType) {
+        ProviderType.OPENSUBSONIC -> "OpenSubsonic / Navidrome server"
+        ProviderType.JELLYFIN -> "Jellyfin media server"
+        ProviderType.EMBY -> "Emby media server"
+        else -> core.providerLabel(selectedType)
+    }
+    val namePlaceholder = when (selectedType) {
+        ProviderType.JELLYFIN -> "Home Jellyfin"
+        ProviderType.EMBY -> "Home Emby"
+        else -> "Home Navidrome"
+    }
+    val localPlaceholder = if (isJellyfinFamily) "http://192.168.1.10:8096" else "http://192.168.1.10:4533"
 
     Dialog(onDismissRequest = { if (!busy) onDismiss() }) {
         Column(
@@ -542,21 +560,62 @@ private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(if (existing == null) "Add server" else "Edit server", style = display(24.sp, FontWeight.Black))
-            Text("OpenSubsonic / Navidrome server", style = body(13.sp, color = Ink.secondary))
-            GlassField("Name (optional)", name, placeholder = "Home Navidrome")
+            if (existing == null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    supportedTypes.forEach { type ->
+                        FilterChip(core.providerLabel(type), selectedType == type) {
+                            if (!busy) {
+                                selectedType = type
+                                error = null
+                            }
+                        }
+                    }
+                }
+            }
+            Text(subtitle, style = body(13.sp, color = Ink.secondary))
+            GlassField("Name (optional)", name, placeholder = namePlaceholder)
             GlassField("Server URL", url, placeholder = "https://music.example.com", keyboard = KeyboardType.Uri)
-            GlassField("Local URL (optional)", localUrl, placeholder = "http://192.168.1.10:4533", keyboard = KeyboardType.Uri)
-            GlassField("Username", username, placeholder = "Optional with Navidrome API key")
-            GlassField(
-                label = "Password or API key",
-                state = secret,
-                placeholder = if (existing != null) "Leave blank to keep current" else "Password or ${Credentials.API_KEY_PREFIX}…",
-                secret = true,
-            )
+            GlassField("Local URL (optional)", localUrl, placeholder = localPlaceholder, keyboard = KeyboardType.Uri)
+            if (isJellyfinFamily) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip("Password", !useApiKey) { if (!busy) { useApiKey = false; error = null } }
+                    FilterChip("API key", useApiKey) { if (!busy) { useApiKey = true; error = null } }
+                }
+                if (useApiKey) {
+                    GlassField(
+                        label = "API key",
+                        state = apiKey,
+                        placeholder = if (existing != null) "Leave blank to keep current" else "Server API key",
+                        secret = true,
+                    )
+                    GlassField("Username (optional)", username, placeholder = "Matches a specific user if multiple exist")
+                } else {
+                    GlassField("Username", username, placeholder = "Account username")
+                    GlassField(
+                        label = "Password",
+                        state = secret,
+                        placeholder = if (existing != null) "Leave blank to keep current" else "Account password",
+                        secret = true,
+                    )
+                }
+            } else {
+                GlassField("Username", username, placeholder = "Optional with Navidrome API key")
+                GlassField(
+                    label = "Password or API key",
+                    state = secret,
+                    placeholder = if (existing != null) "Leave blank to keep current" else "Password or ${Credentials.API_KEY_PREFIX}…",
+                    secret = true,
+                )
+            }
             GlassField("Custom headers (optional)", headers, placeholder = "Header: value (one per line)", singleLine = false)
             if (busy) StatusLine(Tone.Neutral, "Testing connection…")
             else error?.let { StatusLine(Tone.Error, it) }
-            val canSave = url.text.isNotBlank() && (existing != null || secret.text.isNotBlank()) && !busy
+            val canSave = !busy && url.text.isNotBlank() && when {
+                existing != null -> true
+                isJellyfinFamily && useApiKey -> apiKey.text.isNotBlank()
+                isJellyfinFamily -> username.text.isNotBlank() && secret.text.isNotBlank()
+                else -> secret.text.isNotBlank()
+            }
             FlowRow(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
@@ -572,33 +631,73 @@ private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
                         val fullLocal = if (rawLocal.isBlank()) "" else (if ("://" in rawLocal) rawLocal else "http://$rawLocal").trimEnd('/')
                         val user = username.text.toString().trim()
                         val pass = secret.text.toString()
+                        val key = apiKey.text.toString().trim()
                         val displayName = name.text.toString().trim().ifEmpty { core.serverDisplayName(fullUrl) }
                         val parsedHeaders = core.parseHeaders(headers.text.toString())
-                        val serverId = existing?.id ?: core.newServerId()
-                        val config = ServerConfig(
-                            id = serverId,
-                            name = displayName,
-                            type = existing?.type ?: ProviderType.OPENSUBSONIC,
-                            url = fullUrl,
-                            localUrl = fullLocal,
-                            enabled = existing?.enabled ?: true,
-                            username = user,
-                            headers = parsedHeaders,
-                        )
-                        val auth = if (pass.isBlank() && existing != null) {
-                            core.serverManager.auth(existing.id)
-                        } else {
-                            core.openSubsonicAuth(fullUrl, user, pass)
-                        }
-                        runCatching { core.testServer(config, auth) }
-                            .onSuccess {
+
+                        runCatching {
+                            if (isJellyfinFamily) {
+                                if (existing != null && (if (useApiKey) key.isBlank() else pass.isBlank())) {
+                                    val config = ServerConfig(
+                                        id = existing.id,
+                                        name = displayName,
+                                        type = existing.type,
+                                        url = fullUrl,
+                                        localUrl = fullLocal,
+                                        enabled = existing.enabled,
+                                        username = user,
+                                        headers = parsedHeaders,
+                                    )
+                                    core.testServer(config, core.serverManager.auth(existing.id))
+                                    core.updateServer(config, null)
+                                    config
+                                } else {
+                                    val (baseConfig, auth) = core.authenticateJellyfin(
+                                        type = selectedType,
+                                        serverUrl = fullUrl,
+                                        username = user,
+                                        password = if (useApiKey) "" else pass,
+                                        apiKey = if (useApiKey) key else "",
+                                        headers = parsedHeaders,
+                                    )
+                                    val config = baseConfig.copy(
+                                        id = existing?.id ?: baseConfig.id,
+                                        name = displayName,
+                                        localUrl = fullLocal,
+                                        enabled = existing?.enabled ?: true,
+                                    )
+                                    if (existing == null) core.addServer(config, auth) else core.updateServer(config, auth)
+                                    config
+                                }
+                            } else {
+                                val serverId = existing?.id ?: core.newServerId()
+                                val config = ServerConfig(
+                                    id = serverId,
+                                    name = displayName,
+                                    type = existing?.type ?: ProviderType.OPENSUBSONIC,
+                                    url = fullUrl,
+                                    localUrl = fullLocal,
+                                    enabled = existing?.enabled ?: true,
+                                    username = user,
+                                    headers = parsedHeaders,
+                                )
+                                val auth = if (pass.isBlank() && existing != null) {
+                                    core.serverManager.auth(existing.id)
+                                } else {
+                                    core.openSubsonicAuth(fullUrl, user, pass)
+                                }
+                                core.testServer(config, auth)
                                 if (existing == null) {
                                     core.addServer(config, auth)
                                 } else {
                                     core.updateServer(config, if (pass.isBlank()) null else auth)
                                 }
-                                core.scope.launch { runCatching { core.syncLibraries(config.id) } }
-                                app.showMessage(if (existing == null) "Added $displayName" else "Updated $displayName")
+                                config
+                            }
+                        }
+                            .onSuccess { saved ->
+                                core.scope.launch { runCatching { core.syncLibraries(saved.id) } }
+                                app.showMessage(if (existing == null) "Added ${saved.name}" else "Updated ${saved.name}")
                                 onDismiss()
                             }
                             .onFailure { error = redact(it.message) ?: "Couldn't connect to server" }

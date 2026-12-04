@@ -281,7 +281,7 @@ private struct MusicSourcesSection: View {
                 } : nil
             )
         } footer: {
-            Footer("Connect additional OpenSubsonic servers to browse and search them together in one library.")
+            Footer("Connect additional OpenSubsonic, Jellyfin, or Emby servers to browse and search them together in one library.")
         }
         .sheet(isPresented: $adding) { ServerEditorSheet(existing: nil) }
         .sheet(item: Binding(
@@ -392,34 +392,107 @@ private struct ServerEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     let existing: ServerConfig?
 
+    @State private var providerType: ProviderType = .opensubsonic
+    @State private var useApiKey = false
     @State private var name = ""
     @State private var url = ""
     @State private var localUrl = ""
     @State private var username = ""
     @State private var secret = ""
+    @State private var apiKey = ""
     @State private var headers = ""
     @State private var busy = false
     @State private var error: String?
+
+    private var isJellyfinFamily: Bool {
+        providerType == .jellyfin || providerType == .emby
+    }
+
+    private var subtitle: String {
+        switch providerType {
+        case .jellyfin: "Jellyfin media server"
+        case .emby: "Emby media server"
+        default: "OpenSubsonic / Navidrome server"
+        }
+    }
+
+    private var namePrompt: String {
+        switch providerType {
+        case .jellyfin: "Home Jellyfin"
+        case .emby: "Home Emby"
+        default: "Home Navidrome"
+        }
+    }
+
+    private var canSave: Bool {
+        guard !busy, !url.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        if existing != nil { return true }
+        if isJellyfinFamily {
+            return useApiKey
+                ? !apiKey.trimmingCharacters(in: .whitespaces).isEmpty
+                : !username.trimmingCharacters(in: .whitespaces).isEmpty && !secret.isEmpty
+        }
+        return !secret.isEmpty
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(existing == nil ? "Add server" : "Edit server").font(.headline)
-                Text("OpenSubsonic / Navidrome server")
+                Text(subtitle)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
+            if existing == nil {
+                Picker("Server type", selection: $providerType) {
+                    Text("OpenSubsonic").tag(ProviderType.opensubsonic)
+                    Text("Jellyfin").tag(ProviderType.jellyfin)
+                    Text("Emby").tag(ProviderType.emby)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(busy)
+                .onChange(of: providerType) { _, _ in error = nil }
+            }
             VStack(alignment: .leading, spacing: 10) {
-                sheetField("Name (optional)", text: $name, prompt: "Home Navidrome")
+                sheetField("Name (optional)", text: $name, prompt: namePrompt)
                 sheetField("Server URL", text: $url, prompt: "https://music.example.com")
-                sheetField("Local URL (optional)", text: $localUrl, prompt: "http://192.168.1.10:4533")
-                sheetField("Username", text: $username, prompt: "Optional with Navidrome API key")
-                sheetField(
-                    "Password or API key",
-                    text: $secret,
-                    prompt: existing != nil ? "Leave blank to keep current" : "Password or \(Credentials.companion.API_KEY_PREFIX)…",
-                    secure: true
-                )
+                sheetField("Local URL (optional)", text: $localUrl, prompt: isJellyfinFamily ? "http://192.168.1.10:8096" : "http://192.168.1.10:4533")
+                if isJellyfinFamily {
+                    Picker("Authentication", selection: $useApiKey) {
+                        Text("Password").tag(false)
+                        Text("API key").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .disabled(busy)
+                    .onChange(of: useApiKey) { _, _ in error = nil }
+                    if useApiKey {
+                        sheetField(
+                            "API key",
+                            text: $apiKey,
+                            prompt: existing != nil ? "Leave blank to keep current" : "Server API key",
+                            secure: true
+                        )
+                        sheetField("Username (optional)", text: $username, prompt: "Matches a specific user if multiple exist")
+                    } else {
+                        sheetField("Username", text: $username, prompt: "Account username")
+                        sheetField(
+                            "Password",
+                            text: $secret,
+                            prompt: existing != nil ? "Leave blank to keep current" : "Account password",
+                            secure: true
+                        )
+                    }
+                } else {
+                    sheetField("Username", text: $username, prompt: "Optional with Navidrome API key")
+                    sheetField(
+                        "Password or API key",
+                        text: $secret,
+                        prompt: existing != nil ? "Leave blank to keep current" : "Password or \(Credentials.companion.API_KEY_PREFIX)…",
+                        secure: true
+                    )
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Custom headers (optional)").font(.caption).foregroundStyle(.secondary)
                     TextEditor(text: $headers)
@@ -444,13 +517,14 @@ private struct ServerEditorSheet: View {
                 Button(existing == nil ? "Add server" : "Save") { save() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
-                    .disabled(busy || url.trimmingCharacters(in: .whitespaces).isEmpty || (existing == nil && secret.isEmpty))
+                    .disabled(!canSave)
             }
         }
         .padding(20)
         .frame(width: 440)
         .onAppear {
             guard let existing else { return }
+            providerType = existing.type
             name = existing.name
             url = existing.url
             localUrl = existing.localUrl
@@ -482,36 +556,90 @@ private struct ServerEditorSheet: View {
         let fullLocal = rawLocal.isEmpty ? "" : (rawLocal.contains("://") ? rawLocal : "http://\(rawLocal)").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let pass = secret
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? model.core.serverDisplayName(url: fullUrl)
             : name.trimmingCharacters(in: .whitespacesAndNewlines)
         let parsedHeaders = model.core.parseHeaders(raw: headers)
-        let serverId = existing?.id ?? UUID().uuidString.lowercased()
-        let config = ServerConfig(
-            id: serverId,
-            name: displayName,
-            type: existing?.type ?? .opensubsonic,
-            url: fullUrl,
-            localUrl: fullLocal,
-            enabled: existing?.enabled ?? true,
-            username: user,
-            headers: parsedHeaders
-        )
-        let auth: any ServerAuth = if pass.isEmpty, let existing {
-            model.core.serverManager.auth(id: existing.id)
-        } else {
-            model.core.openSubsonicAuth(url: fullUrl, username: user, secret: pass)
-        }
+        let selectedType = existing?.type ?? providerType
+        let jellyfinFamily = selectedType == .jellyfin || selectedType == .emby
+
         Task {
             do {
-                _ = try await model.core.testServer(config: config, auth: auth)
-                if existing == nil {
-                    model.core.addServer(config: config, auth: auth)
+                let savedConfig: ServerConfig
+                if jellyfinFamily {
+                    let keepingAuth = existing != nil && (useApiKey ? key.isEmpty : pass.isEmpty)
+                    if keepingAuth, let existing {
+                        let config = ServerConfig(
+                            id: existing.id,
+                            name: displayName,
+                            type: existing.type,
+                            url: fullUrl,
+                            localUrl: fullLocal,
+                            enabled: existing.enabled,
+                            username: user,
+                            headers: parsedHeaders
+                        )
+                        let currentAuth = model.core.serverManager.auth(id: existing.id)
+                        _ = try await model.core.testServer(config: config, auth: currentAuth)
+                        model.core.updateServer(config: config, auth: nil)
+                        savedConfig = config
+                    } else {
+                        let result = try await model.core.authenticateJellyfin(
+                            type: selectedType,
+                            serverUrl: fullUrl,
+                            username: user,
+                            password: useApiKey ? "" : pass,
+                            apiKey: useApiKey ? key : "",
+                            headers: parsedHeaders
+                        )
+                        guard let base = result.first, let auth = result.second else {
+                            throw NSError(domain: "Groove", code: 1, userInfo: [NSLocalizedDescriptionKey: "Authentication failed"])
+                        }
+                        let config = ServerConfig(
+                            id: existing?.id ?? base.id,
+                            name: displayName,
+                            type: base.type,
+                            url: base.url,
+                            localUrl: fullLocal,
+                            enabled: existing?.enabled ?? true,
+                            username: base.username,
+                            headers: parsedHeaders
+                        )
+                        if existing == nil {
+                            model.core.addServer(config: config, auth: auth)
+                        } else {
+                            model.core.updateServer(config: config, auth: auth)
+                        }
+                        savedConfig = config
+                    }
                 } else {
-                    model.core.updateServer(config: config, auth: pass.isEmpty ? nil : auth)
+                    let serverId = existing?.id ?? UUID().uuidString.lowercased()
+                    let config = ServerConfig(
+                        id: serverId,
+                        name: displayName,
+                        type: selectedType,
+                        url: fullUrl,
+                        localUrl: fullLocal,
+                        enabled: existing?.enabled ?? true,
+                        username: user,
+                        headers: parsedHeaders
+                    )
+                    let auth: any ServerAuth = if pass.isEmpty, let existing {
+                        model.core.serverManager.auth(id: existing.id)
+                    } else {
+                        model.core.openSubsonicAuth(url: fullUrl, username: user, secret: pass)
+                    }
+                    _ = try await model.core.testServer(config: config, auth: auth)
+                    if existing == nil {
+                        model.core.addServer(config: config, auth: auth)
+                    } else {
+                        model.core.updateServer(config: config, auth: pass.isEmpty ? nil : auth)
+                    }
+                    savedConfig = config
                 }
-                Task { try? await model.core.syncLibraries(serverId: config.id) }
-                model.showToast(existing == nil ? "Added \(displayName)" : "Updated \(displayName)")
+                Task { try? await model.core.syncLibraries(serverId: savedConfig.id) }
+                model.showToast(existing == nil ? "Added \(savedConfig.name)" : "Updated \(savedConfig.name)")
                 dismiss()
             } catch {
                 self.error = error.localizedDescription

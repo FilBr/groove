@@ -39,6 +39,8 @@ import dev.filippo.groove.player.StreamQuality
 import dev.filippo.groove.player.TrackVariant
 import dev.filippo.groove.player.VariantDisplay
 import dev.filippo.groove.provider.CanonicalId
+import dev.filippo.groove.provider.JellyfinDialect
+import dev.filippo.groove.provider.JellyfinProvider
 import dev.filippo.groove.provider.MusicProvider
 import dev.filippo.groove.provider.OpenSubsonicProvider
 import dev.filippo.groove.provider.ProviderFactory
@@ -312,6 +314,11 @@ class GrooveCore internal constructor(
         return local
     }
 
+    val deviceId: String = store.read("deviceId") ?: Uuid.random().toString().also { store.write("deviceId", it) }
+
+    private fun currentDeviceName(): String =
+        store.read("deviceName")?.takeIf { it.isNotBlank() } ?: defaultDeviceName
+
     val serverManager = ServerManager(
         this.store,
         mapOf(
@@ -323,6 +330,26 @@ class GrooveCore internal constructor(
                     cache = cache,
                     baseUrl = effectiveBaseUrl(config),
                     status = serverStatus,
+                )
+            },
+            ProviderType.JELLYFIN to ProviderFactory { config, auth ->
+                JellyfinProvider(
+                    http = http,
+                    config = config,
+                    auth = auth,
+                    baseUrl = effectiveBaseUrl(config),
+                    deviceName = currentDeviceName(),
+                    defaultDeviceId = deviceId,
+                )
+            },
+            ProviderType.EMBY to ProviderFactory { config, auth ->
+                JellyfinProvider(
+                    http = http,
+                    config = config,
+                    auth = auth,
+                    baseUrl = effectiveBaseUrl(config),
+                    deviceName = currentDeviceName(),
+                    defaultDeviceId = deviceId,
                 )
             },
         ),
@@ -484,7 +511,7 @@ class GrooveCore internal constructor(
     fun useUnifiedLibrary(): Boolean {
         val enabled = servers.value.filter { it.enabled }
         if (enabled.size > 1) return true
-        if (enabled.size == 1 && enabled[0].id != ServerManager.PRIMARY_SERVER_ID) return true
+        if (enabled.size == 1 && (enabled[0].id != ServerManager.PRIMARY_SERVER_ID || enabled[0].type != ProviderType.OPENSUBSONIC)) return true
         return sourceFilter.value.serverIds.isNotEmpty() && library.hasSyncedData()
     }
 
@@ -495,6 +522,66 @@ class GrooveCore internal constructor(
         if (trimmed.startsWith(Credentials.API_KEY_PREFIX)) return ServerAuth.ApiKey(trimmed)
         val creds = Credentials.fromPassword(url, username.trim(), trimmed)
         return ServerAuth.SubsonicToken(creds.token, creds.salt)
+    }
+
+    /** Authenticates a Jellyfin or Emby server via API key or username/password, verifies reachability, and returns config + auth. */
+    @Throws(Exception::class)
+    suspend fun authenticateJellyfin(
+        type: ProviderType,
+        serverUrl: String,
+        username: String,
+        password: String,
+        apiKey: String = "",
+        headers: Map<String, String> = emptyMap(),
+    ): Pair<ServerConfig, ServerAuth> {
+        val dialect = JellyfinDialect.forType(type)
+        val rawUrl = serverUrl.trim()
+        require(rawUrl.isNotEmpty()) { "Server URL must not be blank" }
+        val fullUrl = (if ("://" in rawUrl) rawUrl else "https://$rawUrl").trimEnd('/')
+        val cleanUser = username.trim()
+        val cleanKey = apiKey.trim()
+        val devName = currentDeviceName()
+
+        val (auth, resolvedUser) = runCatching {
+            withTimeout(10_000) {
+                if (cleanKey.isNotEmpty()) {
+                    JellyfinProvider.authenticateApiKey(
+                        http = http,
+                        baseUrl = fullUrl,
+                        apiKey = cleanKey,
+                        username = cleanUser,
+                        deviceId = deviceId,
+                        dialect = dialect,
+                        deviceName = devName,
+                        headers = headers,
+                    )
+                } else {
+                    require(cleanUser.isNotEmpty()) { "Username is required when signing in with a password" }
+                    val token = JellyfinProvider.authenticateByName(
+                        http = http,
+                        baseUrl = fullUrl,
+                        username = cleanUser,
+                        password = password,
+                        deviceId = deviceId,
+                        dialect = dialect,
+                        deviceName = devName,
+                        headers = headers,
+                    )
+                    token to cleanUser
+                }
+            }
+        }.getOrElse { throw Exception(redact(it.message) ?: it::class.simpleName ?: "Authentication failed") }
+
+        val config = ServerConfig(
+            id = newServerId(),
+            name = serverDisplayName(fullUrl),
+            type = type,
+            url = fullUrl,
+            username = resolvedUser,
+            headers = headers,
+        )
+        testServer(config, auth)
+        return config to auth
     }
 
     fun parseHeaders(raw: String): Map<String, String> = ServerManager.parseLegacyHeaders(raw)
@@ -1178,8 +1265,6 @@ class GrooveCore internal constructor(
             _soulSyncUnavailable.value = false
         }
     }
-
-    val deviceId: String = store.read("deviceId") ?: Uuid.random().toString().also { store.write("deviceId", it) }
 
     private val _hub = MutableStateFlow(loadHub())
     val hub: StateFlow<HubSettings> = _hub.asStateFlow()

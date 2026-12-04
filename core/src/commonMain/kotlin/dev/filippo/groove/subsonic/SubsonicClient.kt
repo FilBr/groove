@@ -19,10 +19,13 @@ import kotlin.random.Random
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-private val signedParams = Regex("""([?&](?:t|s|p|apiKey)=)[^&\s\])]+""")
+private val signedParams = Regex("""([?&](?:t|s|p|apiKey|api_key|X-Emby-Token)=)[^&\s\])]+""", RegexOption.IGNORE_CASE)
+private val authHeaderSecrets = Regex("""(\b(?:X-Emby-Token\s*[:=]\s*|Token\s*=\s*"?))[^",\s\])]+""", RegexOption.IGNORE_CASE)
 
-/** Error text with any Subsonic token, salt, password or API key in it masked, safe to log or show. */
-fun redact(text: String?): String? = text?.replace(signedParams, "$1…")
+/** Error text with any Subsonic, Jellyfin, or Emby token, salt, password or API key masked, safe to log or show. */
+fun redact(text: String?): String? = text
+    ?.replace(signedParams, "$1…")
+    ?.replace(authHeaderSecrets, "$1…")
 
 /** Saved login: an API key (OpenSubsonic), or md5(password + salt) so the password itself is never stored. */
 data class Credentials(
