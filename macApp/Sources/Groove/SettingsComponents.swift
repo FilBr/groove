@@ -909,31 +909,72 @@ struct RememberSpeakerVolumeToggle: View {
     }
 }
 
-/// One-time 6-digit pairing code with live expiry countdown.
+/// Crisp white-framed QR code rendered directly from the shared pure-Kotlin QR matrix.
+struct PairingQRCodeView: View {
+    let payload: String
+    var size: CGFloat = 140
+
+    var body: some View {
+        let matrix = QrCode.shared.encode(text: payload)
+        Canvas { context, canvasSize in
+            let n = Int(matrix.size)
+            let quiet = 4
+            let total = Double(n + quiet * 2)
+            let side = min(canvasSize.width, canvasSize.height)
+            let cell = side / total
+            let ox = (canvasSize.width - side) / 2.0
+            let oy = (canvasSize.height - side) / 2.0
+
+            var path = Path()
+            for y in 0..<n {
+                let y0 = oy + (Double(y + quiet) * cell).rounded()
+                let y1 = oy + (Double(y + quiet + 1) * cell).rounded()
+                let h = max(1.0, y1 - y0)
+                for x in 0..<n {
+                    guard matrix.module(x: Int32(x), y: Int32(y)) else { continue }
+                    let x0 = ox + (Double(x + quiet) * cell).rounded()
+                    let x1 = ox + (Double(x + quiet + 1) * cell).rounded()
+                    path.addRect(CGRect(x: x0, y: y0, width: max(1.0, x1 - x0), height: h))
+                }
+            }
+            context.fill(path, with: .color(.black))
+        }
+        .frame(width: size, height: size)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+/// Rotating 6-digit OTP pairing code and live QR code.
 struct PairingCodeView: View {
     let code: String
     let expiresMs: Int64
+    var qrPayload: String? = nil
     let onCancel: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("One-time pairing code")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
-            Text(String(code.prefix(3)) + " " + String(code.dropFirst(3)))
-                .font(.system(size: 32, weight: .bold).monospacedDigit())
-                .textSelection(.enabled)
-            CodeCountdown(expires: expiresMs)
-            Text("Enter this code on the new device under Set up with a code, or in Settings → Devices → Sync from another device. Both devices need to be on the same network.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Cancel", action: onCancel)
-                .controlSize(.small)
-                .padding(.top, 2)
+        let payload = qrPayload ?? PairingQr(code: code, host: nil, port: nil).encode()
+        HStack(alignment: .center, spacing: 18) {
+            PairingQRCodeView(payload: payload, size: 140)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Pairing code")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                Text(String(code.prefix(3)) + " " + String(code.dropFirst(3)))
+                    .font(.system(size: 32, weight: .bold).monospacedDigit())
+                    .textSelection(.enabled)
+                CodeCountdown(expires: expiresMs)
+                Text("Scan this QR code with Groove on iOS or Android, or enter the 6-digit code under Set up with a code or Settings → Devices. Both devices need to be on the same network.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Stop pairing", action: onCancel)
+                    .controlSize(.small)
+                    .padding(.top, 2)
+            }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
     }
 }
 
@@ -950,7 +991,7 @@ struct DeviceSyncSection: View {
 
         Section {
             if let code = activeCode {
-                PairingCodeView(code: code, expiresMs: state?.codeExpiresMs ?? 0) {
+                PairingCodeView(code: code, expiresMs: state?.codeExpiresMs ?? 0, qrPayload: state?.qrPayload) {
                     model.core.sync.stopPairing()
                 }
             } else if isPaired {
@@ -1032,19 +1073,27 @@ struct DeviceSyncSection: View {
 
 struct CodeCountdown: View {
     let expires: Int64
-    @State private var seconds = 0
+    @State private var remainingMs: Int64 = 0
 
     var body: some View {
-        Text("Expires in \(seconds / 60):\(String(format: "%02d", seconds % 60))")
-            .font(.callout.weight(.medium).monospacedDigit())
-            .foregroundStyle(seconds < 30 ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-            .task(id: expires) {
-                repeat {
-                    let now = Int64(Date().timeIntervalSince1970 * 1000)
-                    seconds = max(0, Int((expires - now) / 1000))
-                    try? await Task.sleep(for: .milliseconds(1000 - Int(now % 1000)))
-                } while seconds > 0 && !Task.isCancelled
-            }
+        let totalMs = Double(SettingsSync.companion.OTP_WINDOW_MS)
+        let seconds = Int((remainingMs + 999) / 1000)
+        let fraction = max(0.0, min(1.0, Double(remainingMs) / totalMs))
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Refreshes in \(seconds / 60):\(String(format: "%02d", seconds % 60))")
+                .font(.callout.weight(.medium).monospacedDigit())
+                .foregroundStyle(.secondary)
+            ProgressView(value: fraction)
+                .progressViewStyle(.linear)
+                .frame(maxWidth: 180)
+        }
+        .task(id: expires) {
+            repeat {
+                let now = Int64(Date().timeIntervalSince1970 * 1000)
+                remainingMs = max(0, expires - now)
+                try? await Task.sleep(for: .milliseconds(250))
+            } while remainingMs > 0 && !Task.isCancelled
+        }
     }
 }
 

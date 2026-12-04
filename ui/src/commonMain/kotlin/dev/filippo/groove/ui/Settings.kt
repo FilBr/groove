@@ -1,5 +1,6 @@
 package dev.filippo.groove.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Wifi
@@ -67,6 +69,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
@@ -83,11 +87,15 @@ import dev.filippo.groove.provider.PlexPin
 import dev.filippo.groove.provider.PlexResource
 import dev.filippo.groove.provider.ProviderType
 import dev.filippo.groove.provider.ServerAuth
+import dev.filippo.groove.sync.PairingQr
+import dev.filippo.groove.sync.QrCode
+import dev.filippo.groove.sync.SettingsSync
 import dev.filippo.groove.provider.ServerConfig
 import dev.filippo.groove.provider.ServerManager
 import dev.filippo.groove.subsonic.Credentials
 import dev.filippo.groove.subsonic.redact
 import kotlinx.coroutines.Job
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -769,40 +777,41 @@ private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
                     placeholder = urlPlaceholder,
                     keyboard = if (isLocal) KeyboardType.Text else KeyboardType.Uri,
                 )
+                val isOpenSubsonic = providerType == ProviderType.OPENSUBSONIC
                 if (!isLocal) {
                     GlassField("Local URL (optional)", localUrl, placeholder = localPlaceholder, keyboard = KeyboardType.Uri)
-                    if (isJellyfinFamily) {
+                    if (isJellyfinFamily || isOpenSubsonic) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip("Password", !useApiKey) { if (!busy) { useApiKey = false; error = null } }
                             FilterChip("API key", useApiKey) { if (!busy) { useApiKey = true; error = null } }
                         }
                         if (useApiKey) {
-                            GlassField("API key", apiKey, placeholder = if (existing != null) "Leave blank to keep current" else "Server API key", secret = true)
-                            GlassField("Username (optional)", username, placeholder = "Matches a specific user if multiple exist")
+                            GlassField(
+                                label = "API key",
+                                state = apiKey,
+                                placeholder = if (existing != null) "Leave blank to keep current" else if (isOpenSubsonic) "Navidrome API key (${Credentials.API_KEY_PREFIX}…)" else "Server API key",
+                                secret = true,
+                            )
+                            if (isJellyfinFamily) {
+                                GlassField("Username (optional)", username, placeholder = "Matches a specific user if multiple exist")
+                            }
                         } else {
                             GlassField("Username", username, placeholder = "Account username")
                             GlassField("Password", secret, placeholder = if (existing != null) "Leave blank to keep current" else "Account password", secret = true)
                         }
                     } else {
                         if (!isPlex) {
-                            val userLabel = if (providerType == ProviderType.OPENSUBSONIC) "Username" else "Username (optional)"
-                            val userPlaceholder = when (providerType) {
-                                ProviderType.OPENSUBSONIC -> "Optional with Navidrome API key"
-                                ProviderType.WEBDAV -> "Basic auth user (blank for bearer token)"
-                                else -> "Optional"
-                            }
-                            GlassField(userLabel, username, placeholder = userPlaceholder)
+                            val userPlaceholder = if (providerType == ProviderType.WEBDAV) "Basic auth user (blank for bearer token)" else "Optional"
+                            GlassField("Username (optional)", username, placeholder = userPlaceholder)
                         }
                         val secretLabel = when (providerType) {
                             ProviderType.PLEX -> "X-Plex-Token"
-                            ProviderType.OPENSUBSONIC -> "Password or API key"
                             ProviderType.WEBDAV -> "Password or bearer token (optional)"
                             else -> "Password (optional)"
                         }
                         val secretPlaceholder = when {
                             existing != null -> "Leave blank to keep current"
                             isPlex -> "Plex authentication token"
-                            providerType == ProviderType.OPENSUBSONIC -> "Password or ${Credentials.API_KEY_PREFIX}…"
                             else -> "Optional"
                         }
                         GlassField(label = secretLabel, state = secret, placeholder = secretPlaceholder, secret = true)
@@ -814,8 +823,8 @@ private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
                 val canSave = !busy && url.text.isNotBlank() && when {
                     existing != null -> true
                     isLocal || providerType == ProviderType.LMS || providerType == ProviderType.WEBDAV -> true
-                    isJellyfinFamily && useApiKey -> apiKey.text.isNotBlank()
-                    isJellyfinFamily -> username.text.isNotBlank() && secret.text.isNotBlank()
+                    (isJellyfinFamily || isOpenSubsonic) && useApiKey -> apiKey.text.isNotBlank()
+                    isJellyfinFamily || isOpenSubsonic -> username.text.isNotBlank() && secret.text.isNotBlank()
                     else -> secret.text.isNotBlank()
                 }
                 FlowRow(
@@ -863,20 +872,22 @@ private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
                                 }.onFailure { error = redact(it.message) ?: "Couldn't connect to server" }
                             } else {
                                 val serverId = existing?.id ?: core.newServerId()
-                                val config = ServerConfig(serverId, displayName, providerType, fullUrl, fullLocal, existing?.enabled ?: true, user, parsedHeaders)
+                                val effectiveUser = if (isOpenSubsonic && useApiKey) "" else user
+                                val effectiveSecret = if (isOpenSubsonic && useApiKey) key else pass
+                                val config = ServerConfig(serverId, displayName, providerType, fullUrl, fullLocal, existing?.enabled ?: true, effectiveUser, parsedHeaders)
                                 val auth = when {
-                                    !isLocal && pass.isBlank() && existing != null -> core.serverManager.auth(existing.id)
+                                    !isLocal && effectiveSecret.isBlank() && existing != null -> core.serverManager.auth(existing.id)
                                     isPlex -> {
                                         val prevClientId = (existing?.let { core.serverManager.auth(it.id) } as? ServerAuth.AccessToken)
                                             ?.clientId?.takeIf { it.isNotBlank() } ?: core.deviceId
-                                        core.plexAuth(pass, prevClientId)
+                                        core.plexAuth(effectiveSecret, prevClientId)
                                     }
-                                    else -> core.serverAuth(providerType, fullUrl, user, pass)
+                                    else -> core.serverAuth(providerType, fullUrl, effectiveUser, effectiveSecret)
                                 }
                                 runCatching { core.testServer(config, auth) }
                                     .onSuccess {
                                         if (existing == null) core.addServer(config, auth)
-                                        else core.updateServer(config, if (!isLocal && pass.isBlank()) null else auth)
+                                        else core.updateServer(config, if (!isLocal && effectiveSecret.isBlank()) null else auth)
                                         core.scope.launch { runCatching { core.syncLibraries(config.id) } }
                                         app.showMessage(if (existing == null) "Added $displayName" else "Updated $displayName")
                                         onDismiss()
@@ -1224,14 +1235,37 @@ internal fun ShareSettingsGroup(full: Boolean) {
         when {
             activeCode != null -> {
                 GroupContent {
-                    Kicker("One-time pairing code")
-                    Text(activeCode.chunked(3).joinToString(" "), style = display(36.sp, FontWeight.Black))
-                    CodeCountdown(state.codeExpiresMs)
-                    Text(
-                        "Enter this code on the new device under “$SETUP_CODE_LABEL”, or in Settings → Devices → Sync from another device. Both devices need to be on the same network.",
-                        style = body(13.sp, color = Ink.secondary),
-                    )
-                    OutlineButton("Cancel", Icons.Default.Close) { core.sync.stopPairing() }
+                    val payload = state.qrPayload ?: PairingQr(activeCode).encode()
+                    val codeDetails: @Composable () -> Unit = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Kicker("Pairing code")
+                            Text(activeCode.chunked(3).joinToString(" "), style = display(36.sp, FontWeight.Black))
+                            CodeCountdown(state.codeExpiresMs)
+                            Text(
+                                "Scan this QR code with Groove on mobile, or enter the 6-digit code under “$SETUP_CODE_LABEL” or Settings → Devices. Both devices need to be on the same network.",
+                                style = body(13.sp, color = Ink.secondary),
+                            )
+                            OutlineButton("Stop pairing", Icons.Default.Close) { core.sync.stopPairing() }
+                        }
+                    }
+                    if (LocalWide.current) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            PairingQrView(payload, Modifier.size(164.dp))
+                            Box(Modifier.weight(1f)) { codeDetails() }
+                        }
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            PairingQrView(payload, Modifier.size(188.dp))
+                            codeDetails()
+                        }
+                    }
                 }
             }
             state.paired -> {
@@ -1298,30 +1332,108 @@ private fun JoinCodeDialog(onDismiss: () -> Unit) {
     }
 }
 
+/** Renders a crisp QR code with a 4-module white quiet zone. */
 @Composable
-private fun CodeCountdown(expiresMs: Long) {
-    fun left() = ((expiresMs - kotlin.time.Clock.System.now().toEpochMilliseconds()) / 1000).coerceAtLeast(0)
-    var seconds by remember(expiresMs) { mutableStateOf(left()) }
-    LaunchedEffect(expiresMs) {
-        while (seconds > 0) {
-            delay(1000 - kotlin.time.Clock.System.now().toEpochMilliseconds() % 1000)
-            seconds = left()
+internal fun PairingQrView(payload: String, modifier: Modifier = Modifier) {
+    val matrix = remember(payload) { QrCode.encode(payload) }
+    Box(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White),
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val quiet = 4
+            val total = matrix.size + quiet * 2
+            val side = minOf(size.width, size.height)
+            val cell = side / total
+            val ox = (size.width - side) / 2f
+            val oy = (size.height - side) / 2f
+            for (y in 0 until matrix.size) {
+                val y0 = oy + ((y + quiet) * cell).roundToInt()
+                val y1 = oy + ((y + quiet + 1) * cell).roundToInt()
+                val h = (y1 - y0).coerceAtLeast(1f)
+                for (x in 0 until matrix.size) {
+                    if (!matrix.module(x, y)) continue
+                    val x0 = ox + ((x + quiet) * cell).roundToInt()
+                    val x1 = ox + ((x + quiet + 1) * cell).roundToInt()
+                    drawRect(
+                        color = Color.Black,
+                        topLeft = Offset(x0, y0),
+                        size = Size((x1 - x0).coerceAtLeast(1f), h),
+                    )
+                }
+            }
         }
     }
-    Text(
-        "Expires in ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}",
-        style = body(13.sp, FontWeight.Medium, if (seconds < 30) ErrorRed else Ink.secondary),
-    )
 }
 
-/** Code field for joining another device's sync; used in JoinCodeDialog and LoginScreen. */
+@Composable
+private fun CodeCountdown(expiresMs: Long) {
+    fun remainingMs() = (expiresMs - kotlin.time.Clock.System.now().toEpochMilliseconds()).coerceAtLeast(0L)
+    var leftMs by remember(expiresMs) { mutableStateOf(remainingMs()) }
+    LaunchedEffect(expiresMs) {
+        while (leftMs > 0L) {
+            delay(250L)
+            leftMs = remainingMs()
+        }
+    }
+    val seconds = (leftMs + 999L) / 1000L
+    val fraction = (leftMs.toFloat() / SettingsSync.OTP_WINDOW_MS.toFloat()).coerceIn(0f, 1f)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "Refreshes in ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}",
+            style = body(13.sp, FontWeight.Medium, Ink.secondary),
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(CircleShape)
+                .background(Ink.secondary.copy(alpha = 0.2f)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(fraction)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(AppColors.secondary),
+            )
+        }
+    }
+}
+
+/** Code field and optional QR scanner for joining another device's sync. */
 @Composable
 internal fun JoinWithCode(cancel: Boolean = true, onDone: () -> Unit) {
-    val core = LocalApp.current.core
+    val app = LocalApp.current
+    val core = app.core
+    val scanQr = app.onScanQr
     val code = rememberTextFieldState()
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    fun submit(raw: String) {
+        busy = true
+        status = null
+        scope.launch {
+            try {
+                core.setUpFromDevice(raw)
+                onDone()
+            } catch (e: Exception) {
+                println("GrooveSync join failed: ${redact(e.message)}")
+                status = e.message ?: "Couldn't sync (${e::class.simpleName})"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    if (scanQr != null) {
+        OutlineButton("Scan QR code", Icons.Default.QrCodeScanner, enabled = !busy) {
+            scanQr { scanned -> submit(scanned) }
+        }
+    }
     GlassField("6-digit code", code, placeholder = "123 456", keyboard = KeyboardType.Number)
     status?.let { StatusLine(Tone.Error, it) }
     FlowRow(
@@ -1336,19 +1448,7 @@ internal fun JoinWithCode(cancel: Boolean = true, onDone: () -> Unit) {
             enabled = code.text.count { it.isDigit() } == 6 && !busy,
             busy = busy,
         ) {
-            busy = true
-            status = null
-            scope.launch {
-                try {
-                    core.setUpFromDevice(code.text.toString())
-                    onDone()
-                } catch (e: Exception) {
-                    println("GrooveSync join failed: ${redact(e.message)}")
-                    status = e.message ?: "Couldn't sync (${e::class.simpleName})"
-                } finally {
-                    busy = false
-                }
-            }
+            submit(code.text.toString())
         }
     }
 }

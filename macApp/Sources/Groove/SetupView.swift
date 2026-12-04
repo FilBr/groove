@@ -273,7 +273,7 @@ private struct DevicesStep: View {
         }
         Section {
             if let code = model.sync?.code {
-                PairingCodeView(code: code, expiresMs: model.sync?.codeExpiresMs ?? 0) {
+                PairingCodeView(code: code, expiresMs: model.sync?.codeExpiresMs ?? 0, qrPayload: model.sync?.qrPayload) {
                     model.core.sync.stopPairing()
                 }
             } else {

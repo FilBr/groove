@@ -293,10 +293,12 @@ private struct IOSAddServerSheet: View {
     private var isPlex: Bool { providerType == .plex }
     private var isLocal: Bool { providerType == .local }
 
+    private var isOpenSubsonic: Bool { providerType == .opensubsonic }
+
     private var canSave: Bool {
         guard !busy, !url.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         if isLocal || providerType == .lms || providerType == .webdav { return true }
-        if isJellyfinFamily {
+        if isJellyfinFamily || isOpenSubsonic {
             return useApiKey
                 ? !apiKey.trimmingCharacters(in: .whitespaces).isEmpty
                 : !username.trimmingCharacters(in: .whitespaces).isEmpty && !secret.isEmpty
@@ -326,17 +328,22 @@ private struct IOSAddServerSheet: View {
                 }
                 if !isLocal {
                     Section("Credentials") {
-                        if isJellyfinFamily {
+                        if isJellyfinFamily || isOpenSubsonic {
                             Picker("Authentication", selection: $useApiKey) {
                                 Text("Password").tag(false)
                                 Text("API key").tag(true)
                             }
                             .pickerStyle(.segmented)
                             if useApiKey {
-                                SecureField("Server API key", text: $apiKey)
-                                TextField("Username (optional)", text: $username)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
+                                SecureField(
+                                    isOpenSubsonic ? "Navidrome API key (\(Credentials.companion.API_KEY_PREFIX)…)" : "Server API key",
+                                    text: $apiKey
+                                )
+                                if isJellyfinFamily {
+                                    TextField("Username (optional)", text: $username)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                }
                             } else {
                                 TextField("Username", text: $username)
                                     .textInputAutocapitalization(.never)
@@ -345,12 +352,12 @@ private struct IOSAddServerSheet: View {
                             }
                         } else {
                             if !isPlex {
-                                TextField(providerType == .opensubsonic ? "Username" : "Username (optional)", text: $username)
+                                TextField("Username (optional)", text: $username)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                             }
                             SecureField(
-                                isPlex ? "X-Plex-Token" : (providerType == .opensubsonic ? "Password or API key" : "Password or token (optional)"),
+                                isPlex ? "X-Plex-Token" : "Password or token (optional)",
                                 text: $secret
                             )
                         }
@@ -420,6 +427,8 @@ private struct IOSAddServerSheet: View {
                     model.core.addServer(config: config, auth: auth)
                     savedConfig = config
                 } else {
+                    let effectiveUser = (isOpenSubsonic && useApiKey) ? "" : user
+                    let effectiveSecret = (isOpenSubsonic && useApiKey) ? key : pass
                     let config = ServerConfig(
                         id: UUID().uuidString.lowercased(),
                         name: displayName,
@@ -427,10 +436,10 @@ private struct IOSAddServerSheet: View {
                         url: fullUrl,
                         localUrl: fullLocal,
                         enabled: true,
-                        username: user,
+                        username: effectiveUser,
                         headers: [:]
                     )
-                    let auth = model.core.serverAuth(type: providerType, url: fullUrl, username: user, secret: pass)
+                    let auth = model.core.serverAuth(type: providerType, url: fullUrl, username: effectiveUser, secret: effectiveSecret)
                     _ = try await model.core.testServer(config: config, auth: auth)
                     model.core.addServer(config: config, auth: auth)
                     savedConfig = config
@@ -860,6 +869,22 @@ private struct IOSDevicesSettings: View {
     @State private var joinCode = ""
     @State private var joining = false
     @State private var joinError: String?
+    @State private var showScanner = false
+
+    private func join(with raw: String) {
+        joining = true
+        joinError = nil
+        Task {
+            do {
+                try await model.setUpFromDevice(code: raw.trimmingCharacters(in: .whitespacesAndNewlines))
+                joinCode = ""
+                model.showToast("Synced settings")
+            } catch {
+                joinError = error.localizedDescription
+            }
+            joining = false
+        }
+    }
 
     var body: some View {
         let syncState = model.sync
@@ -879,39 +904,64 @@ private struct IOSDevicesSettings: View {
 
             Section("Settings sync") {
                 if let code = syncState?.code {
-                    LabeledContent("Pairing code", value: code)
+                    let payload = syncState?.qrPayload ?? PairingQr(code: code, host: nil, port: nil).encode()
+                    VStack(spacing: 12) {
+                        PairingQRCodeView(payload: payload, size: 184)
+                        Text(String(code.prefix(3)) + " " + String(code.dropFirst(3)))
+                            .font(.system(size: 32, weight: .bold).monospacedDigit())
+                            .textSelection(.enabled)
+                        PairingCodeCountdown(expiresMs: syncState?.codeExpiresMs ?? 0)
+                        Text("Scan this QR code or enter the 6-digit code on another Groove device on the same Wi-Fi network.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+
                     Button("Stop pairing") { model.core.sync.stopPairing() }
                 } else {
-                    Button("Show pairing code") { model.core.sync.startPairing() }
+                    Button {
+                        model.core.sync.startPairing()
+                    } label: {
+                        Label("Show pairing code", systemImage: "qrcode")
+                    }
+                }
+
+                if let message = syncState?.message {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
 
                 if syncState?.paired == true {
                     Button("Sync now") { model.core.sync.syncNow() }
                     Button("Stop syncing", role: .destructive) { model.core.sync.leave() }
                 } else {
+                    Button {
+                        showScanner = true
+                    } label: {
+                        Label("Scan QR Code", systemImage: "qrcode.viewfinder")
+                    }
+                    .disabled(joining)
+
                     HStack {
                         TextField("Enter 6-digit code", text: $joinCode)
                             .keyboardType(.numberPad)
                         Button("Join") {
-                            joining = true
-                            joinError = nil
-                            Task {
-                                do {
-                                    try await model.setUpFromDevice(code: joinCode.trimmingCharacters(in: .whitespacesAndNewlines))
-                                    joinCode = ""
-                                    model.showToast("Synced settings")
-                                } catch {
-                                    joinError = error.localizedDescription
-                                }
-                                joining = false
-                            }
+                            join(with: joinCode)
                         }
-                        .disabled(joining || joinCode.count < 6)
+                        .disabled(joining || joinCode.filter(\.isNumber).count < 6)
                     }
                     if let joinError {
                         Text(joinError).font(.caption).foregroundStyle(.red)
                     }
                 }
+            }
+        }
+        .sheet(isPresented: $showScanner) {
+            QRScannerSheet { scanned in
+                join(with: scanned)
             }
         }
         .onAppear {

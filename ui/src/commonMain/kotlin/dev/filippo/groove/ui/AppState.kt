@@ -54,6 +54,8 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
 
     /** Asks for the permission needed to read the Wi-Fi name (Android); null where it isn't available. */
     var requestWifiName: (() -> Unit)? = null
+    /** Launches a QR scanner (Android) and delivers the scanned payload; null where unavailable. */
+    var onScanQr: ((onResult: (String) -> Unit) -> Unit)? = null
     /** Loudness of a song in evenly spaced slices, 0..1, for the waveform seek bar; null where it isn't available. */
     var waveform: (suspend (Song) -> FloatArray?)? = null
     val prefs = Prefs(core).also { activePrefs = it }

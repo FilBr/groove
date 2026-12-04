@@ -409,6 +409,7 @@ private struct ServerEditorSheet: View {
 
     private static let supportedTypes: [ProviderType] = [.opensubsonic, .jellyfin, .emby, .plex, .lms, .webdav, .local]
 
+    private var isOpenSubsonic: Bool { providerType == .opensubsonic }
     private var isJellyfinFamily: Bool { providerType == .jellyfin || providerType == .emby }
     private var isPlex: Bool { providerType == .plex }
     private var isLocal: Bool { providerType == .local }
@@ -460,7 +461,7 @@ private struct ServerEditorSheet: View {
         guard !busy, !url.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         if existing != nil { return true }
         if isLocal || providerType == .lms || providerType == .webdav { return true }
-        if isJellyfinFamily {
+        if isJellyfinFamily || isOpenSubsonic {
             return useApiKey
                 ? !apiKey.trimmingCharacters(in: .whitespaces).isEmpty
                 : !username.trimmingCharacters(in: .whitespaces).isEmpty && !secret.isEmpty
@@ -630,7 +631,7 @@ private struct ServerEditorSheet: View {
                     text: $localUrl,
                     prompt: isJellyfinFamily ? "http://192.168.1.10:8096" : (isPlex ? "http://192.168.1.10:32400" : (providerType == .lms ? "http://192.168.1.10:9000" : "http://192.168.1.10:4533"))
                 )
-                if isJellyfinFamily {
+                if isJellyfinFamily || isOpenSubsonic {
                     Picker("Authentication", selection: $useApiKey) {
                         Text("Password").tag(false)
                         Text("API key").tag(true)
@@ -640,8 +641,15 @@ private struct ServerEditorSheet: View {
                     .disabled(busy)
                     .onChange(of: useApiKey) { _, _ in error = nil }
                     if useApiKey {
-                        sheetField("API key", text: $apiKey, prompt: existing != nil ? "Leave blank to keep current" : "Server API key", secure: true)
-                        sheetField("Username (optional)", text: $username, prompt: "Matches a specific user if multiple exist")
+                        sheetField(
+                            "API key",
+                            text: $apiKey,
+                            prompt: existing != nil ? "Leave blank to keep current" : (isOpenSubsonic ? "Navidrome API key (\(Credentials.companion.API_KEY_PREFIX)…)" : "Server API key"),
+                            secure: true
+                        )
+                        if isJellyfinFamily {
+                            sheetField("Username (optional)", text: $username, prompt: "Matches a specific user if multiple exist")
+                        }
                     } else {
                         sheetField("Username", text: $username, prompt: "Account username")
                         sheetField("Password", text: $secret, prompt: existing != nil ? "Leave blank to keep current" : "Account password", secure: true)
@@ -649,16 +657,13 @@ private struct ServerEditorSheet: View {
                 } else {
                     if !isPlex {
                         sheetField(
-                            providerType == .opensubsonic ? "Username" : "Username (optional)",
+                            "Username (optional)",
                             text: $username,
-                            prompt: providerType == .opensubsonic
-                                ? "Optional with Navidrome API key"
-                                : (providerType == .webdav ? "Basic auth user (blank for bearer token)" : "Optional")
+                            prompt: providerType == .webdav ? "Basic auth user (blank for bearer token)" : "Optional"
                         )
                     }
                     let secretLabel: String = switch providerType {
                     case .plex: "X-Plex-Token"
-                    case .opensubsonic: "Password or API key"
                     case .webdav: "Password or bearer token (optional)"
                     default: "Password (optional)"
                     }
@@ -666,8 +671,6 @@ private struct ServerEditorSheet: View {
                         "Leave blank to keep current"
                     } else if isPlex {
                         "Plex authentication token"
-                    } else if providerType == .opensubsonic {
-                        "Password or \(Credentials.companion.API_KEY_PREFIX)…"
                     } else {
                         "Optional"
                     }
@@ -871,6 +874,8 @@ private struct ServerEditorSheet: View {
                     }
                 } else {
                     let serverId = existing?.id ?? UUID().uuidString.lowercased()
+                    let effectiveUser = (selectedType == .opensubsonic && useApiKey) ? "" : user
+                    let effectiveSecret = (selectedType == .opensubsonic && useApiKey) ? key : pass
                     let config = ServerConfig(
                         id: serverId,
                         name: displayName,
@@ -878,24 +883,24 @@ private struct ServerEditorSheet: View {
                         url: fullUrl,
                         localUrl: fullLocal,
                         enabled: existing?.enabled ?? true,
-                        username: user,
+                        username: effectiveUser,
                         headers: parsedHeaders
                     )
                     let auth: any ServerAuth
-                    if !isLocal, pass.isEmpty, let existing {
+                    if !isLocal, effectiveSecret.isEmpty, let existing {
                         auth = model.core.serverManager.auth(id: existing.id)
                     } else if isPlex {
                         let prevClient = (existing.flatMap { model.core.serverManager.auth(id: $0.id) as? ServerAuthAccessToken })?.clientId
                         let clientId = (prevClient?.isEmpty == false ? prevClient! : model.core.deviceId)
-                        auth = model.core.plexAuth(token: pass, clientId: clientId)
+                        auth = model.core.plexAuth(token: effectiveSecret, clientId: clientId)
                     } else {
-                        auth = model.core.serverAuth(type: selectedType, url: fullUrl, username: user, secret: pass)
+                        auth = model.core.serverAuth(type: selectedType, url: fullUrl, username: effectiveUser, secret: effectiveSecret)
                     }
                     _ = try await model.core.testServer(config: config, auth: auth)
                     if existing == nil {
                         model.core.addServer(config: config, auth: auth)
                     } else {
-                        model.core.updateServer(config: config, auth: (!isLocal && pass.isEmpty) ? nil : auth)
+                        model.core.updateServer(config: config, auth: (!isLocal && effectiveSecret.isEmpty) ? nil : auth)
                     }
                     savedConfig = config
                 }

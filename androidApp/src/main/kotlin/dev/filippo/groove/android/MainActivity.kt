@@ -22,6 +22,7 @@ import dev.filippo.groove.ui.AppColors
 
 class MainActivity : ComponentActivity() {
     private var started = false
+    private var pendingQrCallback: ((String) -> Unit)? = null
 
     // Without a secure lock screen the activity stays resumed with the screen off, so watch the screen too.
     private val screen = object : BroadcastReceiver() {
@@ -55,6 +56,18 @@ class MainActivity : ComponentActivity() {
         }
         app.requestWifiName = {
             askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        }
+        val scanQrLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val payload = result.data?.getStringExtra(QrScannerActivity.EXTRA_QR_PAYLOAD)
+            val callback = pendingQrCallback
+            pendingQrCallback = null
+            if (result.resultCode == RESULT_OK && !payload.isNullOrBlank()) {
+                callback?.invoke(payload)
+            }
+        }
+        app.onScanQr = { onResult ->
+            pendingQrCallback = onResult
+            scanQrLauncher.launch(Intent(this, QrScannerActivity::class.java))
         }
         setContent {
             BackHandler(enabled = app.canGoBack) { app.back() }
