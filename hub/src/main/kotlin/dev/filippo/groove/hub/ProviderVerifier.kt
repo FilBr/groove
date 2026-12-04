@@ -36,7 +36,9 @@ class JellyfinVerifier(
     }
 
     private suspend fun fetchUser(token: String): String? = runCatching {
+        val safeToken = token.replace("\"", "")
         val response = http.get("${baseUrl.trimEnd('/')}/Users/Me") {
+            header(HttpHeaders.Authorization, "MediaBrowser Token=\"$safeToken\"")
             header("X-Emby-Token", token)
             header(HttpHeaders.Accept, "application/json")
         }

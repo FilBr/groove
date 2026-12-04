@@ -134,8 +134,11 @@ class LibraryRepository(private val database: LibraryDatabase) {
         filter: SourceFilter = SourceFilter.ALL,
     ): UnifiedArtistDetail? = database.read { conn ->
         val allRows = loadArtistRows(conn, filter)
-        val resolvedKey = allRows.firstOrNull { it.canonicalId == artistKey }?.mergeKey() ?: artistKey
-        val matching = allRows.filter { it.mergeKey() == resolvedKey }
+        val grouped = groupArtistRows(allRows)
+        val resolvedKey = grouped.entries.firstOrNull { (key, rows) ->
+            key == artistKey || rows.any { it.canonicalId == artistKey || it.mergeKey() == artistKey }
+        }?.key ?: return@read null
+        val matching = grouped[resolvedKey].orEmpty()
         if (matching.isEmpty()) return@read null
         val unified = buildUnifiedArtist(resolvedKey, matching)
         val sourceCanonicalIds = matching.map { it.canonicalId }
@@ -209,9 +212,11 @@ class LibraryRepository(private val database: LibraryDatabase) {
                 emptyList()
             } else {
                 val allRows = loadArtistRows(conn, filter)
-                val rowsById = allRows.associateBy { it.canonicalId }
-                val orderedKeys = artistIds.mapNotNull { rowsById[it]?.mergeKey() }.distinct()
-                val grouped = allRows.groupBy { it.mergeKey() }
+                val grouped = groupArtistRows(allRows)
+                val keyByRowId = buildMap {
+                    grouped.forEach { (key, rows) -> rows.forEach { put(it.canonicalId, key) } }
+                }
+                val orderedKeys = artistIds.mapNotNull { keyByRowId[it] }.distinct()
                 orderedKeys.mapNotNull { key -> grouped[key]?.let { buildUnifiedArtist(key, it) } }
             }
 
@@ -312,8 +317,30 @@ class LibraryRepository(private val database: LibraryDatabase) {
         }
     }
 
+    private fun groupArtistRows(rows: List<ArtistRow>): Map<String, List<ArtistRow>> {
+        val mbidByNormName = mutableMapOf<String, MutableSet<String>>()
+        for (row in rows) {
+            val mbid = row.musicBrainzId?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: continue
+            val norm = row.normalizedName.takeIf { it.isNotEmpty() } ?: row.name.trim().lowercase()
+            if (norm.isNotEmpty()) mbidByNormName.getOrPut(norm) { linkedSetOf() }.add("mbid:$mbid")
+        }
+        val grouped = linkedMapOf<String, MutableList<ArtistRow>>()
+        for (row in rows) {
+            val mbid = row.musicBrainzId?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            val key = if (mbid != null) {
+                "mbid:$mbid"
+            } else {
+                val norm = row.normalizedName.takeIf { it.isNotEmpty() } ?: row.name.trim().lowercase()
+                val uniqueMbidKey = mbidByNormName[norm]?.singleOrNull()
+                uniqueMbidKey ?: row.mergeKey()
+            }
+            grouped.getOrPut(key) { mutableListOf() }.add(row)
+        }
+        return grouped
+    }
+
     private fun mergeArtists(rows: List<ArtistRow>): List<UnifiedArtist> =
-        rows.groupBy { it.mergeKey() }
+        groupArtistRows(rows)
             .map { (key, group) -> buildUnifiedArtist(key, group) }
             .sortedWith(compareBy<UnifiedArtist> { it.name.lowercase() }.thenBy { it.key })
 

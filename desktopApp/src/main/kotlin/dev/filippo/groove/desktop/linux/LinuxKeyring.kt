@@ -134,37 +134,37 @@ class SecretPayload(
     @field:Position(3) @JvmField val contentType: String,
 ) : Struct()
 
-class OpenSessionReply(
-    @field:Position(0) @JvmField val output: Variant<*>,
-    @field:Position(1) @JvmField val result: DBusPath,
+class OpenSessionReply<A, B>(
+    @field:Position(0) @JvmField val output: A,
+    @field:Position(1) @JvmField val result: B,
 ) : Tuple()
 
-class SearchItemsReply(
-    @field:Position(0) @JvmField val unlocked: List<DBusPath>,
-    @field:Position(1) @JvmField val locked: List<DBusPath>,
+class SearchItemsReply<A, B>(
+    @field:Position(0) @JvmField val unlocked: A,
+    @field:Position(1) @JvmField val locked: B,
 ) : Tuple()
 
-class UnlockReply(
-    @field:Position(0) @JvmField val unlocked: List<DBusPath>,
-    @field:Position(1) @JvmField val prompt: DBusPath,
+class UnlockReply<A, B>(
+    @field:Position(0) @JvmField val unlocked: A,
+    @field:Position(1) @JvmField val prompt: B,
 ) : Tuple()
 
-class CreateItemReply(
-    @field:Position(0) @JvmField val item: DBusPath,
-    @field:Position(1) @JvmField val prompt: DBusPath,
+class CreateItemReply<A, B>(
+    @field:Position(0) @JvmField val item: A,
+    @field:Position(1) @JvmField val prompt: B,
 ) : Tuple()
 
 @DBusInterfaceName("org.freedesktop.Secret.Service")
 interface SecretService : DBusInterface {
-    fun OpenSession(algorithm: String, input: Variant<*>): OpenSessionReply
-    fun Unlock(objects: List<DBusPath>): UnlockReply
-    fun SearchItems(attributes: Map<String, String>): SearchItemsReply
+    fun OpenSession(algorithm: String, input: Variant<*>): OpenSessionReply<Variant<*>, DBusPath>
+    fun Unlock(objects: List<DBusPath>): UnlockReply<List<DBusPath>, DBusPath>
+    fun SearchItems(attributes: Map<String, String>): SearchItemsReply<List<DBusPath>, List<DBusPath>>
     fun GetSecrets(items: List<DBusPath>, session: DBusPath): Map<DBusPath, SecretPayload>
 }
 
 @DBusInterfaceName("org.freedesktop.Secret.Collection")
 interface SecretCollection : DBusInterface {
-    fun CreateItem(properties: Map<String, Variant<*>>, secret: SecretPayload, replace: Boolean): CreateItemReply
+    fun CreateItem(properties: Map<String, Variant<*>>, secret: SecretPayload, replace: Boolean): CreateItemReply<DBusPath, DBusPath>
 }
 
 @DBusInterfaceName("org.freedesktop.Secret.Item")

@@ -66,9 +66,9 @@ class MenuLayoutNode(
     @field:Position(2) @JvmField val children: List<Variant<*>>,
 ) : Struct()
 
-class MenuLayoutReply(
-    @field:Position(0) @JvmField val revision: UInt32,
-    @field:Position(1) @JvmField val layout: MenuLayoutNode,
+class MenuLayoutReply<A, B>(
+    @field:Position(0) @JvmField val revision: A,
+    @field:Position(1) @JvmField val layout: B,
 ) : Tuple()
 
 class MenuGroupProperty(
@@ -83,9 +83,9 @@ class MenuEvent(
     @field:Position(3) @JvmField val timestamp: UInt32,
 ) : Struct()
 
-class AboutToShowGroupReply(
-    @field:Position(0) @JvmField val updatesNeeded: List<Int>,
-    @field:Position(1) @JvmField val idErrors: List<Int>,
+class AboutToShowGroupReply<A, B>(
+    @field:Position(0) @JvmField val updatesNeeded: A,
+    @field:Position(1) @JvmField val idErrors: B,
 ) : Tuple()
 
 @DBusInterfaceName("org.kde.StatusNotifierWatcher")
@@ -108,13 +108,13 @@ interface StatusNotifierItem : DBusInterface {
 
 @DBusInterfaceName("com.canonical.dbusmenu")
 interface DbusMenu : DBusInterface {
-    fun GetLayout(parentId: Int, recursionDepth: Int, propertyNames: List<String>): MenuLayoutReply
+    fun GetLayout(parentId: Int, recursionDepth: Int, propertyNames: List<String>): MenuLayoutReply<UInt32, MenuLayoutNode>
     fun GetGroupProperties(ids: List<Int>, propertyNames: List<String>): List<MenuGroupProperty>
     fun GetProperty(id: Int, name: String): Variant<*>
     fun Event(id: Int, eventId: String, data: Variant<*>, timestamp: UInt32)
     fun EventGroup(events: List<MenuEvent>): List<Int>
     fun AboutToShow(id: Int): Boolean
-    fun AboutToShowGroup(ids: List<Int>): AboutToShowGroupReply
+    fun AboutToShowGroup(ids: List<Int>): AboutToShowGroupReply<List<Int>, List<Int>>
 
     class LayoutUpdated(path: String, val revision: UInt32, val parent: Int) : DBusSignal(path, revision, parent)
 }
@@ -175,7 +175,7 @@ class LinuxTray private constructor(
     private val menu = object : DbusMenu, Properties {
         override fun getObjectPath(): String = MENU_PATH
 
-        override fun GetLayout(parentId: Int, recursionDepth: Int, propertyNames: List<String>): MenuLayoutReply {
+        override fun GetLayout(parentId: Int, recursionDepth: Int, propertyNames: List<String>): MenuLayoutReply<UInt32, MenuLayoutNode> {
             val rev = UInt32(revision.get())
             if (parentId != 0) {
                 val props = itemProperties(parentId)
@@ -218,7 +218,7 @@ class LinuxTray private constructor(
 
         override fun AboutToShow(id: Int): Boolean = false
 
-        override fun AboutToShowGroup(ids: List<Int>): AboutToShowGroupReply =
+        override fun AboutToShowGroup(ids: List<Int>): AboutToShowGroupReply<List<Int>, List<Int>> =
             AboutToShowGroupReply(emptyList(), emptyList())
 
         @Suppress("UNCHECKED_CAST")

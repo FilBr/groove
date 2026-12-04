@@ -105,7 +105,7 @@ jobs:
 
       - name: FFmpeg (audio decoders, audio containers, HTTPS via GnuTLS)
         run: |
-          git clone --depth 1 --branch $FFMPEG https://github.com/FFmpeg/FFmpeg.git ffmpeg
+          git clone --depth 1 --branch "$FFMPEG" https://github.com/FFmpeg/FFmpeg.git ffmpeg
           cd ffmpeg
           ./configure --prefix="$PWD/../opt-audio" --enable-static --disable-shared --enable-pic \
             --disable-programs --disable-doc --disable-everything --disable-autodetect --disable-avdevice \
@@ -115,11 +115,11 @@ jobs:
             --enable-decoder='flac,mp3,mp3float,mp2,mp2float,aac,aac_fixed,aac_latm,alac,vorbis,opus,wmav1,wmav2,wmapro,wmalossless,ape,wavpack,tta,dsd_*,ac3,eac3,mpc7,mpc8,pcm_*' \
             --enable-parser=flac,mpegaudio,aac,aac_latm,opus,vorbis,ac3 \
             --enable-filter=aresample,aformat,anull,abuffer,abuffersink,volume,atempo,format,null,buffer,buffersink
-          make -j$(nproc) && make install
+          make -j"$(nproc)" && make install
 
       - name: libplacebo (no GPU backends)
         run: |
-          git clone --depth 1 --branch $LIBPLACEBO --recurse-submodules https://code.videolan.org/videolan/libplacebo.git
+          git clone --depth 1 --branch "$LIBPLACEBO" --recurse-submodules https://code.videolan.org/videolan/libplacebo.git
           cd libplacebo
           meson setup build --prefix="$PWD/../opt-audio" --buildtype=release -Ddefault_library=static \
             -Dc_args=-fPIC -Dcpp_args=-fPIC \
@@ -130,7 +130,7 @@ jobs:
 
       - name: libmpv (x86_64)
         run: |
-          git clone --depth 1 --branch $MPV https://github.com/mpv-player/mpv.git
+          git clone --depth 1 --branch "$MPV" https://github.com/mpv-player/mpv.git
           cd mpv
           export PKG_CONFIG_PATH="$PWD/../opt-audio/lib/pkgconfig:$PWD/../opt-audio/lib/x86_64-linux-gnu/pkgconfig"
           meson setup build --buildtype=release -Dauto_features=disabled -Dprefer_static=true \

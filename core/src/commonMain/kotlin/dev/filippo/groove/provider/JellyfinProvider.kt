@@ -188,7 +188,7 @@ class JellyfinProvider(
             addAll(playlistDtos)
             playlistDetails.forEach { (_, items) -> addAll(items) }
         }
-        val nextCursor = maxDateLastSaved(allDtos) ?: cursor ?: clockIso()
+        val nextCursor = maxDateLastSaved(allDtos) ?: (if (baseSnapshot != null) cursor else null)
 
         val albumCoverIds = buildSet {
             baseSnapshot?.albums?.forEach { if (!it.coverArt.isNullOrBlank()) add(it.id) }
@@ -253,7 +253,7 @@ class JellyfinProvider(
             playlists = playlistsById.values.toList(),
             nextCursor = nextCursor,
         )
-        syncLock.withLock { lastSyncState = nextCursor to snapshot }
+        syncLock.withLock { lastSyncState = nextCursor?.let { it to snapshot } }
         snapshot
     }
 
@@ -379,6 +379,7 @@ class JellyfinProvider(
             http.delete(url) { applyAuthHeaders() }
         }
         checkOk(resp)
+        syncLock.withLock { lastSyncState = null }
     }
 
     override suspend fun setRating(remoteId: String, rating: Int) {
@@ -414,6 +415,7 @@ class JellyfinProvider(
             params = mapOf("datePlayed" to datePlayed),
         )
         checkOk(http.post(playedUrl) { applyAuthHeaders() })
+        syncLock.withLock { lastSyncState = null }
     }
 
     override suspend fun similarSongs(remoteSongId: String, count: Int): List<Song> {
@@ -566,10 +568,10 @@ class JellyfinProvider(
         const val DEFAULT_CONCURRENCY = 6
         const val UNIVERSAL_CONTAINERS = "opus,mp3,aac,m4a,flac,webma,webm,wav,ogg"
 
-        private const val ARTIST_FIELDS = "ProviderIds"
-        private const val ALBUM_FIELDS = "ProviderIds,Genres,DateCreated,MediaSources"
-        private const val AUDIO_FIELDS = "ProviderIds,Genres,MediaSources,DateCreated"
-        private const val PLAYLIST_FIELDS = "DateCreated"
+        private const val ARTIST_FIELDS = "ProviderIds,DateLastSaved"
+        private const val ALBUM_FIELDS = "ProviderIds,Genres,DateCreated,DateLastSaved,MediaSources"
+        private const val AUDIO_FIELDS = "ProviderIds,Genres,MediaSources,DateCreated,DateLastSaved"
+        private const val PLAYLIST_FIELDS = "DateCreated,DateLastSaved"
 
         internal val json = Json {
             ignoreUnknownKeys = true
