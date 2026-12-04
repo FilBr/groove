@@ -1,3 +1,4 @@
+import AppKit
 import GrooveKit
 import SwiftUI
 
@@ -279,7 +280,7 @@ private struct MusicSourcesSection: View {
                 } : nil
             )
         } footer: {
-            Footer("Connect additional OpenSubsonic, Jellyfin, or Emby servers to browse and search them together in one library.")
+            Footer("Connect additional OpenSubsonic, Jellyfin, Emby, or Plex servers to browse and search them together in one library.")
         }
         .sheet(isPresented: $adding) { ServerEditorSheet(existing: nil) }
         .sheet(item: Binding(
@@ -392,6 +393,10 @@ private struct ServerEditorSheet: View {
 
     @State private var providerType: ProviderType = .opensubsonic
     @State private var useApiKey = false
+    @State private var plexManual = false
+    @State private var plexPin: PlexPin?
+    @State private var plexResources: [PlexResource] = []
+    @State private var plexPollTask: Task<Void, Never>?
     @State private var name = ""
     @State private var url = ""
     @State private var localUrl = ""
@@ -402,14 +407,15 @@ private struct ServerEditorSheet: View {
     @State private var busy = false
     @State private var error: String?
 
-    private var isJellyfinFamily: Bool {
-        providerType == .jellyfin || providerType == .emby
-    }
+    private var isJellyfinFamily: Bool { providerType == .jellyfin || providerType == .emby }
+    private var isPlex: Bool { providerType == .plex }
+    private var showPlexPinFlow: Bool { isPlex && !plexManual && existing == nil }
 
     private var subtitle: String {
         switch providerType {
         case .jellyfin: "Jellyfin media server"
         case .emby: "Emby media server"
+        case .plex: "Plex Media Server"
         default: "OpenSubsonic / Navidrome server"
         }
     }
@@ -418,6 +424,7 @@ private struct ServerEditorSheet: View {
         switch providerType {
         case .jellyfin: "Home Jellyfin"
         case .emby: "Home Emby"
+        case .plex: "Home Plex"
         default: "Home Navidrome"
         }
     }
@@ -441,81 +448,62 @@ private struct ServerEditorSheet: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
+
             if existing == nil {
-                Picker("Server type", selection: $providerType) {
+                Picker("Provider", selection: $providerType) {
                     Text("OpenSubsonic").tag(ProviderType.opensubsonic)
                     Text("Jellyfin").tag(ProviderType.jellyfin)
                     Text("Emby").tag(ProviderType.emby)
+                    Text("Plex").tag(ProviderType.plex)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .disabled(busy)
-                .onChange(of: providerType) { _, _ in error = nil }
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                sheetField("Name (optional)", text: $name, prompt: namePrompt)
-                sheetField("Server URL", text: $url, prompt: "https://music.example.com")
-                sheetField("Local URL (optional)", text: $localUrl, prompt: isJellyfinFamily ? "http://192.168.1.10:8096" : "http://192.168.1.10:4533")
-                if isJellyfinFamily {
-                    Picker("Authentication", selection: $useApiKey) {
-                        Text("Password").tag(false)
-                        Text("API key").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .disabled(busy)
-                    .onChange(of: useApiKey) { _, _ in error = nil }
-                    if useApiKey {
-                        sheetField(
-                            "API key",
-                            text: $apiKey,
-                            prompt: existing != nil ? "Leave blank to keep current" : "Server API key",
-                            secure: true
-                        )
-                        sheetField("Username (optional)", text: $username, prompt: "Matches a specific user if multiple exist")
-                    } else {
-                        sheetField("Username", text: $username, prompt: "Account username")
-                        sheetField(
-                            "Password",
-                            text: $secret,
-                            prompt: existing != nil ? "Leave blank to keep current" : "Account password",
-                            secure: true
-                        )
-                    }
-                } else {
-                    sheetField("Username", text: $username, prompt: "Optional with Navidrome API key")
-                    sheetField(
-                        "Password or API key",
-                        text: $secret,
-                        prompt: existing != nil ? "Leave blank to keep current" : "Password or \(Credentials.companion.API_KEY_PREFIX)…",
-                        secure: true
-                    )
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Custom headers (optional)").font(.caption).foregroundStyle(.secondary)
-                    TextEditor(text: $headers)
-                        .font(.system(size: 12, design: .monospaced))
-                        .frame(height: 54)
-                        .scrollContentBackground(.hidden)
-                        .padding(6)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.06)))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(0.14)))
+                .onChange(of: providerType) { _, _ in
+                    cancelPlexSignIn()
+                    error = nil
                 }
             }
+
+            if isPlex && existing == nil {
+                Picker("Sign-in method", selection: $plexManual) {
+                    Text("Plex Sign-in").tag(false)
+                    Text("Manual token").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .onChange(of: plexManual) { _, manual in
+                    if manual { cancelPlexSignIn() }
+                    error = nil
+                }
+            }
+
+            if showPlexPinFlow {
+                plexPinBody
+            } else {
+                manualFieldsBody
+            }
+
             if busy {
                 StatusLine(status: .checking)
             } else if let error {
                 StatusLine(status: .failed(error))
             }
+
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(busy)
-                Button(existing == nil ? "Add server" : "Save") { save() }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canSave)
+                Button("Cancel") {
+                    cancelPlexSignIn()
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .disabled(busy)
+                if !showPlexPinFlow {
+                    Button(existing == nil ? "Add server" : "Save") { save() }
+                        .keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!canSave)
+                }
             }
         }
         .padding(20)
@@ -523,11 +511,202 @@ private struct ServerEditorSheet: View {
         .onAppear {
             guard let existing else { return }
             providerType = existing.type
+            plexManual = true
             name = existing.name
             url = existing.url
             localUrl = existing.localUrl
             username = existing.username
             headers = model.core.formatHeaders(headers: existing.headers)
+        }
+        .onDisappear { cancelPlexSignIn() }
+    }
+
+    @ViewBuilder
+    private var plexPinBody: some View {
+        if !plexResources.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Choose a Plex server to connect:")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                ForEach(plexResources, id: \.clientIdentifier) { resource in
+                    let urls = model.core.plexUrls(connections: resource.connections)
+                    let remoteUrl = (urls.first as String?) ?? ""
+                    let localCandidate = (urls.second as String?) ?? ""
+                    Button {
+                        connectPlexResource(resource, remoteUrl: remoteUrl, localUrl: localCandidate)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "server.rack")
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(resource.name).lineLimit(1)
+                                Text(plexResourceSubtitle(remote: remoteUrl, local: localCandidate))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(.white.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy || remoteUrl.isEmpty)
+                }
+            }
+        } else if let activePin = plexPin {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Authorize Groove in your browser using code \(activePin.code).")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                StatusLine(status: .checking, notSetUpText: "Waiting for Plex authorization…")
+                HStack(spacing: 10) {
+                    Button("Open plex.tv") {
+                        if let link = URL(string: activePin.authUrl) { NSWorkspace.shared.open(link) }
+                    }
+                    .disabled(busy)
+                    Button("Cancel sign-in") { cancelPlexSignIn() }
+                        .disabled(busy)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Sign in with plex.tv to discover your Plex Media Servers and LAN addresses automatically.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button("Sign in with Plex") { startPlexSignIn() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(busy)
+            }
+        }
+    }
+
+    private var manualFieldsBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sheetField("Name (optional)", text: $name, prompt: namePrompt)
+            sheetField("Server URL", text: $url, prompt: isPlex ? "https://plex.example.com:32400" : "https://music.example.com")
+            sheetField("Local URL (optional)", text: $localUrl, prompt: isJellyfinFamily ? "http://192.168.1.10:8096" : (isPlex ? "http://192.168.1.10:32400" : "http://192.168.1.10:4533"))
+            if isJellyfinFamily {
+                Picker("Authentication", selection: $useApiKey) {
+                    Text("Password").tag(false)
+                    Text("API key").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(busy)
+                .onChange(of: useApiKey) { _, _ in error = nil }
+                if useApiKey {
+                    sheetField("API key", text: $apiKey, prompt: existing != nil ? "Leave blank to keep current" : "Server API key", secure: true)
+                    sheetField("Username (optional)", text: $username, prompt: "Matches a specific user if multiple exist")
+                } else {
+                    sheetField("Username", text: $username, prompt: "Account username")
+                    sheetField("Password", text: $secret, prompt: existing != nil ? "Leave blank to keep current" : "Account password", secure: true)
+                }
+            } else {
+                if !isPlex {
+                    sheetField("Username", text: $username, prompt: "Optional with Navidrome API key")
+                }
+                sheetField(
+                    isPlex ? "X-Plex-Token" : "Password or API key",
+                    text: $secret,
+                    prompt: existing != nil ? "Leave blank to keep current" : (isPlex ? "Plex authentication token" : "Password or \(Credentials.companion.API_KEY_PREFIX)…"),
+                    secure: true
+                )
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Custom headers (optional)").font(.caption).foregroundStyle(.secondary)
+                TextEditor(text: $headers)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(height: 54)
+                    .scrollContentBackground(.hidden)
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.06)))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(0.14)))
+            }
+        }
+    }
+
+    private func plexResourceSubtitle(remote: String, local: String) -> String {
+        var parts: [String] = []
+        if !remote.isEmpty { parts.append(serverHost(remote)) }
+        if !local.isEmpty { parts.append("LAN: \(serverHost(local))") }
+        return parts.isEmpty ? "No reachable URLs reported" : parts.joined(separator: " · ")
+    }
+
+    private func cancelPlexSignIn() {
+        plexPollTask?.cancel()
+        plexPollTask = nil
+        plexPin = nil
+    }
+
+    private func startPlexSignIn() {
+        busy = true
+        error = nil
+        Task {
+            do {
+                let pin = try await model.core.startPlexPin()
+                plexPin = pin
+                if let link = URL(string: pin.authUrl) { NSWorkspace.shared.open(link) }
+                plexPollTask?.cancel()
+                plexPollTask = Task {
+                    for _ in 0..<150 {
+                        try? await Task.sleep(for: .seconds(2))
+                        if Task.isCancelled { return }
+                        do {
+                            if let token = try await model.core.pollPlexPin(pin: pin) {
+                                busy = true
+                                let found = try await model.core.plexResources(token: token)
+                                plexPin = nil
+                                if found.isEmpty {
+                                    error = "No Plex Media Servers found on this account."
+                                } else {
+                                    plexResources = found
+                                }
+                                busy = false
+                                return
+                            }
+                        } catch {
+                            if !Task.isCancelled {
+                                self.error = error.localizedDescription
+                                plexPin = nil
+                                busy = false
+                            }
+                            return
+                        }
+                    }
+                    plexPin = nil
+                    error = "Plex sign-in timed out. Try again."
+                }
+            } catch {
+                self.error = error.localizedDescription
+            }
+            busy = false
+        }
+    }
+
+    private func connectPlexResource(_ resource: PlexResource, remoteUrl: String, localUrl: String) {
+        busy = true
+        error = nil
+        Task {
+            do {
+                let saved = try await model.core.connectPlexServer(
+                    name: resource.name,
+                    url: remoteUrl,
+                    localUrl: localUrl,
+                    token: resource.accessToken,
+                    clientId: model.core.deviceId
+                )
+                Task { try? await model.core.syncLibraries(serverId: saved.id) }
+                model.showToast("Added \(saved.name)")
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            busy = false
         }
     }
 
@@ -565,7 +744,15 @@ private struct ServerEditorSheet: View {
         Task {
             do {
                 let savedConfig: ServerConfig
-                if jellyfinFamily {
+                if isPlex && existing == nil && parsedHeaders.isEmpty {
+                    savedConfig = try await model.core.connectPlexServer(
+                        name: displayName,
+                        url: fullUrl,
+                        localUrl: fullLocal,
+                        token: pass,
+                        clientId: model.core.deviceId
+                    )
+                } else if jellyfinFamily {
                     let keepingAuth = existing != nil && (useApiKey ? key.isEmpty : pass.isEmpty)
                     if keepingAuth, let existing {
                         let config = ServerConfig(
@@ -623,10 +810,15 @@ private struct ServerEditorSheet: View {
                         username: user,
                         headers: parsedHeaders
                     )
-                    let auth: any ServerAuth = if pass.isEmpty, let existing {
-                        model.core.serverManager.auth(id: existing.id)
+                    let auth: any ServerAuth
+                    if pass.isEmpty, let existing {
+                        auth = model.core.serverManager.auth(id: existing.id)
+                    } else if isPlex {
+                        let prevClient = (existing.flatMap { model.core.serverManager.auth(id: $0.id) as? ServerAuthAccessToken })?.clientId
+                        let clientId = (prevClient?.isEmpty == false ? prevClient! : model.core.deviceId)
+                        auth = model.core.plexAuth(token: pass, clientId: clientId)
                     } else {
-                        model.core.openSubsonicAuth(url: fullUrl, username: user, secret: pass)
+                        auth = model.core.openSubsonicAuth(url: fullUrl, username: user, secret: pass)
                     }
                     _ = try await model.core.testServer(config: config, auth: auth)
                     if existing == nil {
