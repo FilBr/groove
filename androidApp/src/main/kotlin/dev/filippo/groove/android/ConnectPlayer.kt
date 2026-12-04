@@ -1,6 +1,5 @@
 package dev.filippo.groove.android
 
-import android.net.Uri
 import android.os.Looper
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaItem
@@ -84,11 +83,14 @@ class ConnectPlayer(
             if (steps != null) builder.setDeviceVolume(steps)
         }
         if (n.queue.isEmpty() || n.index !in n.queue.indices) return builder.setPlaybackState(STATE_IDLE).build()
+        // n.positionMs is from the last emission, which can be a heartbeat (30 s) old.
+        val position = n.remote?.positionNow() ?: core.player.positionNow()
         return builder
             .setPlaylist(playlist(n))
             .setCurrentMediaItemIndex(n.index)
             .setContentPositionMs(
-                if (n.playing) PositionSupplier.getExtrapolating(n.positionMs, 1f) else PositionSupplier.getConstant(n.positionMs),
+                if (n.playing && (n.remote != null || !core.player.state.value.buffering)) PositionSupplier.getExtrapolating(position, 1f)
+                else PositionSupplier.getConstant(position),
             )
             .setPlayWhenReady(n.playing, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackState(STATE_READY)
@@ -108,7 +110,6 @@ class ConnectPlayer(
         val key = n.queue to device
         if (key != itemsKey) {
             itemsKey = key
-            val client = core.client.value
             items = n.queue.mapIndexed { i, song ->
                 val artist = listOfNotNull(song.artist, device?.let { "On $it" }).joinToString(" · ")
                 val item = MediaItem.Builder()
@@ -118,7 +119,7 @@ class ConnectPlayer(
                             .setTitle(song.title)
                             .setArtist(artist)
                             .setAlbumTitle(song.album)
-                            .setArtworkUri(client?.coverUrl(song.coverArt, 600)?.let(Uri::parse))
+                            .setArtworkUri(SessionCover.uri(song.coverArt))
                             .build(),
                     )
                     .build()

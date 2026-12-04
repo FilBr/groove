@@ -73,11 +73,11 @@ private struct ArtistPage: View {
                     if wide, let bio = biography {
                         HStack(alignment: .top, spacing: 28) {
                             popularSection
-                            AboutCard(text: bio, link: info?.lastFmUrl).frame(width: 340)
+                            AboutCard(text: bio).frame(width: 340)
                         }
                     } else {
                         popularSection
-                        if let bio = biography { AboutCard(text: bio, link: info?.lastFmUrl) }
+                        if let bio = biography { AboutCard(text: bio) }
                     }
                 }
                 discography
@@ -304,7 +304,6 @@ private struct ArtistHero: View {
 
 private struct AboutCard: View {
     let text: String
-    let link: String?
     @State private var expanded = false
 
     var body: some View {
@@ -315,26 +314,13 @@ private struct AboutCard: View {
                 .foregroundStyle(.white.opacity(0.8))
                 .lineSpacing(4)
                 .lineLimit(expanded ? nil : 7)
-            HStack(spacing: 16) {
-                Button { withAnimation(.snappy(duration: 0.3)) { expanded.toggle() } } label: {
-                    Kicker(text: expanded ? "Show less" : "Read more", size: 9)
-                }
-                .buttonStyle(.plain)
-                if let link, let url = URL(string: link), let site = Self.site(url) {
-                    Link(destination: url) { Kicker(text: "\(site) ↗", size: 9).foregroundStyle(.secondary) }
-                        .help(link)
-                }
+            Button { withAnimation(.snappy(duration: 0.3)) { expanded.toggle() } } label: {
+                Kicker(text: expanded ? "Show less" : "Read more", size: 9)
             }
+            .buttonStyle(.plain)
         }
         .padding(22)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard()
-    }
-
-    /// Navidrome's "lastFmUrl" holds whatever page the metadata source gives, so name the actual site.
-    private static func site(_ url: URL) -> String? {
-        guard let host = url.host()?.lowercased() else { return nil }
-        let name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        return name == "last.fm" || name.hasSuffix(".last.fm") ? "Last.fm" : name
     }
 }

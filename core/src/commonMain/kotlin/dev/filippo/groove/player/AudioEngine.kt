@@ -6,7 +6,7 @@ data class EngineItem(
     val title: String,
     val artist: String?,
     val album: String?,
-    val artworkUrl: String?,
+    val coverArt: String?,
     val durationMs: Long,
     val suffix: String? = null,
 )

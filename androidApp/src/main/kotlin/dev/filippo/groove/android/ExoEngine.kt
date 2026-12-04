@@ -1,7 +1,6 @@
 package dev.filippo.groove.android
 
 import android.content.Context
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.AudioAttributes
@@ -104,7 +103,6 @@ class ExoEngine(context: Context, headers: () -> Map<String, String>) : AudioEng
                 .setTitle(item.title)
                 .setArtist(item.artist)
                 .setAlbumTitle(item.album)
-                .setArtworkUri(item.artworkUrl?.let(Uri::parse))
                 .build(),
         )
         .build()

@@ -158,9 +158,11 @@ struct HomeView: View {
     @Environment(AppModel.self) private var model
     let client: SubsonicClient
     @State private var featured: Album?
+    @State private var discoverPage: DiscoverPage?
     @AppStorage(UIKey.homeSections) private var homeSections: String?
 
     var body: some View {
+        let resolvedDiscover = discoverPage ?? model.soulSync?.discovery.cachedPage
         ScrollView {
             VStack(alignment: .leading, spacing: 44) {
                 PageHeader(kicker: Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)), title: greeting) {
@@ -178,8 +180,17 @@ struct HomeView: View {
                 .padding(.horizontal, Metrics.pagePadding)
 
                 if model.now.remote != nil, let song = model.current {
-                    ContinueCard(song: song, device: model.now.remoteDeviceName ?? "another device", playing: model.now.playing)
-                        .padding(.horizontal, Metrics.pagePadding)
+                    let device = model.now.remoteDeviceName ?? "another device"
+                    ContinueCard(song: song, label: model.now.playing ? "Playing on \(device)" : "Paused on \(device)", action: "Play on this Mac") {
+                        if let me = model.devices.first(where: { $0.id == model.deviceId }) { model.playOn(me) }
+                    }
+                    .padding(.horizontal, Metrics.pagePadding)
+                } else if let e = model.elsewhere {
+                    let place = e.app.map { "in \($0)" } ?? "on another device"
+                    ContinueCard(song: e.song, label: e.playing ? "Playing \(place)" : "Paused \(place)", action: "Continue here") {
+                        model.core.continueHere()
+                    }
+                    .padding(.horizontal, Metrics.pagePadding)
                 }
 
                 if model.offline {
@@ -192,10 +203,16 @@ struct HomeView: View {
                                 if let featured { FeaturedAlbum(album: featured) } else { FeaturedSkeleton() }
                             }
                             .padding(.horizontal, Metrics.pagePadding)
-                        case .discover:
-                            HomeDiscoverShelves()
+                        case .made:
+                            if model.discoverEnabled, let page = resolvedDiscover, !page.made.isEmpty {
+                                MixShelf(title: "Made for you", mixes: page.made, route: .discover, section: .made)
+                            }
+                        case .releases:
+                            if model.discoverEnabled, let page = resolvedDiscover, !page.releases.isEmpty {
+                                RemoteAlbumShelf(title: "New releases", albums: page.releases, route: .discover, section: .releases)
+                            }
                         case .newest, .recent, .frequent, .random:
-                            AlbumShelf(client: client, type: section.rawValue, title: section.title)
+                            AlbumShelf(client: client, section: section, type: section.rawValue, title: section.title)
                         }
                     }
                 }
@@ -208,6 +225,11 @@ struct HomeView: View {
             if let fresh = try? await client.albumList(type: "newest", size: 1, offset: 0).first, fresh != featured {
                 withAnimation(.easeOut(duration: 0.25)) { featured = fresh }
             }
+        }
+        .task(id: "\(model.soulSync?.settings.url ?? "")|\(model.discoverEnabled)|\(model.libraryVersion)") {
+            guard model.discoverEnabled, let soulSync = model.soulSync,
+                  let found = try? await soulSync.discovery.page(refresh: false) else { return }
+            withAnimation(.easeOut(duration: 0.25)) { discoverPage = found }
         }
     }
 
@@ -236,19 +258,26 @@ struct HomeView: View {
 /// Same footprint as FeaturedAlbum, shown until the newest album is known.
 private struct FeaturedSkeleton: View {
     var body: some View {
-        HStack(alignment: .center, spacing: 24) {
-            RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.08)).frame(width: 112, height: 112)
+        let style = Appearance.shared.featuredStyle
+        let coverSize: CGFloat = switch style {
+        case .compact: 68
+        case .banner: 112
+        case .poster: 152
+        }
+        let radius: CGFloat = style == .compact ? 18 : 22
+        HStack(alignment: .center, spacing: style == .compact ? 16 : 24) {
+            RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.08)).frame(width: coverSize, height: coverSize)
             VStack(alignment: .leading, spacing: 0) {
                 SkeletonBlock(width: 80, height: 9)
-                SkeletonBlock(width: 260, height: 28, corner: 6).padding(.top, 12)
-                SkeletonBlock(width: 160, height: 12).padding(.top, 10)
+                SkeletonBlock(width: style == .compact ? 200 : 260, height: style == .compact ? 22 : 28, corner: 6).padding(.top, style == .compact ? 8 : 12)
+                SkeletonBlock(width: 160, height: 12).padding(.top, style == .compact ? 6 : 10)
             }
             Spacer(minLength: 0)
             Capsule().fill(.white.opacity(0.08)).frame(width: 100, height: 38)
         }
         .shimmer()
-        .padding(18)
-        .glassCard(radius: 22)
+        .padding(style == .compact ? 14 : style == .poster ? 24 : 18)
+        .glassCard(radius: radius)
     }
 }
 
@@ -257,8 +286,9 @@ private struct FeaturedSkeleton: View {
 private struct ContinueCard: View {
     @Environment(AppModel.self) private var model
     let song: Song
-    let device: String
-    let playing: Bool
+    let label: String
+    let action: String
+    let onAction: () -> Void
     @State private var palette: Palette?
 
     var body: some View {
@@ -267,14 +297,12 @@ private struct ContinueCard: View {
             CoverView(coverArt: song.coverArt, size: 160, corner: 8)
                 .frame(width: 60)
             VStack(alignment: .leading, spacing: 4) {
-                Kicker(text: playing ? "Playing on \(device)" : "Paused on \(device)").foregroundStyle(p.accentColor)
+                Kicker(text: label).foregroundStyle(p.accentColor)
                 Text(song.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
                 Text(song.artist ?? "").font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 12)
-            AccentButton(title: "Play on this Mac", icon: "laptopcomputer", palette: p) {
-                if let me = model.devices.first(where: { $0.id == model.deviceId }) { model.playOn(me) }
-            }
+            AccentButton(title: action, icon: "laptopcomputer", palette: p, action: onAction)
         }
         .padding(14)
         .background(LinearGradient(colors: [p.accentColor.opacity(0.22), .clear], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 22))
@@ -290,59 +318,235 @@ private struct FeaturedAlbum: View {
 
     var body: some View {
         let p = palette ?? .fallback
-        HStack(alignment: .center, spacing: 24) {
+        let style = Appearance.shared.featuredStyle
+        let coverSize: CGFloat = switch style {
+        case .compact: 68
+        case .banner: 112
+        case .poster: 152
+        }
+        let titleSize: CGFloat = switch style {
+        case .compact: 21
+        case .banner: 30
+        case .poster: 36
+        }
+        let radius: CGFloat = style == .compact ? 18 : 22
+        let pad: CGFloat = style == .compact ? 14 : style == .poster ? 24 : 18
+        let meta = [
+            album.artist,
+            album.year.map { "\($0)" },
+            style == .poster && album.songCount > 0 ? "\(album.songCount) song" + (album.songCount == 1 ? "" : "s") : nil,
+        ].compactMap { $0 }.joined(separator: " · ")
+
+        HStack(alignment: .center, spacing: style == .compact ? 16 : 24) {
             NavigationLink(value: Route.album(album.id)) {
-                CoverView(coverArt: album.coverArt, size: 300, corner: 10)
-                    .frame(width: 112)
-                    .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
+                CoverView(coverArt: album.coverArt, size: 400, corner: style == .poster ? 12 : 10)
+                    .frame(width: coverSize)
+                    .shadow(color: .black.opacity(style == .poster ? 0.55 : 0.45), radius: style == .poster ? 18 : 12, y: 6)
             }
             .buttonStyle(.plain)
             NavigationLink(value: Route.album(album.id)) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Kicker(text: "Just added").foregroundStyle(p.accentColor)
+                    Kicker(text: "Just added", size: style == .poster ? 11 : 10).foregroundStyle(p.accentColor)
                     Text(album.name)
-                        .font(.display(30, weight: .black))
-                        .lineLimit(1)
-                        .padding(.top, 8)
-                    Text([album.artist, album.year.map { "\($0)" }].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.display(titleSize, weight: .black))
+                        .lineLimit(style == .poster ? 2 : 1)
+                        .padding(.top, style == .compact ? 4 : 8)
+                    Text(meta)
+                        .font(.system(size: style == .compact ? 13 : 14, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .padding(.top, 6)
+                        .padding(.top, style == .compact ? 4 : 6)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             Spacer(minLength: 12)
             HStack(spacing: 10) {
+                FeaturedStyleMenu()
                 AccentButton(title: "Play", icon: "play.fill", palette: p) { model.playAlbum(album.id) }
             }
         }
-        .padding(18)
+        .padding(pad)
         .background(alignment: .leading) {
-            LinearGradient(colors: [p.accentColor.opacity(0.25), .clear], startPoint: .leading, endPoint: .trailing)
-                .clipShape(RoundedRectangle(cornerRadius: 22))
+            LinearGradient(colors: [p.accentColor.opacity(style == .poster ? 0.34 : 0.25), .clear], startPoint: .leading, endPoint: .trailing)
+                .clipShape(RoundedRectangle(cornerRadius: radius))
                 .allowsHitTesting(false)
         }
-        .glassCard(radius: 22)
+        .glassCard(radius: radius)
         .coverPalette(album.coverArt, into: $palette)
+    }
+}
+
+/// Subtle inline icon button to switch Just Added's style directly on Home.
+struct FeaturedStyleMenu: View {
+    var body: some View {
+        let current = Appearance.shared.featuredStyle
+        Menu {
+            ForEach(FeaturedStyle.allCases) { style in
+                Button { Appearance.shared.setFeaturedStyle(style) } label: {
+                    if style == current {
+                        Label(style.title, systemImage: "checkmark")
+                    } else {
+                        Label(style.title, systemImage: style.symbol)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: current.symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 30)
+                .contentShape(Circle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(width: 30, height: 30)
+        .background(Circle().fill(.white.opacity(0.08)))
+        .overlay(Circle().strokeBorder(.white.opacity(0.18)))
+        .contentShape(Circle())
+        .help("Section style: \(current.title)")
+    }
+}
+
+/// Subtle inline icon button to switch a Home shelf's style directly on Home.
+struct ShelfStyleMenu: View {
+    let section: HomeSection
+
+    var body: some View {
+        let current = Appearance.shared.shelfStyle(for: section)
+        Menu {
+            ForEach(ShelfStyle.allCases) { style in
+                Button { Appearance.shared.setShelfStyle(style, for: section) } label: {
+                    if style == current {
+                        Label(style.title, systemImage: "checkmark")
+                    } else {
+                        Label(style.title, systemImage: style.symbol)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: current.symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 30)
+                .contentShape(Circle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(width: 30, height: 30)
+        .background(Circle().fill(.white.opacity(0.08)))
+        .overlay(Circle().strokeBorder(.white.opacity(0.18)))
+        .contentShape(Circle())
+        .help("Section style: \(current.title)")
+    }
+}
+
+/// Inline header pill to switch a Library page's layout (Grid / Compact / List).
+struct LibraryLayoutMenu: View {
+    let kind: LibrarySectionKind
+
+    var body: some View {
+        let current = Appearance.shared.libraryLayout(for: kind)
+        Menu {
+            ForEach(LibraryLayout.allCases) { layout in
+                Button { Appearance.shared.setLibraryLayout(layout, for: kind) } label: {
+                    if layout == current {
+                        Label(layout.title, systemImage: "checkmark")
+                    } else {
+                        Label(layout.title, systemImage: layout.symbol)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: current.symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .contentShape(Circle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(width: 32, height: 32)
+        .background(Circle().fill(.white.opacity(0.1)))
+        .overlay(Circle().strokeBorder(.white.opacity(0.15)))
+        .contentShape(Circle())
+        .help("Layout: \(current.title)")
+    }
+}
+
+/// Horizontal 2-row grid shelf used by ShelfStyle.quickGrid across Home shelves.
+struct QuickGridShelf<Item, Cell: View>: View {
+    let items: [Item]
+    let id: KeyPath<Item, String>
+    var width: CGFloat = 240
+    @ViewBuilder let cell: (Item) -> Cell
+
+    var body: some View {
+        let pairs = stride(from: 0, to: items.count, by: 2).map { i in
+            (items[i], i + 1 < items.count ? items[i + 1] : nil)
+        }
+        LazyHStack(alignment: .top, spacing: 12) {
+            ForEach(pairs.indices, id: \.self) { i in
+                let pair = pairs[i]
+                VStack(spacing: 10) {
+                    cell(pair.0).frame(width: width)
+                    if let second = pair.1 {
+                        cell(second).frame(width: width)
+                    }
+                }
+                .id(pair.0[keyPath: id])
+            }
+        }
+        .scrollTargetLayout()
+    }
+}
+
+/// Horizontal paged list (4 floating rows per column, YouTube Music style), used by ShelfStyle.list across Home shelves.
+struct PagedListShelf<Item, Row: View>: View {
+    let items: [Item]
+    let id: KeyPath<Item, String>
+    var pageSize: Int = 4
+    var pageWidth: CGFloat = 400
+    @ViewBuilder let row: (Item) -> Row
+
+    var body: some View {
+        let pages = stride(from: 0, to: items.count, by: pageSize).map { i in
+            Array(items[i..<min(i + pageSize, items.count)])
+        }
+        LazyHStack(alignment: .top, spacing: 24) {
+            ForEach(pages.indices, id: \.self) { p in
+                let slice = pages[p]
+                VStack(spacing: 0) {
+                    ForEach(slice.indices, id: \.self) { i in
+                        if i > 0 { Divider().opacity(0.18).padding(.leading, 68) }
+                        row(slice[i])
+                    }
+                }
+                .frame(width: pageWidth, alignment: .topLeading)
+                .id(slice[0][keyPath: id])
+            }
+        }
+        .scrollTargetLayout()
     }
 }
 
 private struct AlbumShelf: View {
     @Environment(AppModel.self) private var model
     let client: SubsonicClient
+    let section: HomeSection
     let type: String
     let title: String
     @State private var albums: [Album]?
     @State private var position = ScrollPosition(idType: String.self)
 
     var body: some View {
+        let style = Appearance.shared.shelfStyle(for: section)
         VStack(alignment: .leading, spacing: 18) {
             SectionHeader(title: title, route: .shelf(type: type, title: title)) {
                 HStack(spacing: 6) {
-                    ShelfArrow(icon: "chevron.left") { page(-1) }
-                    ShelfArrow(icon: "chevron.right") { page(1) }
+                    ShelfStyleMenu(section: section)
+                    ShelfArrow(icon: "chevron.left") { page(-1, style: style) }
+                    ShelfArrow(icon: "chevron.right") { page(1, style: style) }
                 }
             }
             .padding(.horizontal, Metrics.pagePadding)
@@ -350,10 +554,32 @@ private struct AlbumShelf: View {
             ScrollView(.horizontal) {
                 Group {
                     if let albums {
-                        TileShelf(items: albums, id: \.id) { AlbumTile(album: $0, hovered: $1) }
-                    } else {
+                        switch style {
+                        case .tiles:
+                            TileShelf(items: albums, id: \.id) { AlbumTile(album: $0, hovered: $1) }
+                        case .compact:
+                            TileShelf(items: albums, id: \.id, width: 140, spacing: 18) { AlbumTile(album: $0, hovered: $1) }
+                        case .quickGrid:
+                            QuickGridShelf(items: albums, id: \.id) { AlbumQuickCell(album: $0) }
+                        case .cards:
+                            TileShelf(items: albums, id: \.id, width: 264, spacing: 14) { AlbumShelfCard(album: $0, hovered: $1) }
+                        case .list:
+                            PagedListShelf(items: albums, id: \.id) { AlbumListRow(album: $0) }
+                        }
+                    } else if style == .list {
                         LazyHStack(alignment: .top, spacing: 24) {
-                            ForEach(0..<8, id: \.self) { _ in AlbumTileSkeleton().frame(width: 180) }
+                            ForEach(0..<3, id: \.self) { _ in
+                                VStack(spacing: 10) {
+                                    ForEach(0..<4, id: \.self) { _ in SkeletonBlock(height: 52, corner: 10) }
+                                }
+                                .frame(width: 400)
+                                .shimmer()
+                            }
+                        }
+                    } else {
+                        let w: CGFloat = style == .compact ? 140 : 180
+                        LazyHStack(alignment: .top, spacing: style == .compact ? 18 : 24) {
+                            ForEach(0..<8, id: \.self) { _ in AlbumTileSkeleton().frame(width: w) }
                         }
                     }
                 }
@@ -381,15 +607,24 @@ private struct AlbumShelf: View {
         withAnimation(.easeOut(duration: 0.25)) { albums = fresh }
     }
 
-    private func page(_ direction: Int) {
+    private func page(_ direction: Int, style: ShelfStyle) {
         guard let albums, !albums.isEmpty else { return }
         let current = position.viewID(type: String.self).flatMap { id in albums.firstIndex { $0.id == id } } ?? 0
-        let target = min(max(current + direction * 4, 0), albums.count - 1)
+        let target: Int = switch style {
+        case .list:
+            min(max(((current / 4) + direction) * 4, 0), ((albums.count - 1) / 4) * 4)
+        case .quickGrid:
+            min(max(((current / 2) + direction * 2) * 2, 0), ((albums.count - 1) / 2) * 2)
+        case .cards:
+            min(max(current + direction * 2, 0), albums.count - 1)
+        case .tiles, .compact:
+            min(max(current + direction * 4, 0), albums.count - 1)
+        }
         withAnimation(.smooth) { position.scrollTo(id: albums[target].id, anchor: .leading) }
     }
 }
 
-private struct ShelfArrow: View {
+struct ShelfArrow: View {
     let icon: String
     let action: () -> Void
 
@@ -423,11 +658,31 @@ struct AlbumsView: View {
     private var prefetchId: String? { albums.count > 120 ? albums[albums.count - 120].id : albums.last?.id }
 
     var body: some View {
+        let layout = Appearance.shared.libraryLayout(for: .albums)
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                PageHeader(kicker: kicker, title: title) { if kicker == "Library" { DownloadedToggle() } }
-                TileRows(items: albums) { album, hover in
-                    AlbumTile(album: album, hovered: hover).onAppear { if album.id == prefetchId { loadMore() } }
+                PageHeader(kicker: kicker, title: title) {
+                    HStack(spacing: 8) {
+                        if kicker == "Library" { AlbumSortMenu() }
+                        LibraryLayoutMenu(kind: .albums)
+                        if kicker == "Library" { DownloadedToggle() }
+                    }
+                }
+                switch layout {
+                case .grid:
+                    TileRows(items: albums) { album, hover in
+                        AlbumTile(album: album, hovered: hover).onAppear { if album.id == prefetchId { loadMore() } }
+                    }
+                case .compact:
+                    TileRows(items: albums, minWidth: 140, spacing: 18, rowSpacing: 24) { album, hover in
+                        AlbumTile(album: album, hovered: hover).onAppear { if album.id == prefetchId { loadMore() } }
+                    }
+                case .list:
+                    LazyVStack(spacing: 4) {
+                        ForEach(albums, id: \.id) { album in
+                            AlbumListRow(album: album).onAppear { if album.id == prefetchId { loadMore() } }
+                        }
+                    }
                 }
             }
             .padding(Metrics.pagePadding)
@@ -465,15 +720,262 @@ struct AlbumsView: View {
     }
 }
 
+/// Header pill menu to sort the Library Albums page directly.
+struct AlbumSortMenu: View {
+    @AppStorage(UIKey.albumSort) private var albumSort: String?
+    private var current: AlbumSort { albumSort.flatMap(AlbumSort.init) ?? .alphabeticalByName }
+
+    var body: some View {
+        Menu {
+            ForEach(AlbumSort.allCases) { sort in
+                Button {
+                    albumSort = sort == .alphabeticalByName ? nil : sort.rawValue
+                } label: {
+                    if sort == current {
+                        Label(sort.title, systemImage: "checkmark")
+                    } else {
+                        Text(sort.title)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(current.title)
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .foregroundStyle(.white)
+            .background(Capsule().fill(.white.opacity(0.1)))
+            .overlay(Capsule().strokeBorder(.white.opacity(0.15)))
+            .contentShape(Capsule())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Sort albums")
+    }
+}
+
+/// Compact cell for 2-row quick-access shelves (ShelfStyle.quickGrid).
+struct AlbumQuickCell: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.router) private var router
+    @Environment(\.searchHistory) private var searchHistory
+    let album: Album
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            CoverView(coverArt: album.coverArt, size: 160, corner: 6)
+                .frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(album.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(tileLine(album.artist)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if hover {
+                Button { model.playAlbum(album.id) } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(.white))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 10).fill(.white.opacity(hover ? 0.13 : 0.07)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.09)))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .onHover { hover = $0 }
+        .onTapGesture { searchHistory?.addAlbum(album: album); router.open(.album(album.id)) }
+        .contextMenu {
+            Button("Play") { model.playAlbum(album.id) }
+            ShareMenu(item: ShareItem(title: album.name, artist: album.artist ?? "", album: true))
+        }
+        .animation(.easeOut(duration: 0.15), value: hover)
+    }
+}
+
+/// Horizontal card used in Home shelves under ShelfStyle.cards.
+struct AlbumShelfCard: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.router) private var router
+    @Environment(\.searchHistory) private var searchHistory
+    let album: Album
+    var hovered: Bool? = nil
+    @State private var ownHover = false
+
+    var body: some View {
+        let hover = hovered ?? ownHover
+        let card = HStack(spacing: 12) {
+            CoverView(coverArt: album.coverArt, size: 160, corner: 8)
+                .frame(width: 56, height: 56)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(album.name).font(.display(14, weight: .semibold)).lineLimit(1)
+                Text(tileLine(album.artist)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if hover {
+                Button { model.playAlbum(album.id) } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(.white))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 14).fill(.white.opacity(hover ? 0.12 : 0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.1)))
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onTapGesture { searchHistory?.addAlbum(album: album); router.open(.album(album.id)) }
+        .contextMenu {
+            Button("Play") { model.playAlbum(album.id) }
+            ShareMenu(item: ShareItem(title: album.name, artist: album.artist ?? "", album: true))
+        }
+        .animation(.easeOut(duration: 0.15), value: hover)
+        if hovered == nil { card.onHover { ownHover = $0 } } else { card }
+    }
+}
+
+/// Scannable horizontal row for Albums in SectionLayout.list.
+struct AlbumListRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.router) private var router
+    @Environment(\.searchHistory) private var searchHistory
+    let album: Album
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            CoverView(coverArt: album.coverArt, size: 160, corner: 8)
+                .frame(width: 48, height: 48)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(album.name).font(.display(15, weight: .semibold)).lineLimit(1)
+                Text([album.artist, album.year.map { "\($0)" }].compactMap { $0 }.joined(separator: " · "))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            if album.songCount > 0 {
+                Text("\(album.songCount) song" + (album.songCount == 1 ? "" : "s"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            if hover {
+                Button { model.playAlbum(album.id) } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(.white))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(hover ? 0.08 : 0)))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .onHover { hover = $0 }
+        .onTapGesture { searchHistory?.addAlbum(album: album); router.open(.album(album.id)) }
+        .contextMenu {
+            Button("Play") { model.playAlbum(album.id) }
+            ShareMenu(item: ShareItem(title: album.name, artist: album.artist ?? "", album: true))
+        }
+    }
+}
+
+/// Scannable horizontal row for Playlists in SectionLayout.list.
+struct PlaylistListRow: View {
+    @Environment(\.router) private var router
+    @Environment(\.searchHistory) private var searchHistory
+    let playlist: Playlist
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            CoverView(coverArt: playlist.coverArt, size: 160, corner: 8)
+                .frame(width: 48, height: 48)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(playlist.name).font(.display(15, weight: .semibold)).lineLimit(1)
+                Text("\(playlist.songCount) song" + (playlist.songCount == 1 ? "" : "s")).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 12)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(hover ? 0.08 : 0)))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .onHover { hover = $0 }
+        .onTapGesture { searchHistory?.addPlaylist(playlist: playlist); router.open(.playlist(playlist.id)) }
+    }
+}
+
+/// Scannable horizontal row for Artists in LibraryLayout.list.
+struct ArtistListRow: View {
+    @Environment(\.router) private var router
+    @Environment(\.searchHistory) private var searchHistory
+    let artist: Artist
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            CoverView(coverArt: artist.coverArt, size: 160, corner: 999)
+                .frame(width: 48, height: 48)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(artist.name).font(.display(15, weight: .semibold)).lineLimit(1)
+                if artist.albumCount > 0 {
+                    Text("\(artist.albumCount) album" + (artist.albumCount == 1 ? "" : "s"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 12)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(hover ? 0.08 : 0)))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .onHover { hover = $0 }
+        .onTapGesture { searchHistory?.addArtist(artist: artist); router.open(.artist(artist.id)) }
+    }
+}
+
 struct ArtistsView: View {
     let client: SubsonicClient
 
     var body: some View {
+        let layout = Appearance.shared.libraryLayout(for: .artists)
         Loading(id: "artists", cached: { client.cachedArtists() }, load: { try await client.artists() }) { artists in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    PageHeader(kicker: "Library · \(artists.count) artists", title: "Artists") { DownloadedToggle() }
-                    TileRows(items: artists, minWidth: 150) { ArtistTile(artist: $0, hovered: $1) }
+                    PageHeader(kicker: "Library · \(artists.count) artists", title: "Artists") {
+                        HStack(spacing: 8) {
+                            LibraryLayoutMenu(kind: .artists)
+                            DownloadedToggle()
+                        }
+                    }
+                    switch layout {
+                    case .grid:
+                        TileRows(items: artists, minWidth: 150) { ArtistTile(artist: $0, hovered: $1) }
+                    case .compact:
+                        TileRows(items: artists, minWidth: 120, spacing: 18, rowSpacing: 24) { ArtistTile(artist: $0, hovered: $1) }
+                    case .list:
+                        LazyVStack(spacing: 4) {
+                            ForEach(artists, id: \.id) { ArtistListRow(artist: $0) }
+                        }
+                    }
                 }
                 .padding(Metrics.pagePadding)
             }
@@ -485,14 +987,29 @@ struct PlaylistsView: View {
     let client: SubsonicClient
 
     var body: some View {
+        let layout = Appearance.shared.libraryLayout(for: .playlists)
         Loading(id: "playlists", cached: { client.cachedPlaylists() }, load: { try await client.playlists() }) { playlists in
             if playlists.isEmpty {
                 ContentUnavailableView("No Playlists", systemImage: "music.note.list")
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
-                        PageHeader(kicker: "Library", title: "Playlists") { DownloadedToggle() }
-                        TileRows(items: playlists) { PlaylistTile(playlist: $0, hovered: $1) }
+                        PageHeader(kicker: "Library", title: "Playlists") {
+                            HStack(spacing: 8) {
+                                LibraryLayoutMenu(kind: .playlists)
+                                DownloadedToggle()
+                            }
+                        }
+                        switch layout {
+                        case .grid:
+                            TileRows(items: playlists) { PlaylistTile(playlist: $0, hovered: $1) }
+                        case .compact:
+                            TileRows(items: playlists, minWidth: 140, spacing: 18, rowSpacing: 24) { PlaylistTile(playlist: $0, hovered: $1) }
+                        case .list:
+                            LazyVStack(spacing: 4) {
+                                ForEach(playlists, id: \.id) { PlaylistListRow(playlist: $0) }
+                            }
+                        }
                     }
                     .padding(Metrics.pagePadding)
                 }
@@ -516,7 +1033,7 @@ struct PlaylistTile: View {
                 .scaleEffect(hover ? 1.02 : 1)
                 .padding(.bottom, 7)
             Text(playlist.name).font(.display(15, weight: .semibold))
-            Text("\(playlist.songCount) songs").font(.system(size: 12)).foregroundStyle(.secondary)
+            Text("\(playlist.songCount) song" + (playlist.songCount == 1 ? "" : "s")).font(.system(size: 12)).foregroundStyle(.secondary)
         }
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)

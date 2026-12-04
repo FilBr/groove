@@ -21,6 +21,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import dev.filippo.groove.GrooveCore
+import dev.filippo.groove.subsonic.redact
 import dev.filippo.groove.ui.App
 import dev.filippo.groove.ui.AppState
 import kotlinx.coroutines.CoroutineScope
@@ -70,14 +71,16 @@ fun main(args: Array<String>) {
     core.downloads.enable(java.io.File(System.getProperty("user.home"), ".groove/downloads").path)
     core.resumeLastSession()
     watchWifi(core, platform)
-    val app = AppState(core)
+    val app = AppState(core, System.getProperty("groove.version") ?: "dev")
     app.setVolume = engine::setVolume
+    app.setReplayGain = { engine.setReplayGain(it.mpvValue) }
+    engine.setReplayGain(core.replayGain.value.mpvValue)
     app.restoreVolume()
     val mac = platform == "macos"
     app.searchShortcut = if (mac) "⌘F" else "Ctrl+F"
     // Sign in with a setup code from the command line (for running the desktop build on the Mac).
     System.getenv("GROOVE_JOIN")?.let { code ->
-        CoroutineScope(Dispatchers.Default).launch { runCatching { core.setUpFromDevice(code) }.onFailure { println("GROOVE_JOIN failed: $it") } }
+        CoroutineScope(Dispatchers.Default).launch { runCatching { core.setUpFromDevice(code) }.onFailure { println("GROOVE_JOIN failed: ${redact(it.message)}") } }
     }
 
     application {

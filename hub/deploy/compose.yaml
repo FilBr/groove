@@ -1,0 +1,23 @@
+# Joins the network the reverse proxy and Navidrome share; no port is published.
+services:
+  groove-sidecar:
+    image: ghcr.io/filbr/groove-sidecar:latest
+    # Or build it yourself: ./gradlew :hub:installDist, then uncomment.
+    # build: { context: .., dockerfile: deploy/Dockerfile }
+    container_name: groove-sidecar
+    restart: unless-stopped
+    environment:
+      NAVIDROME_URL: http://navidrome:4533
+      JAVA_TOOL_OPTIONS: -Xmx96m
+    volumes:
+      - groove-sidecar:/data
+    networks:
+      - proxy
+
+volumes:
+  groove-sidecar:
+
+networks:
+  proxy:
+    external: true
+    name: pangolin

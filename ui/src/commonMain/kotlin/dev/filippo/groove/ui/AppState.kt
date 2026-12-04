@@ -42,7 +42,16 @@ sealed interface Screen {
 }
 
 /** Compose-side navigation and UI state around the shared core. */
-class AppState(val core: GrooveCore) {
+class AppState(val core: GrooveCore, /** App version (and build), shown under About. */ val version: String) {
+    /** Active section in the desktop two-pane Settings screen. */
+    var settingsSection by mutableStateOf(SettingsSection.Account)
+
+    /** Mirrors core.setupDone as Compose state. */
+    var setupDone by mutableStateOf(core.setupDone.value)
+        private set
+    /** Where the setup flow is; back to the first step whenever setup starts again. */
+    var setupPage by mutableStateOf(SetupPage.first)
+
     /** Asks for the permission needed to read the Wi-Fi name (Android); null where it isn't available. */
     var requestWifiName: (() -> Unit)? = null
     /** Loudness of a song in evenly spaced slices, 0..1, for the waveform seek bar; null where it isn't available. */
@@ -75,9 +84,9 @@ class AppState(val core: GrooveCore) {
     }
     private val stacks: Map<Tab, SnapshotStateList<Screen>> = Tab.entries.associateWith { mutableStateListOf<Screen>(Screen.Root(it)) }
 
-    var tab by mutableStateOf(prefs.tabs.first())
+    var tab by mutableStateOf(Tab.Home)
         private set
-    var librarySection by mutableStateOf(prefs.librarySection)
+    var librarySection by mutableStateOf(LibrarySection.Albums)
     var searchQuery by mutableStateOf("")
 
     /** Set to open the keyboard on the search field; the field clears it once focused. */
@@ -112,7 +121,7 @@ class AppState(val core: GrooveCore) {
         private set
     /** The Discover tab, hidden while SoulSync can't be reached and nothing is saved. */
     val discoverShown: Boolean get() = discoverEnabled && !soulSyncUnavailable
-    val tabs: List<Tab> get() = prefs.tabs.filter { it != Tab.Discover || discoverShown }
+    val tabs: List<Tab> get() = Tab.entries.filter { it != Tab.Discover || discoverShown }
 
     /** SoulSync's wishlist and downloads, refreshed while a SoulSync page is on screen. */
     var acquire by mutableStateOf<SoulSyncState?>(null)
@@ -127,6 +136,12 @@ class AppState(val core: GrooveCore) {
     init {
         core.scope.launch { core.soulSync.collect { soulSync = it; acquire = null; completedDownloads = null } }
         core.scope.launch { core.soulSyncUnavailable.collect { soulSyncUnavailable = it } }
+        core.scope.launch {
+            core.setupDone.collect { done ->
+                if (!done) setupPage = SetupPage.first
+                setupDone = done
+            }
+        }
         core.scope.launch { core.downloads.state.collect { downloads = it } }
         core.scope.launch { core.syncRevision.collect { showMissing = core.showMissing } }
         core.scope.launch {
@@ -169,7 +184,7 @@ class AppState(val core: GrooveCore) {
 
     val stack: List<Screen> get() = stacks.getValue(tab)
     val screen: Screen get() = stack.last()
-    val canGoBack: Boolean get() = selection.isNotEmpty() || playerOpen || stack.size > 1 || tab != Tab.Home
+    val canGoBack: Boolean get() = if (!setupDone) setupPage != SetupPage.first else selection.isNotEmpty() || playerOpen || stack.size > 1 || tab != Tab.Home
 
     /** Tracks picked in a list; while non-empty, tapping a row toggles it instead of playing. */
     val selection = mutableStateListOf<Song>()
@@ -280,6 +295,8 @@ class AppState(val core: GrooveCore) {
 
     /** Wide layout: this device's playback volume, 0..1; null where the app can't set it. */
     var setVolume: ((Float) -> Unit)? = null
+    /** Desktop libmpv ReplayGain hook; null on platforms whose audio engine doesn't support ReplayGain. */
+    var setReplayGain: ((dev.filippo.groove.player.ReplayGainMode) -> Unit)? = null
     var volume by mutableStateOf(1f)
         private set
 
@@ -379,6 +396,7 @@ class AppState(val core: GrooveCore) {
     fun back() {
         val s = stacks.getValue(tab)
         when {
+            !setupDone -> setupPage.previous?.let { setupPage = it }
             selection.isNotEmpty() -> selection.clear()
             playerOpen && playerPage != PlayerPage.Cover -> playerPage = PlayerPage.Cover
             playerOpen -> playerOpen = false

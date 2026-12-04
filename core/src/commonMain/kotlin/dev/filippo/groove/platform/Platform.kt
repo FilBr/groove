@@ -9,6 +9,16 @@ interface KeyValueStore {
     fun write(key: String, value: String?)
 }
 
+/** Settings holding credentials; each app's store keeps these in the system's secure storage. */
+object SecretKeys {
+    val all: Set<String> = setOf(
+        "token", "salt", "apiKey", "headers", "lastHeaders", "haToken", "hubToken",
+        "soulsyncKey", "spotifyClientSecret", "youtubeApiKey", "sync.group",
+    )
+
+    fun isSecret(key: String): Boolean = key in all
+}
+
 /** Disk store for raw API responses, so library screens can show the last known data instantly. */
 interface ResponseCache {
     fun read(key: String): String?

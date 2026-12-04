@@ -19,15 +19,29 @@ import kotlin.random.Random
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-/** Saved login: the token is md5(password + salt), so the password itself is never stored. */
+private val signedParams = Regex("""([?&](?:t|s|p|apiKey)=)[^&\s\])]+""")
+
+/** Error text with any Subsonic token, salt, password or API key in it masked, safe to log or show. */
+fun redact(text: String?): String? = text?.replace(signedParams, "$1…")
+
+/** Saved login: an API key (OpenSubsonic), or md5(password + salt) so the password itself is never stored. */
 data class Credentials(
     val serverUrl: String,
     val username: String,
     val token: String,
     val salt: String,
     val headers: Map<String, String> = emptyMap(),
+    val apiKey: String = "",
 ) {
+    val usesApiKey: Boolean get() = apiKey.isNotEmpty()
+
     companion object {
+        /** Navidrome's API keys start with this; anything else typed in the password field is a password. */
+        const val API_KEY_PREFIX = "nds_"
+
+        fun fromApiKey(serverUrl: String, username: String, apiKey: String, headers: Map<String, String> = emptyMap()) =
+            Credentials(serverUrl.trimEnd('/'), username, "", "", headers, apiKey.trim())
+
         fun fromPassword(serverUrl: String, username: String, password: String, headers: Map<String, String> = emptyMap()): Credentials {
             val salt = (1..12).map { "abcdefghijklmnopqrstuvwxyz0123456789"[Random.nextInt(36)] }.joinToString("")
             return Credentials(serverUrl.trimEnd('/'), username, md5Hex(password + salt), salt, headers)
@@ -49,14 +63,30 @@ class SubsonicClient(
     fun url(endpoint: String, params: Map<String, Any?> = emptyMap()): String = URLBuilder().apply {
         takeFrom(baseUrl)
         appendPathSegments("rest", endpoint)
-        parameters.append("u", credentials.username)
-        parameters.append("t", credentials.token)
-        parameters.append("s", credentials.salt)
-        parameters.append("v", "1.16.1")
-        parameters.append("c", "groove")
-        parameters.append("f", "json")
+        appendAuth(parameters)
         appendParams(parameters, params)
     }.buildString()
+
+    private fun appendAuth(target: ParametersBuilder) {
+        if (credentials.usesApiKey) {
+            target.append("apiKey", credentials.apiKey)
+        } else {
+            target.append("u", credentials.username)
+            target.append("t", credentials.token)
+            target.append("s", credentials.salt)
+        }
+        target.append("v", "1.16.1")
+        target.append("c", "groove")
+        target.append("f", "json")
+    }
+
+    private fun bareUrl(endpoint: String): String = URLBuilder().apply {
+        takeFrom(baseUrl)
+        appendPathSegments("rest", endpoint)
+    }.buildString()
+
+    /** Off once the server turns down a form post; calls then carry everything in the URL. */
+    private var formPost = true
 
     private fun appendParams(target: ParametersBuilder, params: Map<String, Any?>) = params.forEach { (k, v) ->
         when (v) {
@@ -66,7 +96,16 @@ class SubsonicClient(
         }
     }
 
-    fun streamUrl(songId: String): String = url("stream", mapOf("id" to songId))
+    fun streamUrl(songId: String, maxBitRate: Int = 0, format: String? = null): String = url(
+        "stream",
+        buildMap {
+            put("id", songId)
+            if (maxBitRate > 0) {
+                put("maxBitRate", maxBitRate)
+                format?.let { put("format", it) }
+            }
+        },
+    )
 
     /** The original file, never transcoded, for offline copies. */
     fun downloadUrl(songId: String): String = url("stream", mapOf("id" to songId, "format" to "raw"))
@@ -81,16 +120,22 @@ class SubsonicClient(
     private fun cacheKey(endpoint: String, params: Map<String, Any?>): String =
         md5Hex("${credentials.serverUrl}|${credentials.username}|$endpoint|" + params.entries.sortedBy { it.key }.joinToString("&"))
 
-    // POST sends parameters as a form (OpenSubsonic formPost) so long queues and comments fit.
+    // Calls go as form posts (OpenSubsonic formPost), keeping credentials out of URLs and proxy logs, and fitting long queues.
     private suspend fun call(endpoint: String, params: Map<String, Any?> = emptyMap(), cached: Boolean = false, post: Boolean = false): Response {
         if (status?.offlineOnly?.value == true) throw OfflineException()
         val text: String
         val response: Response
         try {
-            text = if (post) {
-                http.submitForm(url(endpoint), Parameters.build { appendParams(this, params) }) {
+            text = if (formPost || post) {
+                val reply = http.submitForm(bareUrl(endpoint), Parameters.build { appendAuth(this); appendParams(this, params) }) {
                     credentials.headers.forEach { (k, v) -> header(k, v) }
-                }.bodyAsText()
+                }
+                if (reply.status.value == 405 && !post) {
+                    formPost = false
+                    http.get(url(endpoint, params)) { credentials.headers.forEach { (k, v) -> header(k, v) } }.bodyAsText()
+                } else {
+                    reply.bodyAsText()
+                }
             } else {
                 http.get(url(endpoint, params)) {
                     credentials.headers.forEach { (k, v) -> header(k, v) }
@@ -128,6 +173,19 @@ class SubsonicClient(
 
     @Throws(Exception::class)
     suspend fun ping() { call("ping") }
+
+    /** Server name and version from an OpenSubsonic ping, e.g. "Navidrome 0.65.0"; null when not reported. */
+    suspend fun serverVersion(): String? {
+        val r = call("ping")
+        val version = r.serverVersion?.substringBefore(" (")?.takeIf { it.isNotBlank() } ?: return null
+        val name = r.type?.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() }
+        return listOfNotNull(name, version).joinToString(" ")
+    }
+
+    /** The user an API key belongs to. */
+    @Throws(Exception::class)
+    suspend fun tokenUsername(): String =
+        call("tokenInfo").tokenInfo?.username ?: throw SubsonicException("The server didn't say whose key this is")
 
     /** Asks the server to look for new files; needs an admin user. */
     @Throws(Exception::class)
@@ -260,7 +318,7 @@ class SubsonicClient(
         val q = call("getPlayQueue").playQueue ?: return null
         if (q.entry.isEmpty()) return null
         val changed = q.changed?.let { runCatching { Instant.parse(it).toEpochMilliseconds() }.getOrNull() } ?: 0
-        return SavedQueue(q.entry, q.entry.indexOfFirst { it.id == q.current }.coerceAtLeast(0), q.position, changed)
+        return SavedQueue(q.entry, q.entry.indexOfFirst { it.id == q.current }.coerceAtLeast(0), q.position, changed, q.changedBy)
     }
 
     /** Biography, links and similar artists (AudioMuse-AI answers these when installed). */

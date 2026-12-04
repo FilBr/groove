@@ -15,12 +15,16 @@ dependencies {
     implementation(compose.desktop.currentOs)
     implementation(libs.coroutines.swing)
     implementation(libs.jna)
+    implementation(libs.jna.platform)
     testImplementation(libs.kotlin.test)
 }
 
 compose.desktop {
     application {
         mainClass = "dev.filippo.groove.desktop.MainKt"
+        val appVersion = "0.2.0"
+        // Shown under Settings → About; the macOS package below needs its own 1.x number.
+        jvmArgs("-Dgroove.version=$appVersion")
         buildTypes.release.proguard {
             version.set("7.10.0")
             configurationFiles.from(project.file("rules.pro"))
@@ -30,7 +34,8 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi)
             packageName = "Groove"
-            packageVersion = "0.1.5"
+            packageVersion = appVersion
+            licenseFile.set(rootProject.file("LICENSE"))
             // The Windows workflow drops libmpv-2.dll into build/mpv/windows before packaging
             appResourcesRootDir.set(layout.buildDirectory.dir("mpv"))
             modules("java.naming", "java.net.http", "jdk.unsupported", "jdk.crypto.ec")

@@ -18,5 +18,7 @@ vtool -set-build-version macos 15.0 "$(xcrun --show-sdk-version)" -replace -outp
 cp Info.plist "$app/Contents/"
 [[ -f AppIcon.icns ]] && cp AppIcon.icns "$app/Contents/Resources/"
 cp Resources/*.jpg "$app/Contents/Resources/"
-codesign --force --sign - "$app"
+# A stable identity keeps Keychain access across rebuilds; ad-hoc signing changes with every build.
+sign_id="${GROOVE_SIGN_ID:-$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/ {print $2; exit}')}"
+codesign --force --sign "${sign_id:--}" "$app"
 echo "Built $PWD/$app"

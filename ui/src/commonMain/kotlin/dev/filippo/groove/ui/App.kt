@@ -89,13 +89,14 @@ fun App(app: AppState) {
         val now by app.core.nowPlaying.collectAsState()
         val c = client
         LaunchedEffect(app.tabs) { if (app.tab !in app.tabs && app.tabs.isNotEmpty()) app.select(app.tabs.first()) }
-        val density = LocalDensity.current
-        val scale = app.prefs.textSize.scale
-        CompositionLocalProvider(LocalApp provides app, LocalDensity provides Density(density.density, density.fontScale * scale)) {
+        CompositionLocalProvider(LocalApp provides app) {
             Box(Modifier.fillMaxSize().background(AppColors.background)) {
                 if (c == null) {
                     AmbientBackground(Palette.Fallback)
                     LoginScreen(app)
+                } else if (!app.setupDone) {
+                    AmbientBackground(Palette.Fallback)
+                    SetupScreen(app)
                 } else {
                     CompositionLocalProvider(LocalClient provides c) {
                         val nowPalette = rememberCoverPalette(now.current?.coverArt)
@@ -139,7 +140,7 @@ internal fun ScreenContent(app: AppState) {
                     Tab.Discover -> DiscoverScreen()
                     Tab.Search -> SearchScreen()
                     Tab.Library -> LibraryScreen()
-                    Tab.Settings -> SettingsScreen()
+                    Tab.Settings -> if (LocalWide.current) WideSettingsScreen() else SettingsScreen()
                 }
                 is Screen.Album -> AlbumScreen(screen.id)
                 is Screen.Artist -> ArtistScreen(screen.id)

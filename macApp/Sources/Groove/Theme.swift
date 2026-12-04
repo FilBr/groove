@@ -7,9 +7,9 @@ enum Metrics {
 }
 
 extension Font {
-    /// Serif display face for headlines, or the system face when serif headings are off.
+    /// Display face for headlines: serif in Editorial style, system sans in Modern and Minimal.
     static func display(_ size: CGFloat, weight: Font.Weight = .bold) -> Font {
-        .system(size: size, weight: weight, design: Appearance.shared.serif ? .serif : .default)
+        .system(size: size, weight: weight, design: Appearance.shared.visualStyle == .editorial ? .serif : .default)
     }
 
     /// Small wide uppercase label face.
@@ -216,11 +216,24 @@ struct SkeletonBlock: View {
 }
 
 /// Slowly drifting mesh gradient built from a palette; the app-wide backdrop.
-/// The mesh is rendered to a few still frames and Core Animation blends and drifts them,
-/// so the motion costs no main-thread work; a new palette fades in over the old one.
-struct AmbientBackground: NSViewRepresentable {
+/// Follows the chosen VisualStyle: drifting wash in Editorial, static wash in Modern, plain dark canvas in Minimal.
+struct AmbientBackground: View {
     let palette: Palette
     /// Holds the drift while nothing plays, so a paused window costs no compositing.
+    var still = false
+
+    var body: some View {
+        let style = Appearance.shared.visualStyle
+        if style == .minimal {
+            Color(red: 0.08, green: 0.08, blue: 0.10)
+        } else {
+            AmbientMeshView(palette: palette, still: still || style != .editorial)
+        }
+    }
+}
+
+private struct AmbientMeshView: NSViewRepresentable {
+    let palette: Palette
     var still = false
 
     func makeNSView(context: Context) -> AmbientView {

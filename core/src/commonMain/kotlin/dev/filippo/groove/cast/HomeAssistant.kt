@@ -53,6 +53,12 @@ internal fun JsonObject.num(key: String): Double? = (this[key] as? JsonPrimitive
 
 internal fun haBase(url: String) = url.trim().trimEnd('/').let { if ("://" in it) it else "https://$it" }
 
+/** How long a receiver takes to settle on a new input before Music Assistant can play there. */
+internal var INPUT_SWITCH_MS = 2_000L
+
+/** A Home Assistant media player for the speaker itself, e.g. its Yamaha MusicCast entity. */
+data class SpeakerControl(val id: String, val source: String?, val sources: List<String>, val muted: Boolean = false)
+
 /** Home Assistant's REST API: the way to Music Assistant players, at home and away. */
 class HomeAssistantApi(private val http: HttpClient, token: String, private val baseUrl: () -> String) {
     constructor(http: HttpClient, settings: HomeAssistantSettings) : this(http, settings.token, { settings.url })
@@ -96,6 +102,35 @@ class HomeAssistantApi(private val http: HttpClient, token: String, private val 
 
     suspend fun state(entity: String): JsonObject = get("/api/states/$entity").jsonObject
 
+    /** The speaker's own media players (same device name and model as Music Assistant's [entity]), with their inputs. */
+    suspend fun speakerControls(entity: String): List<SpeakerControl> {
+        val template = "{% set e = '$entity' %}{% set d = device_id(e) %}{% set ns = namespace(out=[]) %}{% if d %}" +
+            "{% for s in states.media_player if s.entity_id != e and s.state not in ['off', 'unavailable'] and s.attributes.mass_player_type is not defined %}" +
+            "{% set d2 = device_id(s.entity_id) %}{% if d2 and device_attr(d2, 'name') == device_attr(d, 'name') and device_attr(d2, 'model') == device_attr(d, 'model') %}" +
+            "{% set ns.out = ns.out + [{'id': s.entity_id, 'source': s.attributes.source, 'sources': s.attributes.source_list or [], 'muted': s.attributes.is_volume_muted or false}] %}" +
+            "{% endif %}{% endfor %}{% endif %}{{ ns.out | tojson }}"
+        val text = check(http.post("$base/api/template") {
+            header("Authorization", "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("template", template) }.toString())
+        })
+        return haJson.parseToJsonElement(text).jsonArray.map { e ->
+            val o = e.jsonObject
+            SpeakerControl(o.str("id").orEmpty(), o.str("source"), (o["sources"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty(), o.bool("muted") == true)
+        }
+    }
+
+    /** Moves the speaker behind Music Assistant's [entity] to its AirPlay input, which also ends a DLNA stream; returns the controls it switched. */
+    suspend fun moveSpeakerToAirPlay(entity: String): List<SpeakerControl> = runCatching {
+        speakerControls(entity).filter { control ->
+            val airPlay = control.sources.firstOrNull { it.equals("AirPlay", ignoreCase = true) } ?: return@filter false
+            if (control.source == airPlay) return@filter false
+            action("media_player", "select_source", control.id) { put("source", airPlay) }
+            println("GrooveCast moved ${control.id} from ${control.source} to $airPlay")
+            true
+        }
+    }.onFailure { println("GrooveCast couldn't switch the speaker's input: ${it.message}") }.getOrDefault(emptyList())
+
     /** Music Assistant's queue for [entity]: current_index, elapsed_time, current_item… */
     suspend fun queue(entity: String): JsonObject? =
         (action("music_assistant", "get_queue", entity, response = true) as? JsonObject)
@@ -111,6 +146,8 @@ internal class HomeAssistantEngine(
     override val target: CastTarget,
     private val provider: String,
     private val scope: CoroutineScope,
+    /** Move the speaker to its AirPlay input first: one still busy with a DLNA stream ignores Music Assistant. */
+    private var takeSpeaker: Boolean = false,
     private val onError: (String) -> Unit,
 ) : CastEngine {
     private val entity = target.id
@@ -154,34 +191,95 @@ internal class HomeAssistantEngine(
     private fun uri(item: EngineItem) = "$provider://track/${item.id}"
 
     /** Replaces the speaker's queue with [tail] (ours from [index] on) and starts it. */
+    private suspend fun setSpeakerMuted(controls: List<SpeakerControl>, muted: Boolean) = controls.filter { !it.muted }.forEach { control ->
+        runCatching { api.action("media_player", "volume_mute", control.id) { put("is_volume_muted", muted) } }
+            .onFailure { println("GrooveCast couldn't ${if (muted) "mute" else "unmute"} ${control.id}: ${it.message}") }
+    }
+
     private suspend fun start(index: Int, positionMs: Long, tail: List<EngineItem>) {
         offset = index
+        val switched = if (takeSpeaker) api.moveSpeakerToAirPlay(entity) else emptyList()
+        takeSpeaker = false
+        val playMedia: suspend () -> Unit = {
+            api.action("music_assistant", "play_media", entity) {
+                put("media_id", JsonArray(tail.map { JsonPrimitive(uri(it)) }))
+                put("media_type", "track")
+                put("enqueue", "replace")
+            }
+        }
+        if (switched.isNotEmpty()) delay(INPUT_SWITCH_MS)
+        if (positionMs <= 2_000) return playMedia()
+        quietUntil = Long.MAX_VALUE
+        try {
+            // A receiver just moved to AirPlay plays 0:00 first; its own mute, unlike Music Assistant's, outlasts the new stream.
+            setSpeakerMuted(switched, true)
+            if (startLoadedThenSeek(tail, positionMs)) {
+                println("GrooveCast started mid-track at ${positionMs}ms by loading then seeking")
+            } else {
+                startMuted(positionMs, playMedia)
+            }
+            // AirPlay plays a couple of seconds behind, so 0:00 can still be on its way.
+            if (switched.isNotEmpty()) delay(INPUT_SWITCH_MS)
+        } finally {
+            withContext(NonCancellable) { setSpeakerMuted(switched, false) }
+            // Shows where the speaker really is now, instead of counting from when it was asked to start.
+            quietUntil = 0
+            runCatching { refresh() }
+            quietUntil = now() + 2_500
+        }
+    }
+
+    /** MA's seek restarts the stream at the position, so a loaded but stopped queue starts right there. */
+    private suspend fun startLoadedThenSeek(tail: List<EngineItem>, positionMs: Long): Boolean = runCatching {
+        api.action("media_player", "clear_playlist", entity)
         api.action("music_assistant", "play_media", entity) {
             put("media_id", JsonArray(tail.map { JsonPrimitive(uri(it)) }))
             put("media_type", "track")
-            put("enqueue", "replace")
+            put("enqueue", "add")
         }
-        if (positionMs <= 2_000) return
-        // MA can't start mid-track, so the start is muted until the seek has landed.
+        api.action("media_player", "media_seek", entity) { put("seek_position", positionMs / 1000) }
+        withTimeoutOrNull(4_000) {
+            while (api.state(entity).str("state") != "playing" || !reached(positionMs)) delay(250)
+        } != null
+    }.onFailure { println("GrooveCast load-then-seek failed: ${it.message}") }.getOrDefault(false)
+
+    private suspend fun reached(positionMs: Long) = ((api.queue(entity)?.num("elapsed_time") ?: 0.0) * 1000) >= positionMs - 1_500
+
+    private suspend fun awaitPosition(positionMs: Long) {
+        for (attempt in 0 until 12) {
+            if (reached(positionMs)) return
+            delay(250)
+        }
+    }
+
+    /** Fallback: start from 0:00 muted, seek, then unmute. */
+    private suspend fun startMuted(positionMs: Long, playMedia: suspend () -> Unit) {
         val attrs = api.state(entity)["attributes"] as? JsonObject
         val canMute = ((attrs?.num("supported_features")?.toLong() ?: 0) and 8L) != 0L && attrs?.bool("is_volume_muted") != true
-        if (canMute) api.action("media_player", "volume_mute", entity) { put("is_volume_muted", true) }
+        val mute: suspend () -> Unit = { api.action("media_player", "volume_mute", entity) { put("is_volume_muted", true) } }
+        fun JsonObject.muted() = (this["attributes"] as? JsonObject)?.bool("is_volume_muted") == true
+        var remuted = false
         try {
+            if (canMute) {
+                mute()
+                withTimeoutOrNull(1_500) { while (!api.state(entity).muted()) delay(150) }
+            }
+            playMedia()
             for (attempt in 0 until 20) {
                 delay(250)
-                if (api.state(entity).str("state") == "playing") {
+                val s = api.state(entity)
+                if (s.str("state") == "playing") {
+                    // Some speakers drop the mute when a new stream starts.
+                    if (canMute && !s.muted()) { mute(); remuted = true }
                     api.action("media_player", "media_seek", entity) { put("seek_position", positionMs / 1000) }
                     break
                 }
             }
-            if (canMute) for (attempt in 0 until 12) {
-                delay(250)
-                if (((api.queue(entity)?.num("elapsed_time") ?: 0.0) * 1000) >= positionMs - 1_500) break
-            }
+            awaitPosition(positionMs)
         } finally {
             if (canMute) withContext(NonCancellable) { runCatching { api.action("media_player", "volume_mute", entity) { put("is_volume_muted", false) } } }
         }
-        println("GrooveCast started mid-track at ${positionMs}ms, muted=$canMute")
+        println("GrooveCast started mid-track at ${positionMs}ms muted (muted=$canMute, remuted=$remuted)")
     }
 
     private suspend fun refresh() {
@@ -199,7 +297,7 @@ internal class HomeAssistantEngine(
             (p * 1000).toLong() + if (playing && updated != null) (now() - updated).coerceAtLeast(0) else 0
         } ?: 0
         // elapsed_time has whole seconds: keep the running position unless it's clearly off.
-        val running = state.positionMs + if (state.playing) now() - reportedAt else 0
+        val running = state.positionMs + if (state.playing && !state.buffering) now() - reportedAt else 0
         val position = if (playing && index == state.index && kotlin.math.abs(reported - running) < 1_500) running else reported
         if (polls % 10 == 1) println("GrooveCast HA position: queue ${q.num("elapsed_time")}s, HA ${attrs?.num("media_position")}s, shown ${position}ms")
         val duration = attrs?.num("media_duration")?.let { (it * 1000).toLong() }?.takeIf { it > 0 } ?: items.getOrNull(index)?.durationMs ?: 0
