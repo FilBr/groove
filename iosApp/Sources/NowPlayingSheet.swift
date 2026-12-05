@@ -149,35 +149,16 @@ struct NowPlayingSheet: View {
     }
 
     private func queueDrawer(width: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Up Next")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    withAnimation(.snappy) { showQueueDrawer = false }
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-
-            Divider().overlay(.white.opacity(0.12))
-
-            QueueListView()
-        }
-        .frame(width: width)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color(red: 0.09, green: 0.09, blue: 0.11).opacity(0.95))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.75))
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .transition(.move(edge: .trailing).combined(with: .opacity))
+        QueueListView(onClose: { withAnimation(.snappy) { showQueueDrawer = false } })
+            .frame(width: width)
+            .background(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.black.opacity(0.48)))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.75))
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .transition(.move(edge: .trailing).combined(with: .opacity))
     }
 
     @ViewBuilder
@@ -968,114 +949,236 @@ struct SyncedLyricsView: View {
 
 struct QueueListView: View {
     @Environment(AppModel.self) private var model
+    var onClose: (() -> Void)? = nil
 
-    private struct QueueEntry: Identifiable {
-        let queueIndex: Int
-        let song: Song
-        var id: String { "\(queueIndex):\(song.id)" }
+    private enum QueueRowItem: Identifiable {
+        case current(Int, Song)
+        case upNextHeader(Bool)
+        case upcoming(Int, Int, Song)
+
+        var id: String {
+            switch self {
+            case .current(let idx, let song): "cur:\(idx):\(song.id)"
+            case .upNextHeader(let has): "hdr:\(has)"
+            case .upcoming(let idx, _, let song): "up:\(idx):\(song.id)"
+            }
+        }
     }
 
     var body: some View {
         let queue = model.now.queue
         let currentIndex = Int(model.now.index)
         if queue.isEmpty {
-            ContentUnavailableView("Queue Empty", systemImage: "list.bullet")
+            ZStack(alignment: .topTrailing) {
+                ContentUnavailableView("Queue Empty", systemImage: "list.bullet")
+                if let onClose {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(16)
+                }
+            }
         } else {
             let base = max(0, currentIndex)
-            let entries: [QueueEntry] = base < queue.count
-                ? (base..<queue.count).map { QueueEntry(queueIndex: $0, song: queue[$0]) }
-                : []
-            let upcomingCount = max(0, queue.count - currentIndex - 1)
+            let hasCurrent = base < queue.count
+            let upcomingIndices = base + 1 < queue.count ? Array((base + 1)..<queue.count) : []
+            let hasUpcoming = !upcomingIndices.isEmpty
+            let items: [QueueRowItem] = {
+                var rows: [QueueRowItem] = []
+                if hasCurrent {
+                    rows.append(.current(base, queue[base]))
+                }
+                rows.append(.upNextHeader(hasUpcoming))
+                for idx in upcomingIndices {
+                    rows.append(.upcoming(idx, idx - base, queue[idx]))
+                }
+                return rows
+            }()
 
-            List {
-                Section(upcomingCount > 0 ? "Queue · \(upcomingCount) up next" : "Queue") {
-                    ForEach(entries) { entry in
-                        let isCurrent = entry.queueIndex == currentIndex
-                        HStack(spacing: 12) {
-                            CoverView(
-                                coverArt: entry.song.coverArt,
-                                size: isCurrent ? 160 : 100,
-                                corner: isCurrent ? 8 : 6,
-                                serverId: model.serverId(of: entry.song.id)
-                            )
-                            .frame(width: isCurrent ? 48 : 40, height: isCurrent ? 48 : 40)
-                            VStack(alignment: .leading, spacing: 2) {
-                                if isCurrent {
-                                    Text("NOW PLAYING")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .tracking(1.0)
-                                        .foregroundStyle(model.palette.accentColor)
+            VStack(spacing: 0) {
+                // Pinned header keeps the kicker and close button aligned without a reorder grabber beside them.
+                HStack {
+                    Kicker(model.playingOn.map { "Playing on \($0)" } ?? "Now Playing", size: 10)
+                        .foregroundStyle(model.palette.accentColor)
+                    Spacer()
+                    if let onClose {
+                        Button(action: onClose) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(.white.opacity(0.45))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 8)
+
+                List {
+                    ForEach(items) { item in
+                        switch item {
+                        case .current(let qIndex, let song):
+                            HStack(spacing: 12) {
+                                CoverView(
+                                    coverArt: song.coverArt,
+                                    size: 200,
+                                    corner: 8,
+                                    serverId: model.serverId(of: song.id)
+                                )
+                                .frame(width: 52, height: 52)
+                                .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(song.title)
+                                        .font(.display(17))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(2)
+                                    Text(song.artist ?? "")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
-                                Text(entry.song.title)
-                                    .font(.subheadline.weight(isCurrent ? .bold : .medium))
-                                    .foregroundStyle(isCurrent ? model.palette.accentColor : .primary)
-                                    .lineLimit(1)
-                                Text(entry.song.artist ?? "")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 4)
-                            if isCurrent {
+                                Spacer(minLength: 4)
                                 EqualizerIcon(playing: model.now.playing, color: model.palette.accent)
                                     .frame(width: 14, height: 12)
                             }
-                        }
-                        .padding(.vertical, isCurrent ? 4 : 0)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            if !isCurrent { model.skip(to: entry.queueIndex) }
-                        }
-                        .listRowBackground(isCurrent ? Color.white.opacity(0.07) : Color.clear)
-                        // Disabling edit-mode delete buttons leaves clean Apple Music grabber handles on the right.
-                        .deleteDisabled(true)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            if !isCurrent {
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.08)))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 10))
+                            .deleteDisabled(true)
+                            .contextMenu {
+                                if qIndex < queue.count - 1 {
+                                    Button { model.moveInQueue(from: qIndex, to: queue.count - 1) } label: {
+                                        Label("Move to Bottom", systemImage: "arrow.down.to.line")
+                                    }
+                                }
+                            }
+
+                        case .upNextHeader(let hasUpcoming):
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text("Up Next")
+                                        .font(.display(21))
+                                        .foregroundStyle(.white)
+                                    Spacer()
+                                    if hasUpcoming {
+                                        Text("Drag to reorder")
+                                            .font(.caption2)
+                                            .foregroundStyle(.white.opacity(0.45))
+                                    }
+                                }
+                                TitleRule(width: 32)
+                                if !hasUpcoming {
+                                    Text("Nothing queued.")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                        .padding(.top, 4)
+                                }
+                            }
+                            .padding(.top, 10)
+                            .padding(.bottom, 4)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+                            .moveDisabled(true)
+                            .deleteDisabled(true)
+
+                        case .upcoming(let qIndex, let number, let song):
+                            HStack(spacing: 10) {
+                                Text(String(format: "%02d", number))
+                                    .font(.display(13, weight: .regular).monospacedDigit())
+                                    .foregroundStyle(.white.opacity(0.38))
+                                    .frame(width: 22, alignment: .leading)
+                                CoverView(
+                                    coverArt: song.coverArt,
+                                    size: 120,
+                                    corner: 6,
+                                    serverId: model.serverId(of: song.id)
+                                )
+                                .frame(width: 38, height: 38)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(song.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text(song.artist ?? "")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                            }
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.skip(to: qIndex) }
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 10))
+                            .deleteDisabled(true)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button(role: .destructive) {
-                                    model.removeFromQueue(entry.queueIndex)
+                                    model.removeFromQueue(qIndex)
                                 } label: {
                                     Label("Remove", systemImage: "minus.circle")
                                 }
                             }
-                        }
-                        .contextMenu {
-                            if !isCurrent {
-                                Button { model.skip(to: entry.queueIndex) } label: {
+                            .contextMenu {
+                                Button { model.skip(to: qIndex) } label: {
                                     Label("Play Now", systemImage: "play.fill")
                                 }
-                            }
-                            if entry.queueIndex > base {
-                                Button { model.moveInQueue(from: entry.queueIndex, to: base) } label: {
+                                Button { model.moveInQueue(from: qIndex, to: base) } label: {
                                     Label("Move to Top", systemImage: "arrow.up.to.line")
                                 }
-                            }
-                            if entry.queueIndex < queue.count - 1 {
-                                Button { model.moveInQueue(from: entry.queueIndex, to: queue.count - 1) } label: {
-                                    Label("Move to Bottom", systemImage: "arrow.down.to.line")
+                                if qIndex < queue.count - 1 {
+                                    Button { model.moveInQueue(from: qIndex, to: queue.count - 1) } label: {
+                                        Label("Move to Bottom", systemImage: "arrow.down.to.line")
+                                    }
                                 }
-                            }
-                            if !isCurrent {
                                 Divider()
-                                Button(role: .destructive) { model.removeFromQueue(entry.queueIndex) } label: {
+                                Button(role: .destructive) { model.removeFromQueue(qIndex) } label: {
                                     Label("Remove from Queue", systemImage: "minus.circle")
                                 }
                             }
                         }
                     }
                     .onMove { from, to in
-                        guard let source = from.first else { return }
-                        let destOffset = to > source ? to - 1 : to
-                        let fromIndex = base + source
-                        let toIndex = base + destOffset
-                        if fromIndex != toIndex {
+                        guard let source = from.first, hasCurrent else { return }
+                        let lastQueueIndex = queue.count - 1
+                        let fromIndex: Int
+                        let toIndex: Int
+                        if source == 0 {
+                            guard to >= 2 else { return }
+                            fromIndex = base
+                            toIndex = to == 2
+                                ? min(base + 1, lastQueueIndex)
+                                : min(base + to - 2, lastQueueIndex)
+                        } else if source >= 2 {
+                            fromIndex = base + source - 1
+                            if to == 0 {
+                                toIndex = base
+                            } else if to <= 2 {
+                                toIndex = min(base + 1, lastQueueIndex)
+                            } else if to > source {
+                                toIndex = min(base + to - 2, lastQueueIndex)
+                            } else {
+                                toIndex = min(base + to - 1, lastQueueIndex)
+                            }
+                        } else {
+                            return
+                        }
+                        if fromIndex != toIndex, fromIndex <= lastQueueIndex, toIndex <= lastQueueIndex {
                             model.moveInQueue(from: fromIndex, to: toIndex)
                         }
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .environment(\.editMode, .constant(.active))
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .environment(\.editMode, .constant(.active))
         }
     }
 }

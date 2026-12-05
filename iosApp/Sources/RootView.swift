@@ -304,38 +304,44 @@ private struct IPadFloatingDockShell: View {
     }
 
     var body: some View {
-        ZStack(alignment: .trailing) {
-            activeTabView
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    IPadFloatingBottomChrome(
-                        tabs: visibleTabs,
-                        selection: $tab,
-                        showQueue: $showQueue,
-                        showLyrics: $showLyrics,
-                        onReselectTab: popToRoot,
-                        onOpenNowPlaying: { showNowPlaying = true },
-                        onOpenDevices: {
-                            model.findSpeakersIfStale()
-                            showDevices = true
-                        },
-                        onOpenSettings: { showSettings = true }
-                    )
-                }
+        HStack(spacing: 0) {
+            GeometryReader { paneGeo in
+                activeTabView
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        IPadFloatingBottomChrome(
+                            availableWidth: paneGeo.size.width,
+                            tabs: visibleTabs,
+                            selection: $tab,
+                            showQueue: $showQueue,
+                            showLyrics: $showLyrics,
+                            onReselectTab: popToRoot,
+                            onOpenNowPlaying: { showNowPlaying = true },
+                            onOpenDevices: {
+                                model.findSpeakersIfStale()
+                                showDevices = true
+                            },
+                            onOpenSettings: { showSettings = true }
+                        )
+                    }
+            }
 
             if showQueue {
                 IPadQueuePanel(showQueue: $showQueue)
-                    .frame(width: 350)
+                    .frame(width: 328)
                     .background(
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(Color(red: 0.09, green: 0.09, blue: 0.11).opacity(0.95))
+                            .fill(.ultraThinMaterial)
+                            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.black.opacity(0.46)))
                             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.75))
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .padding(12)
-                    .padding(.bottom, model.current != nil ? 148 : 80)
+                    .padding(.vertical, 12)
+                    .padding(.trailing, 12)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
         .animation(.snappy, value: model.current?.id)
         .animation(.snappy, value: showQueue)
         .fullScreenCover(isPresented: $showLyrics) {
@@ -420,6 +426,8 @@ private struct IPadFloatingDockShell: View {
 
 private struct IPadFloatingBottomChrome: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(UIKey.lyricsPreview) private var lyricsPreview = true
+    let availableWidth: CGFloat
     let tabs: [IOSTab]
     @Binding var selection: IOSTab
     @Binding var showQueue: Bool
@@ -432,26 +440,51 @@ private struct IPadFloatingBottomChrome: View {
     @Namespace private var glassNamespace
 
     private var primaryTabs: [IOSTab] { tabs.filter { $0 != .search } }
+    private var showLyricsPill: Bool { lyricsPreview && availableWidth >= 660 }
+    private var tight: Bool { availableWidth < 520 }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             if model.current != nil {
-                FloatingMiniPlayer(
-                    isRegular: true,
-                    showQueue: $showQueue,
-                    showLyrics: $showLyrics,
-                    onTap: onOpenNowPlaying,
-                    onOpenDevices: onOpenDevices
-                )
-                .frame(maxWidth: 640)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                playerRow
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             dockRow
         }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 12)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
         .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private var playerRow: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 10) {
+                playerRowContent
+            }
+        } else {
+            playerRowContent
+        }
+    }
+
+    private var playerRowContent: some View {
+        HStack(spacing: 10) {
+            FloatingMiniPlayer(
+                isRegular: true,
+                showInlineLyricsPill: showLyricsPill,
+                showQueue: $showQueue,
+                showLyrics: $showLyrics,
+                onTap: onOpenNowPlaying,
+                onOpenDevices: onOpenDevices
+            )
+            .frame(maxWidth: showLyricsPill ? 416 : 456)
+
+            if showLyricsPill {
+                IOSBarLyricPreview { showLyrics = true }
+                    .frame(width: min(275, max(205, availableWidth - 468)), height: 54)
+            }
+        }
     }
 
     @ViewBuilder
@@ -466,7 +499,8 @@ private struct IPadFloatingBottomChrome: View {
     }
 
     private var dockContent: some View {
-        HStack(spacing: 10) {
+        let circleSize: CGFloat = tight ? 46 : 50
+        return HStack(spacing: tight ? 8 : 10) {
             HStack(spacing: 4) {
                 ForEach(primaryTabs) { item in
                     let active = selection == item
@@ -479,15 +513,15 @@ private struct IPadFloatingBottomChrome: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 7) {
+                        HStack(spacing: 6) {
                             Image(systemName: item.symbol)
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                             Text(item.title)
                                 .font(.subheadline.weight(active ? .semibold : .medium))
                         }
                         .foregroundStyle(active ? .white : .white.opacity(0.68))
-                        .padding(.horizontal, 18)
-                        .frame(height: 44)
+                        .padding(.horizontal, tight ? 12 : 17)
+                        .frame(height: tight ? 36 : 40)
                         .background {
                             if active {
                                 Capsule()
@@ -513,9 +547,9 @@ private struct IPadFloatingBottomChrome: View {
                 }
             } label: {
                 Image(systemName: IOSTab.search.symbol)
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(searchActive ? model.palette.accentColor : .white.opacity(0.88))
-                    .frame(width: 54, height: 54)
+                    .frame(width: circleSize, height: circleSize)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -524,9 +558,9 @@ private struct IPadFloatingBottomChrome: View {
 
             Button(action: onOpenSettings) {
                 Image(systemName: "gearshape.fill")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.88))
-                    .frame(width: 54, height: 54)
+                    .frame(width: circleSize, height: circleSize)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -539,6 +573,7 @@ private struct IPadFloatingBottomChrome: View {
 private struct FloatingMiniPlayer: View {
     @Environment(AppModel.self) private var model
     let isRegular: Bool
+    var showInlineLyricsPill: Bool = false
     @Binding var showQueue: Bool
     @Binding var showLyrics: Bool
     let onTap: () -> Void
@@ -546,86 +581,103 @@ private struct FloatingMiniPlayer: View {
 
     var body: some View {
         if let song = model.current {
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    HStack(spacing: 12) {
-                        CoverView(coverArt: song.coverArt, size: 120, corner: 8, serverId: model.serverId(of: song.id))
-                            .frame(width: 42, height: 42)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(song.title)
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                            Text(model.playingOn.map { "Playing on \($0)" } ?? (song.artist ?? ""))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
+            HStack(spacing: isRegular ? 8 : 12) {
+                HStack(spacing: 10) {
+                    CoverView(coverArt: song.coverArt, size: 120, corner: 8, serverId: model.serverId(of: song.id))
+                        .frame(width: isRegular ? 38 : 42, height: isRegular ? 38 : 42)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(song.title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Text(model.playingOn.map { "Playing on \($0)" } ?? (song.artist ?? ""))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(minWidth: isRegular ? 88 : nil, maxWidth: isRegular ? 160 : nil, alignment: .leading)
+                    if !isRegular {
                         Spacer(minLength: 4)
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: onTap)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onTap)
 
+                HStack(spacing: isRegular ? 2 : 6) {
                     if isRegular {
                         Button { model.previous() } label: {
                             Image(systemName: "backward.fill")
-                                .font(.body)
-                                .frame(width: 32, height: 32)
+                                .font(.subheadline)
+                                .frame(width: 28, height: 32)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                     Button { model.toggle() } label: {
                         Image(systemName: model.now.playing ? "pause.fill" : "play.fill")
-                            .font(.title3)
-                            .frame(width: 36, height: 36)
+                            .font(isRegular ? .body.weight(.semibold) : .title3)
+                            .frame(width: isRegular ? 32 : 36, height: 34)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     Button { model.next() } label: {
                         Image(systemName: "forward.fill")
-                            .font(.body)
-                            .frame(width: 32, height: 32)
+                            .font(isRegular ? .subheadline : .body)
+                            .frame(width: isRegular ? 28 : 32, height: 32)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    if isRegular {
+                }
+
+                if isRegular {
+                    Capsule()
+                        .fill(.white.opacity(0.14))
+                        .frame(width: 1, height: 20)
+
+                    HStack(spacing: 2) {
                         Button {
                             onOpenDevices?()
                         } label: {
                             Image(systemName: model.playingOn != nil ? "hifispeaker.fill" : "hifispeaker.and.appletv")
-                                .foregroundStyle(model.playingOn != nil ? model.palette.accentColor : .white.opacity(0.88))
-                                .frame(width: 34, height: 34)
+                                .font(.subheadline)
+                                .foregroundStyle(model.playingOn != nil ? model.palette.accentColor : .white.opacity(0.86))
+                                .frame(width: 30, height: 32)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Play on other devices")
 
-                        Button {
-                            showLyrics = true
-                        } label: {
-                            Image(systemName: "quote.bubble")
-                                .foregroundStyle(showLyrics ? model.palette.accentColor : .white.opacity(0.88))
-                                .frame(width: 34, height: 34)
-                                .contentShape(Rectangle())
+                        if !showInlineLyricsPill {
+                            Button {
+                                showLyrics = true
+                            } label: {
+                                Image(systemName: "quote.bubble")
+                                    .font(.subheadline)
+                                    .foregroundStyle(showLyrics ? model.palette.accentColor : .white.opacity(0.86))
+                                    .frame(width: 30, height: 32)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Lyrics")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Lyrics")
 
                         Button {
                             showQueue.toggle()
                         } label: {
                             Image(systemName: "list.bullet")
-                                .foregroundStyle(showQueue ? model.palette.accentColor : .white.opacity(0.88))
-                                .frame(width: 34, height: 34)
+                                .font(.subheadline)
+                                .foregroundStyle(showQueue ? model.palette.accentColor : .white.opacity(0.86))
+                                .frame(width: 30, height: 32)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Up Next")
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-
+            }
+            .padding(.horizontal, isRegular ? 12 : 14)
+            .frame(height: isRegular ? 54 : nil)
+            .padding(.vertical, isRegular ? 0 : 9)
+            .overlay(alignment: .bottom) {
                 GeometryReader { geo in
                     let frac = model.now.durationMs > 0
                         ? min(1, max(0, CGFloat(model.position) / CGFloat(model.now.durationMs)))
@@ -642,31 +694,90 @@ private struct FloatingMiniPlayer: View {
     }
 }
 
+/// Live synced lyrics preview capsule beside the iPad Now Playing bar, mirroring desktop PlayerBar.
+private struct IOSBarLyricPreview: View {
+    @Environment(AppModel.self) private var model
+    let onTap: () -> Void
+
+    private struct Line: Hashable {
+        let id: Int
+        let text: String
+    }
+
+    private enum Content: Equatable {
+        case status(String)
+        case lines(current: Int, [Line])
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 10) {
+                Capsule()
+                    .fill(model.palette.accentColor)
+                    .frame(width: 2.5, height: 28)
+
+                Group {
+                    switch content {
+                    case .status(let text):
+                        Text(text)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    case .lines(let current, let lines):
+                        let now = lines.first?.text ?? ""
+                        let next = lines.dropFirst().first?.text
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(now)
+                                .font(.display(13.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.95))
+                                .lineLimit(next == nil ? 2 : 1)
+                            if let next {
+                                Text(next)
+                                    .font(.display(11.5, weight: .regular))
+                                    .foregroundStyle(.white.opacity(0.42))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .id(current)
+                        .transition(.asymmetric(
+                            insertion: .opacity.combined(with: .offset(y: 10)),
+                            removal: .opacity.combined(with: .offset(y: -10))
+                        ))
+                        .animation(.smooth(duration: 0.4), value: current)
+                    }
+                }
+                .clipped()
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .floatingGlass(in: Capsule(), interactive: true)
+        .accessibilityLabel("Lyrics preview")
+    }
+
+    private var content: Content {
+        guard let lyrics = model.lyrics else { return .status(model.lyricsLoading ? "Finding lyrics…" : "No lyrics") }
+        let timed = lyrics.lines.filter { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !timed.isEmpty else { return .status("Instrumental") }
+        let window = { (from: Int) in (from..<min(from + 2, timed.count)).map { Line(id: $0, text: timed[$0].value) } }
+        guard lyrics.synced else { return .lines(current: 0, [Line(id: 0, text: timed[0].value), Line(id: 1, text: "Tap to read lyrics")]) }
+        let line = model.lyricLine
+        guard line >= 0, line < lyrics.lines.count,
+              let i = timed.lastIndex(where: { $0.start <= lyrics.lines[line].start }) else {
+            return .lines(current: -1, [Line(id: -1, text: "♪")] + window(0).prefix(1))
+        }
+        return .lines(current: i, window(i))
+    }
+}
+
 private struct IPadQueuePanel: View {
     @Binding var showQueue: Bool
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Up Next")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    showQueue = false
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-
-            Divider().overlay(.white.opacity(0.12))
-
-            QueueListView()
-        }
+        QueueListView(onClose: { showQueue = false })
     }
 }
 
