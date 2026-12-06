@@ -1,9 +1,47 @@
+import CoreGraphics
 import Foundation
 import GrooveCore
 import GrooveKit
 import XCTest
 
 final class GrooveKitTests: XCTestCase {
+    private final class MemoryStore: NSObject, KeyValueStore {
+        private var values: [String: String] = [:]
+        func read(key: String) -> String? { values[key] }
+        func write(key: String, value: String?) {
+            if let value { values[key] = value } else { values.removeValue(forKey: key) }
+        }
+    }
+
+    private final class FakeEngine: NSObject, AudioEngine {
+        private var listener: EngineListener?
+        var items: [EngineItem] = []
+        var index: Int32 = -1
+        var playing = false
+
+        func setListener(listener: EngineListener) { self.listener = listener }
+        func setQueue(items: [EngineItem], startIndex: Int32, startPositionMs: Int64, playWhenReady: Bool) {
+            self.items = items
+            self.index = startIndex
+            self.playing = playWhenReady
+            listener?.onStateChanged(state: EngineState(index: startIndex, positionMs: startPositionMs, durationMs: 180_000, playing: playWhenReady, buffering: false))
+        }
+        func play() { playing = true }
+        func pause() { playing = false }
+        func seekTo(positionMs: Int64) {}
+        func skipTo(index: Int32) {
+            self.index = index
+            listener?.onStateChanged(state: EngineState(index: index, positionMs: 0, durationMs: 180_000, playing: true, buffering: false))
+        }
+        func addItems(items: [EngineItem]) { self.items.append(contentsOf: items) }
+        func replaceQueue(items: [EngineItem], index: Int32) {
+            self.items = items
+            self.index = index
+            listener?.onStateChanged(state: EngineState(index: index, positionMs: 0, durationMs: 180_000, playing: playing, buffering: false))
+        }
+        func setRepeat(mode: Int32) {}
+    }
+
     private var suiteName: String!
     private var defaults: UserDefaults!
 
@@ -89,5 +127,94 @@ final class GrooveKitTests: XCTestCase {
 
         let qr = QrCode.shared.encode(text: encoded)
         XCTAssertGreaterThanOrEqual(qr.size, 21)
+    }
+
+    func testPaletteExtractsDistinctVividAccentsAndMeshColors() {
+        func solidImage(r: UInt8, g: UInt8, b: UInt8) -> PlatformImage {
+            let size = 32
+            var bytes = [UInt8](repeating: 0, count: size * size * 4)
+            for i in stride(from: 0, to: bytes.count, by: 4) {
+                bytes[i] = r; bytes[i + 1] = g; bytes[i + 2] = b; bytes[i + 3] = 255
+            }
+            let ctx = CGContext(
+                data: &bytes,
+                width: size,
+                height: size,
+                bitsPerComponent: 8,
+                bytesPerRow: size * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            return PlatformImage.from(cgImage: ctx.makeImage()!)
+        }
+
+        let red = Palette.extract(from: solidImage(r: 220, g: 35, b: 45))
+        let blue = Palette.extract(from: solidImage(r: 30, g: 95, b: 230))
+        XCTAssertEqual(red.meshColors.count, 9)
+        XCTAssertEqual(blue.meshColors.count, 9)
+        XCTAssertNotEqual(red.artAccent.srgbComponents().r, blue.artAccent.srgbComponents().r, accuracy: 0.2)
+    }
+
+    func testAppearanceEnumsAndSectionDeduplication() {
+        XCTAssertEqual(VisualStyle.allCases.count, 3)
+        XCTAssertEqual(ShelfStyle.allCases.count, 5)
+        XCTAssertEqual(FeaturedStyle.allCases.count, 3)
+        XCTAssertEqual(SwipeAction.allCases.count, 4)
+        XCTAssertEqual(HomeSection.visible("recent,recent,newest,invalid"), [.recent, .newest])
+    }
+
+    func testGrooveCoreQueueMoveHandoverAndRemoveFromSwift() {
+        let engine = FakeEngine()
+        let core = GrooveCore(store: MemoryStore(), engine: engine, platform: "macos", defaultDeviceName: "Test Mac", cache: nil)
+        core.addServer(
+            config: ServerConfig(id: "srv1", name: "Test", type: .opensubsonic, url: "https://srv.test", localUrl: "", enabled: true, username: "u", headers: [:]),
+            auth: ServerAuthSubsonicToken(token: "t", salt: "s")
+        )
+        let songs = ["A", "B", "C", "D"].enumerated().map { idx, title in
+            Song(
+                id: CanonicalId(serverId: "srv1", remoteId: "s\(idx)").encode(),
+                title: title,
+                artist: "Artist",
+                album: nil,
+                albumId: nil,
+                coverArt: nil,
+                duration: 180,
+                track: nil,
+                discNumber: nil,
+                suffix: "flac",
+                bitRate: nil,
+                artistId: nil,
+                year: nil,
+                genre: nil,
+                playCount: nil,
+                userRating: nil,
+                starred: nil,
+                played: nil,
+                samplingRate: nil,
+                bitDepth: nil,
+                size: nil,
+                bpm: nil,
+                artists: [],
+                displayAlbumArtist: nil,
+                musicBrainzId: nil,
+                isrc: []
+            )
+        }
+        core.playSongs(songs: songs, startIndex: 0, shuffle: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(engine.items.count, 4)
+        XCTAssertEqual(engine.index, 0)
+
+        // Moving C ahead of playing A hands playback over to C.
+        core.moveInQueue(from: 2, to: 0)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(engine.index, 0)
+        XCTAssertEqual(engine.items.map(\.title), ["C", "A", "B", "D"])
+
+        // Removing an upcoming song shrinks the engine queue without shifting the current song.
+        core.removeFromQueue(index: 2)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(engine.index, 0)
+        XCTAssertEqual(engine.items.map(\.title), ["C", "A", "D"])
     }
 }
