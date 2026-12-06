@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "release/*", "feat/*"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts-and-jvm:
+    name: Contracts, Core, Compose UI & Android
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Linux metadata validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends desktop-file-utils appstream
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
+
+      - name: Check settings parity and release contracts
+        run: |
+          python3 scripts/check-settings-parity.py
+          python3 scripts/check-contracts.py
+          desktop-file-validate desktopApp/linux/dev.filippo.groove.desktop
+          appstreamcli validate --no-net desktopApp/linux/dev.filippo.groove.metainfo.xml
+
+      - name: Run core, hub, headless Compose UI, desktop tests & Android compile
+        run: ./gradlew :core:desktopTest :hub:test :ui:desktopTest :desktopApp:test :androidApp:compileDebugKotlin --console=plain
+
+  apple:
+    name: GrooveKit Tests, macOS & iOS Build
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Select newest Xcode
+        run: |
+          latest_xcode=$(find /Applications -maxdepth 1 -name 'Xcode*.app' 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$latest_xcode" ]; then
+            sudo xcode-select -s "$latest_xcode/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Assemble GrooveCore XCFramework
+        run: ./gradlew :core:assembleGrooveCoreReleaseXCFramework --console=plain
+
+      - name: Run GrooveKit Swift tests
+        run: cd GrooveKit && swift test
+
+      - name: Build macApp (arm64)
+        run: cd macApp && swift build -c release --arch arm64
+
+      - name: Build iosApp (iOS Simulator)
+        run: |
+          xcodebuild -project iosApp/Groove.xcodeproj -scheme Groove \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug CODE_SIGNING_ALLOWED=NO build

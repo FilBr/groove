@@ -43,7 +43,8 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Guardrail in `macApp/build.sh` refusing silent ad-hoc signing fallback when no `Apple Development` identity is found
 - [x] Apple CarPlay scene (`CPTemplateApplicationSceneDelegate` backed by `core.carLibrary`) and SiriKit `INPlayMediaIntent`
 - [ ] **Check (iOS / CarPlay):** physical iPhone/iPad device run and Xcode CarPlay Simulator (physical car head unit requires Apple `com.apple.developer.carplay-audio` entitlement)
-- [ ] **Follow-up (testing):** cross-platform UI & contract test uplift (demo fixture mode, `Info.plist` validator, headless Compose/SwiftUI tests, repeatable live Docker IT script)
+- [x] **Testing foundation (Layers 1–4):** `scripts/check-contracts.py` (5-platform version parity, `Info.plist`/`project.yml`/Android manifest validation, SwiftUI/Compose footgun guards), `GrooveKitTests` (`swift test` including `DefaultsStore` deadlock regression & `GrooveCore` bridge), headless Compose UI tests (`:ui:desktopTest` using `ImageComposeScene` covering `QueuePane` swipe-remove/move regressions and `LoginScreen` API key switcher), unified `scripts/test-all.sh`, and `.github/workflows/ci.yml`
+- [~] **Follow-up (testing):** deterministic demo/fixture mode (`--demo`) for cross-platform visual/UI snapshot tests, XCUITest smoke tests on iOS/macOS, and a repeatable live Docker IT script (`scripts/it-live-servers.sh`) for real Navidrome + Jellyfin + hub runs
 
 ### Mac resource usage (target: Feishin + mpv ≈ 14% CPU playing, ~0% paused)
 

@@ -30,9 +30,21 @@ kotlin {
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor)
         }
+        named("desktopTest") {
+            dependencies {
+                implementation(libs.kotlin.test)
+                implementation(compose.desktop.currentOs)
+                implementation(libs.serialization.json)
+            }
+        }
     }
 }
 
 compose.resources {
     packageOfResClass = "dev.filippo.groove.ui.res"
+}
+
+tasks.withType<Test>().configureEach {
+    systemProperty("java.awt.headless", "true")
+    systemProperty("skiko.renderApi", "SOFTWARE")
 }

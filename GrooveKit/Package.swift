@@ -20,6 +20,10 @@ let package = Package(
                 .linkedFramework("Security"),
             ]
         ),
+        .testTarget(
+            name: "GrooveKitTests",
+            dependencies: ["GrooveKit"]
+        ),
     ],
     swiftLanguageModes: [.v5]
 )

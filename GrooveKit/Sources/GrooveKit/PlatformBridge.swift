@@ -111,12 +111,16 @@ public extension WifiProvider {
 
 /// Settings in UserDefaults; credentials go to the Keychain instead.
 public final class DefaultsStore: NSObject, KeyValueStore {
-    private let defaults = UserDefaults.standard
-    private let keychain = Keychain(service: Bundle.main.bundleIdentifier ?? "dev.filippo.groove")
+    private let defaults: UserDefaults
+    private let keychain: Keychain
     private var secrets: [String: String?] = [:]
     private let lock = NSLock()
 
-    public override init() { super.init() }
+    public init(defaults: UserDefaults = .standard, service: String = Bundle.main.bundleIdentifier ?? "dev.filippo.groove") {
+        self.defaults = defaults
+        self.keychain = Keychain(service: service)
+        super.init()
+    }
 
     public func read(key: String) -> String? {
         guard SecretKeys.shared.isSecret(key: key) else { return defaults.string(forKey: key) }
