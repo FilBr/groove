@@ -31,11 +31,11 @@ struct IOSHomeView: View {
                     onlineHomeContent
                 }
             }
-            .padding(.horizontal, Metrics.pagePadding)
+            .grooveHorizontalPagePadding()
             .padding(.top, 8)
             .padding(.bottom, 20)
         }
-        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
+        .groovePageBackground()
         .navigationTitle("Home")
         .refreshable { await load(force: true) }
         .task(id: "\(model.libraryVersion):\(model.offline):\(model.sourceFilterKey)") {
@@ -472,6 +472,8 @@ struct AlbumTileCard: View {
         .contextMenu {
             Button("Play", systemImage: "play.fill") { model.playAlbum(album.id) }
             Button("Shuffle", systemImage: "shuffle") { model.playAlbum(album.id, shuffle: true) }
+            Divider()
+            IOSShareMenu(target: IOSShareTarget(album))
         }
     }
 }
@@ -535,10 +537,10 @@ struct IOSShelfAllView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, Metrics.pagePadding)
+            .grooveHorizontalPagePadding()
             .padding(.bottom, 20)
         }
-        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
+        .groovePageBackground()
         .navigationTitle(title)
         .task {
             albums = (try? await client.albumList(type: type, size: 60, offset: 0)) ?? []

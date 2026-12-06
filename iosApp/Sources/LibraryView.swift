@@ -71,11 +71,11 @@ struct IOSLibraryView: View {
                     playlistsContent
                 }
             }
-            .padding(.horizontal, Metrics.pagePadding)
+            .grooveHorizontalPagePadding()
             .padding(.top, 8)
             .padding(.bottom, 20)
         }
-        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
+        .groovePageBackground()
         .navigationTitle("Library")
         .refreshable { await load() }
         .task(id: "\(section.rawValue):\(albumSortRaw):\(model.showDownloaded):\(model.sourceFilterKey):\(model.libraryVersion):\(model.libraryRevision)") {

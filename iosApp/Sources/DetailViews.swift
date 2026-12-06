@@ -52,7 +52,7 @@ struct IOSAlbumDetailView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
+        .groovePageBackground()
         .navigationBarTitleDisplayMode(.inline)
         .task(id: id) { await load() }
         .onDisappear { model.clearPagePalette(owner: paletteOwner) }
@@ -217,7 +217,7 @@ struct IOSPlaylistDetailView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
+        .groovePageBackground()
         .navigationBarTitleDisplayMode(.inline)
         .task(id: "\(id):\(model.playlistsVersion)") { await load() }
     }
@@ -300,7 +300,7 @@ struct IOSArtistDetailView: View {
                         }
                     }
                 }
-                .padding(.horizontal, Metrics.pagePadding)
+                .grooveHorizontalPagePadding()
                 .padding(.bottom, 20)
             } else if loading {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 240)
@@ -308,7 +308,7 @@ struct IOSArtistDetailView: View {
                 ContentUnavailableView("Artist Unavailable", systemImage: "music.mic")
             }
         }
-        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
+        .groovePageBackground()
         .navigationBarTitleDisplayMode(.inline)
         .task(id: id) {
             loading = true
@@ -351,10 +351,10 @@ struct IOSDiscoverView: View {
                     ContentUnavailableView("Discover Unavailable", systemImage: "sparkles", description: Text("Connect SoulSync in Settings to browse discovery mixes."))
                 }
             }
-            .padding(.horizontal, Metrics.pagePadding)
+            .grooveHorizontalPagePadding()
             .padding(.bottom, 20)
         }
-        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
+        .groovePageBackground()
         .navigationTitle("Discover")
         .refreshable { await load(refresh: true) }
         .task { await load(refresh: false) }
@@ -461,7 +461,7 @@ struct IOSDiscoverMixDetailView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
+        .groovePageBackground()
         .navigationTitle(name)
         .task(id: key) {
             guard let ss = model.soulSync else { return }
@@ -569,6 +569,8 @@ struct IOSSongRow: View {
                     }
                 }
             }
+            Divider()
+            IOSShareMenu(target: IOSShareTarget(song))
         }
     }
 

@@ -581,6 +581,8 @@ fun LyricsPane(modifier: Modifier = Modifier) {
     }
 }
 
+private data class QueueEntry(val queueIndex: Int, val song: Song)
+
 @Composable
 fun QueuePane(modifier: Modifier = Modifier) {
     val app = LocalApp.current
@@ -588,16 +590,17 @@ fun QueuePane(modifier: Modifier = Modifier) {
     val p = rememberNowPalette() ?: Palette.Fallback
     val list = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, now.index))
     Column(modifier) {
-        SectionHeader("Up next", size = 22.sp, trailing = { Text(plural(now.queue.size - now.index - 1, "song"), style = body(12.sp, color = Ink.secondary)) })
-        // Queue positions in the order shown; dragging reorders this, letting go applies the move.
-        var order by remember(now.queue, now.index) { mutableStateOf(now.queue.indices.toList()) }
+        SectionHeader("Up next", size = 22.sp, trailing = { Text(plural((now.queue.size - now.index - 1).coerceAtLeast(0), "song"), style = body(12.sp, color = Ink.secondary)) })
+        // Snapshot (index, song) pairs so LazyColumn's derivedStateOf never indexes a shrunken now.queue with stale indices.
+        var order by remember(now.queue, now.index) { mutableStateOf(now.queue.mapIndexed(::QueueEntry)) }
         var dragged by remember { mutableStateOf<Int?>(null) }
         var offset by remember { mutableFloatStateOf(0f) }
         var rowHeight by remember { mutableIntStateOf(1) }
         val haptics = LocalHapticFeedback.current
         LazyColumn(Modifier.padding(top = 10.dp).weight(1f), state = list) {
-            itemsIndexed(order, key = { _, qi -> "$qi-${now.queue[qi].id}" }) { _, qi ->
-                val song = now.queue[qi]
+            itemsIndexed(order, key = { _, entry -> "${entry.queueIndex}-${entry.song.id}" }) { _, entry ->
+                val qi = entry.queueIndex
+                val song = entry.song
                 val reorderable = qi >= now.index
                 val active = dragged == qi
                 Box(
@@ -609,6 +612,7 @@ fun QueuePane(modifier: Modifier = Modifier) {
                 ) {
                     TrackRow(
                         song, qi, RowStyle.Artwork, p.accent, { app.core.skipTo(qi) },
+                        onRemove = if (qi == now.index) null else ({ app.core.removeFromQueue(qi) }),
                         swipeRight = null,
                         swipeLeft = if (qi == now.index) null else SwipeAction("Remove from queue", Icons.Default.RemoveCircleOutline, Color(0xFFB3261E)) { app.core.removeFromQueue(qi) },
                         trailing = if (!reorderable) null else ({
@@ -618,18 +622,18 @@ fun QueuePane(modifier: Modifier = Modifier) {
                                     detectDragGestures(
                                         onDragStart = { dragged = qi; offset = 0f; haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
                                         onDragEnd = {
-                                            val to = order.indexOf(qi)
+                                            val to = order.indexOfFirst { it.queueIndex == qi }
                                             dragged = null
                                             offset = 0f
                                             if (to != qi && to >= 0) app.core.moveInQueue(qi, to)
                                         },
-                                        onDragCancel = { dragged = null; offset = 0f; order = now.queue.indices.toList() },
+                                        onDragCancel = { dragged = null; offset = 0f; order = now.queue.mapIndexed(::QueueEntry) },
                                     ) { change, amount ->
                                         change.consume()
                                         offset += amount.y
-                                        val at = order.indexOf(qi)
+                                        val at = order.indexOfFirst { it.queueIndex == qi }
                                         // Swaps with a neighbour once dragged past half of it.
-                                        if (offset > rowHeight / 2f && at < order.lastIndex) {
+                                        if (offset > rowHeight / 2f && at in 0 until order.lastIndex) {
                                             order = order.toMutableList().apply { add(at + 1, removeAt(at)) }
                                             offset -= rowHeight
                                         } else if (offset < -rowHeight / 2f && at > 0) {

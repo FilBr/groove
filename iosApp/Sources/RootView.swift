@@ -69,6 +69,7 @@ struct AdaptiveMainView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     let client: SubsonicClient
     @State private var showNowPlaying = false
+    @State private var openNowPlayingWithLyrics = false
     @State private var showSettings = false
     @State private var pendingRoute: IOSRoute?
 
@@ -78,6 +79,7 @@ struct AdaptiveMainView: View {
                 IPadFloatingDockShell(
                     client: client,
                     showNowPlaying: $showNowPlaying,
+                    openNowPlayingWithLyrics: $openNowPlayingWithLyrics,
                     showSettings: $showSettings,
                     pendingRoute: $pendingRoute
                 )
@@ -90,8 +92,8 @@ struct AdaptiveMainView: View {
                 )
             }
         }
-        .fullScreenCover(isPresented: $showNowPlaying) {
-            NowPlayingSheet { route in
+        .fullScreenCover(isPresented: $showNowPlaying, onDismiss: { openNowPlayingWithLyrics = false }) {
+            NowPlayingSheet(startWithLyrics: openNowPlayingWithLyrics) { route in
                 showNowPlaying = false
                 pendingRoute = route
             }
@@ -165,8 +167,8 @@ private struct IPhoneNativeTabShell: View {
                     FloatingMiniPlayer(
                         isRegular: false,
                         showQueue: .constant(false),
-                        showLyrics: .constant(false),
-                        onTap: { showNowPlaying = true }
+                        onTap: { showNowPlaying = true },
+                        onOpenLyrics: { showNowPlaying = true }
                     )
                     .padding(.horizontal, 12)
                     .padding(.bottom, 56)
@@ -287,6 +289,7 @@ private struct IPadFloatingDockShell: View {
     @Environment(AppModel.self) private var model
     let client: SubsonicClient
     @Binding var showNowPlaying: Bool
+    @Binding var openNowPlayingWithLyrics: Bool
     @Binding var showSettings: Bool
     @Binding var pendingRoute: IOSRoute?
 
@@ -296,7 +299,6 @@ private struct IPadFloatingDockShell: View {
     @State private var libraryPath = NavigationPath()
     @State private var searchPath = NavigationPath()
     @State private var showQueue = false
-    @State private var showLyrics = false
     @State private var showDevices = false
 
     private var visibleTabs: [IOSTab] {
@@ -307,6 +309,8 @@ private struct IPadFloatingDockShell: View {
         HStack(spacing: 0) {
             GeometryReader { paneGeo in
                 activeTabView
+                    .environment(\.hasRootAmbient, true)
+                    .environment(\.trailingPagePadding, showQueue ? 10 : Metrics.pagePadding)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         IPadFloatingBottomChrome(
@@ -314,9 +318,15 @@ private struct IPadFloatingDockShell: View {
                             tabs: visibleTabs,
                             selection: $tab,
                             showQueue: $showQueue,
-                            showLyrics: $showLyrics,
                             onReselectTab: popToRoot,
-                            onOpenNowPlaying: { showNowPlaying = true },
+                            onOpenNowPlaying: {
+                                openNowPlayingWithLyrics = false
+                                showNowPlaying = true
+                            },
+                            onOpenLyrics: {
+                                openNowPlayingWithLyrics = true
+                                showNowPlaying = true
+                            },
                             onOpenDevices: {
                                 model.findSpeakersIfStale()
                                 showDevices = true
@@ -329,26 +339,18 @@ private struct IPadFloatingDockShell: View {
             if showQueue {
                 IPadQueuePanel(showQueue: $showQueue)
                     .frame(width: 328)
-                    .background(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(.ultraThinMaterial)
-                            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.black.opacity(0.46)))
-                            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.75))
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .padding(.vertical, 12)
-                    .padding(.trailing, 12)
+                    .glassCard(radius: 20)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .padding(.top, 2)
+                    .padding(.bottom, 8)
+                    .padding(.trailing, 8)
+                    .ignoresSafeArea(edges: .bottom)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
         .animation(.snappy, value: model.current?.id)
         .animation(.snappy, value: showQueue)
-        .fullScreenCover(isPresented: $showLyrics) {
-            IOSLyricsView { showLyrics = false }
-                .environment(model)
-                .preferredColorScheme(.dark)
-        }
         .sheet(isPresented: $showDevices) {
             DevicesSpeakersSheet()
                 .environment(model)
@@ -431,23 +433,31 @@ private struct IPadFloatingBottomChrome: View {
     let tabs: [IOSTab]
     @Binding var selection: IOSTab
     @Binding var showQueue: Bool
-    @Binding var showLyrics: Bool
     let onReselectTab: (IOSTab) -> Void
     let onOpenNowPlaying: () -> Void
+    let onOpenLyrics: () -> Void
     let onOpenDevices: () -> Void
     let onOpenSettings: () -> Void
 
     @Namespace private var glassNamespace
 
     private var primaryTabs: [IOSTab] { tabs.filter { $0 != .search } }
-    private var showLyricsPill: Bool { lyricsPreview && availableWidth >= 660 }
+    private var showInlineLyrics: Bool { lyricsPreview && availableWidth >= 640 }
     private var tight: Bool { availableWidth < 520 }
 
     var body: some View {
         VStack(spacing: 8) {
             if model.current != nil {
-                playerRow
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                FloatingMiniPlayer(
+                    isRegular: true,
+                    showInlineLyrics: showInlineLyrics,
+                    showQueue: $showQueue,
+                    onTap: onOpenNowPlaying,
+                    onOpenLyrics: onOpenLyrics,
+                    onOpenDevices: onOpenDevices
+                )
+                .frame(maxWidth: showInlineLyrics ? min(660, availableWidth - 32) : min(440, availableWidth - 32))
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             dockRow
@@ -455,36 +465,6 @@ private struct IPadFloatingBottomChrome: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity)
-    }
-
-    @ViewBuilder
-    private var playerRow: some View {
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: 10) {
-                playerRowContent
-            }
-        } else {
-            playerRowContent
-        }
-    }
-
-    private var playerRowContent: some View {
-        HStack(spacing: 10) {
-            FloatingMiniPlayer(
-                isRegular: true,
-                showInlineLyricsPill: showLyricsPill,
-                showQueue: $showQueue,
-                showLyrics: $showLyrics,
-                onTap: onOpenNowPlaying,
-                onOpenDevices: onOpenDevices
-            )
-            .frame(maxWidth: showLyricsPill ? 416 : 456)
-
-            if showLyricsPill {
-                IOSBarLyricPreview { showLyrics = true }
-                    .frame(width: min(275, max(205, availableWidth - 468)), height: 54)
-            }
-        }
     }
 
     @ViewBuilder
@@ -500,6 +480,7 @@ private struct IPadFloatingBottomChrome: View {
 
     private var dockContent: some View {
         let circleSize: CGFloat = tight ? 46 : 50
+        let glassTint = Color.black.opacity(0.24)
         return HStack(spacing: tight ? 8 : 10) {
             HStack(spacing: 4) {
                 ForEach(primaryTabs) { item in
@@ -519,7 +500,7 @@ private struct IPadFloatingBottomChrome: View {
                             Text(item.title)
                                 .font(.subheadline.weight(active ? .semibold : .medium))
                         }
-                        .foregroundStyle(active ? .white : .white.opacity(0.68))
+                        .foregroundStyle(active ? .white : .white.opacity(0.72))
                         .padding(.horizontal, tight ? 12 : 17)
                         .frame(height: tight ? 36 : 40)
                         .background {
@@ -536,7 +517,7 @@ private struct IPadFloatingBottomChrome: View {
                 }
             }
             .padding(5)
-            .floatingGlass(in: Capsule(), interactive: true)
+            .floatingGlass(in: Capsule(), interactive: true, tint: glassTint)
 
             let searchActive = selection == .search
             Button {
@@ -553,7 +534,7 @@ private struct IPadFloatingBottomChrome: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .floatingGlass(in: Circle(), interactive: true)
+            .floatingGlass(in: Circle(), interactive: true, tint: glassTint)
             .accessibilityLabel("Search")
 
             Button(action: onOpenSettings) {
@@ -564,7 +545,7 @@ private struct IPadFloatingBottomChrome: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .floatingGlass(in: Circle(), interactive: true)
+            .floatingGlass(in: Circle(), interactive: true, tint: glassTint)
             .accessibilityLabel("Settings")
         }
     }
@@ -573,28 +554,30 @@ private struct IPadFloatingBottomChrome: View {
 private struct FloatingMiniPlayer: View {
     @Environment(AppModel.self) private var model
     let isRegular: Bool
-    var showInlineLyricsPill: Bool = false
+    var showInlineLyrics: Bool = false
     @Binding var showQueue: Bool
-    @Binding var showLyrics: Bool
     let onTap: () -> Void
+    let onOpenLyrics: () -> Void
     var onOpenDevices: (() -> Void)? = nil
 
     var body: some View {
         if let song = model.current {
-            HStack(spacing: isRegular ? 8 : 12) {
+            let barShape = RoundedRectangle(cornerRadius: isRegular ? 20 : 28, style: .continuous)
+            HStack(spacing: isRegular ? 10 : 12) {
                 HStack(spacing: 10) {
                     CoverView(coverArt: song.coverArt, size: 120, corner: 8, serverId: model.serverId(of: song.id))
                         .frame(width: isRegular ? 38 : 42, height: isRegular ? 38 : 42)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(song.title)
                             .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
                             .lineLimit(1)
                         Text(model.playingOn.map { "Playing on \($0)" } ?? (song.artist ?? ""))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.white.opacity(0.65))
                             .lineLimit(1)
                     }
-                    .frame(minWidth: isRegular ? 88 : nil, maxWidth: isRegular ? 160 : nil, alignment: .leading)
+                    .frame(minWidth: isRegular ? 96 : nil, maxWidth: isRegular ? (showInlineLyrics ? 168 : 176) : nil, alignment: .leading)
                     if !isRegular {
                         Spacer(minLength: 4)
                     }
@@ -602,11 +585,18 @@ private struct FloatingMiniPlayer: View {
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onTap)
 
+                if isRegular && showInlineLyrics {
+                    IOSBarLyricPreview(onTap: onOpenLyrics)
+                        .frame(minWidth: 150, maxWidth: .infinity)
+                        .frame(height: 44)
+                }
+
                 HStack(spacing: isRegular ? 2 : 6) {
                     if isRegular {
                         Button { model.previous() } label: {
                             Image(systemName: "backward.fill")
                                 .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.92))
                                 .frame(width: 28, height: 32)
                                 .contentShape(Rectangle())
                         }
@@ -615,6 +605,7 @@ private struct FloatingMiniPlayer: View {
                     Button { model.toggle() } label: {
                         Image(systemName: model.now.playing ? "pause.fill" : "play.fill")
                             .font(isRegular ? .body.weight(.semibold) : .title3)
+                            .foregroundStyle(.white)
                             .frame(width: isRegular ? 32 : 36, height: 34)
                             .contentShape(Rectangle())
                     }
@@ -622,6 +613,7 @@ private struct FloatingMiniPlayer: View {
                     Button { model.next() } label: {
                         Image(systemName: "forward.fill")
                             .font(isRegular ? .subheadline : .body)
+                            .foregroundStyle(.white.opacity(0.92))
                             .frame(width: isRegular ? 28 : 32, height: 32)
                             .contentShape(Rectangle())
                     }
@@ -630,29 +622,27 @@ private struct FloatingMiniPlayer: View {
 
                 if isRegular {
                     Capsule()
-                        .fill(.white.opacity(0.14))
+                        .fill(.white.opacity(0.16))
                         .frame(width: 1, height: 20)
 
-                    HStack(spacing: 2) {
+                    HStack(spacing: 4) {
                         Button {
                             onOpenDevices?()
                         } label: {
                             Image(systemName: model.playingOn != nil ? "hifispeaker.fill" : "hifispeaker.and.appletv")
                                 .font(.subheadline)
-                                .foregroundStyle(model.playingOn != nil ? model.palette.accentColor : .white.opacity(0.86))
+                                .foregroundStyle(model.playingOn != nil ? model.palette.accentColor : .white.opacity(0.88))
                                 .frame(width: 30, height: 32)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Play on other devices")
 
-                        if !showInlineLyricsPill {
-                            Button {
-                                showLyrics = true
-                            } label: {
+                        if !showInlineLyrics {
+                            Button(action: onOpenLyrics) {
                                 Image(systemName: "quote.bubble")
                                     .font(.subheadline)
-                                    .foregroundStyle(showLyrics ? model.palette.accentColor : .white.opacity(0.86))
+                                    .foregroundStyle(.white.opacity(0.88))
                                     .frame(width: 30, height: 32)
                                     .contentShape(Rectangle())
                             }
@@ -665,7 +655,7 @@ private struct FloatingMiniPlayer: View {
                         } label: {
                             Image(systemName: "list.bullet")
                                 .font(.subheadline)
-                                .foregroundStyle(showQueue ? model.palette.accentColor : .white.opacity(0.86))
+                                .foregroundStyle(showQueue ? model.palette.accentColor : .white.opacity(0.88))
                                 .frame(width: 30, height: 32)
                                 .contentShape(Rectangle())
                         }
@@ -674,27 +664,33 @@ private struct FloatingMiniPlayer: View {
                     }
                 }
             }
-            .padding(.horizontal, isRegular ? 12 : 14)
-            .frame(height: isRegular ? 54 : nil)
+            .padding(.horizontal, isRegular ? 14 : 14)
+            .frame(height: isRegular ? 58 : nil)
             .padding(.vertical, isRegular ? 0 : 9)
             .overlay(alignment: .bottom) {
                 GeometryReader { geo in
                     let frac = model.now.durationMs > 0
                         ? min(1, max(0, CGFloat(model.position) / CGFloat(model.now.durationMs)))
                         : 0
-                    Capsule()
-                        .fill(model.palette.accentColor)
-                        .frame(width: geo.size.width * frac, height: 2)
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(.white.opacity(0.12))
+                            .frame(height: 2)
+                        Capsule()
+                            .fill(model.palette.accentColor)
+                            .frame(width: geo.size.width * frac, height: 2)
+                    }
                 }
                 .frame(height: 2)
-                .padding(.horizontal, 22)
+                .padding(.horizontal, isRegular ? 16 : 22)
+                .padding(.bottom, 1)
             }
-            .floatingGlass(in: Capsule(), interactive: true)
+            .floatingGlass(in: barShape, interactive: true, tint: Color.black.opacity(0.32))
         }
     }
 }
 
-/// Live synced lyrics preview capsule beside the iPad Now Playing bar, mirroring desktop PlayerBar.
+/// Live synced lyrics preview embedded inside the iPad Now Playing bar, mirroring desktop PlayerBar.
 private struct IOSBarLyricPreview: View {
     @Environment(AppModel.self) private var model
     let onTap: () -> Void
@@ -721,24 +717,27 @@ private struct IOSBarLyricPreview: View {
                     case .status(let text):
                         Text(text)
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.45))
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .foregroundStyle(.white.opacity(0.5))
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, alignment: .center)
                     case .lines(let current, let lines):
                         let now = lines.first?.text ?? ""
                         let next = lines.dropFirst().first?.text
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .center, spacing: 1) {
                             Text(now)
                                 .font(.display(13.5, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.95))
+                                .multilineTextAlignment(.center)
                                 .lineLimit(next == nil ? 2 : 1)
                             if let next {
                                 Text(next)
                                     .font(.display(11.5, weight: .regular))
-                                    .foregroundStyle(.white.opacity(0.42))
+                                    .foregroundStyle(.white.opacity(0.52))
+                                    .multilineTextAlignment(.center)
                                     .lineLimit(1)
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .center)
                         .id(current)
                         .transition(.asymmetric(
                             insertion: .opacity.combined(with: .offset(y: 10)),
@@ -749,12 +748,11 @@ private struct IOSBarLyricPreview: View {
                 }
                 .clipped()
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Capsule())
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .floatingGlass(in: Capsule(), interactive: true)
         .accessibilityLabel("Lyrics preview")
     }
 
@@ -781,17 +779,55 @@ private struct IPadQueuePanel: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var hasRootAmbient: Bool = false
+    @Entry var trailingPagePadding: CGFloat = Metrics.pagePadding
+}
+
+private struct GrooveHorizontalPagePadding: ViewModifier {
+    @Environment(\.trailingPagePadding) private var trailingPagePadding
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.leading, Metrics.pagePadding)
+            .padding(.trailing, trailingPagePadding)
+    }
+}
+
+private struct GroovePageBackground: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Environment(\.hasRootAmbient) private var hasRootAmbient
+
+    func body(content: Content) -> some View {
+        if hasRootAmbient {
+            content.containerBackground(.clear, for: .navigation)
+        } else {
+            content.background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
+        }
+    }
+}
+
 extension View {
-    /// Applies real Liquid Glass on iOS 26+ and a frosted translucent pill fallback on iOS 18.
+    func groovePageBackground() -> some View {
+        modifier(GroovePageBackground())
+    }
+
+    func grooveHorizontalPagePadding() -> some View {
+        modifier(GrooveHorizontalPagePadding())
+    }
+
+    /// Applies real Liquid Glass on iOS 26+ (with optional dark tint for legibility over bright artwork) and a frosted fallback on iOS 18.
     @ViewBuilder
-    func floatingGlass<S: InsettableShape>(in shape: S, interactive: Bool = true) -> some View {
+    func floatingGlass<S: InsettableShape>(in shape: S, interactive: Bool = true, tint: Color? = nil) -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            let base: Glass = tint.map { .regular.tint($0) } ?? .regular
+            self.glassEffect(interactive ? base.interactive() : base, in: shape)
         } else {
             self
                 .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.18), lineWidth: 0.75))
-                .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
+                .background((tint ?? .black.opacity(0.22)), in: shape)
+                .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 0.75))
+                .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
         }
     }
 

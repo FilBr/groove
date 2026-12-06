@@ -9,6 +9,7 @@ struct NowPlayingSheet: View {
     @AppStorage(UIKey.waveformSeekBar) private var waveformSeekBar = true
     @AppStorage(UIKey.lyricsPreview) private var lyricsPreview = true
 
+    var startWithLyrics: Bool = false
     var onNavigate: ((IOSRoute) -> Void)? = nil
 
     enum Panel: String, CaseIterable {
@@ -25,7 +26,7 @@ struct NowPlayingSheet: View {
     @State private var scrubMs: Double = 0
     @State private var showRemaining = true
     @State private var showDevices = false
-    @State private var shareURL: URL?
+    @State private var shareItem: ShareItem?
 
     var body: some View {
         ZStack {
@@ -127,6 +128,24 @@ struct NowPlayingSheet: View {
                 }
                 .padding(.top, 10)
                 .padding(.bottom, isRegular ? 28 : 20)
+                .onAppear {
+                    if startWithLyrics {
+                        if isRegular && isLandscape {
+                            showLandscapeLyrics = true
+                        } else if isRegular {
+                            showFullLyrics = true
+                        } else {
+                            panel = .lyrics
+                        }
+                    }
+                }
+                .onChange(of: isLandscape) { _, landscape in
+                    // Landscape iPad shows full lyrics inline, so dismiss the portrait-only full-screen lyrics sheet.
+                    if isRegular && landscape && showFullLyrics {
+                        showFullLyrics = false
+                        showLandscapeLyrics = true
+                    }
+                }
             }
         }
         .fullScreenCover(isPresented: $showFullLyrics) {
@@ -140,23 +159,16 @@ struct NowPlayingSheet: View {
                 .preferredColorScheme(.dark)
                 .presentationSizing(.fitted)
         }
-        .sheet(item: Binding(
-            get: { shareURL.map(ShareItem.init) },
-            set: { if $0 == nil { shareURL = nil } }
-        )) { item in
+        .sheet(item: $shareItem) { item in
             ActivityShareSheet(url: item.url)
+                .presentationDetents([.medium, .large])
         }
     }
 
     private func queueDrawer(width: CGFloat) -> some View {
         QueueListView(onClose: { withAnimation(.snappy) { showQueueDrawer = false } })
             .frame(width: width)
-            .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.black.opacity(0.48)))
-                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.75))
-            )
+            .glassCard(radius: 22)
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .transition(.move(edge: .trailing).combined(with: .opacity))
     }
@@ -469,10 +481,8 @@ struct NowPlayingSheet: View {
                             Label("Go to Artist", systemImage: "music.mic")
                         }
                     }
-                    Button {
-                        shareSong(song)
-                    } label: {
-                        Label("Share Song Link", systemImage: "square.and.arrow.up")
+                    IOSShareMenu(target: IOSShareTarget(song)) { url in
+                        shareItem = ShareItem(url: url)
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -495,15 +505,6 @@ struct NowPlayingSheet: View {
                     }
                 }
         )
-    }
-
-    private func shareSong(_ song: Song) {
-        Task {
-            if let links = try? await model.core.songLinks(title: song.title, artist: song.artist ?? "", isrc: song.isrc.first),
-               let link = URL(string: links.songLink ?? links.spotify) {
-                shareURL = link
-            }
-        }
     }
 
     @ViewBuilder
@@ -649,8 +650,115 @@ struct NowPlayingSheet: View {
 }
 
 private struct ShareItem: Identifiable {
-    let id = UUID()
     let url: URL
+    var id: String { url.absoluteString }
+}
+
+struct IOSShareTarget {
+    let title: String
+    let artist: String
+    var isrc: String? = nil
+    var album: Bool = false
+
+    init(_ song: Song) {
+        self.title = song.title
+        self.artist = song.artist ?? ""
+        self.isrc = song.isrc.first
+        self.album = false
+    }
+
+    init(_ album: Album) {
+        self.title = album.name
+        self.artist = album.artist ?? ""
+        self.isrc = nil
+        self.album = true
+    }
+}
+
+/// Share submenu offering song.link, Spotify, and YouTube Music (plus direct Open actions), matching macOS and Android.
+struct IOSShareMenu: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    let target: IOSShareTarget
+    var onShareURL: ((URL) -> Void)? = nil
+
+    var body: some View {
+        Menu("Share", systemImage: "square.and.arrow.up") {
+            Button("song.link", systemImage: "link") {
+                Task { await shareSongLink() }
+            }
+            Button("Spotify", systemImage: "link") {
+                Task { deliver(await spotifyLink()) }
+            }
+            Button("YouTube Music", systemImage: "link") {
+                Task { deliver(await youtubeMusicLink()) }
+            }
+            Divider()
+            Button("Open in Spotify", systemImage: "arrow.up.right.square") {
+                Task {
+                    if let url = URL(string: await spotifyLink()) { openURL(url) }
+                }
+            }
+            Button("Open in YouTube Music", systemImage: "arrow.up.right.square") {
+                Task {
+                    if let url = URL(string: await youtubeMusicLink()) { openURL(url) }
+                }
+            }
+        }
+    }
+
+    private func shareSongLink() async {
+        let links = try? await (target.album
+            ? model.core.albumLinks(title: target.title, artist: target.artist)
+            : model.core.songLinks(title: target.title, artist: target.artist, isrc: target.isrc))
+        if let page = links?.songLink {
+            deliver(page)
+        } else {
+            let fallback = await spotifyLink()
+            model.showToast("Not found on song.link, using Spotify link")
+            deliver(fallback)
+        }
+    }
+
+    private func spotifyLink() async -> String {
+        (try? await model.core.spotifyLink(title: target.title, artist: target.artist, isrc: target.isrc, album: target.album))
+            ?? model.core.searchLinks(title: target.title, artist: target.artist).spotify
+    }
+
+    private func youtubeMusicLink() async -> String {
+        (try? await model.core.youTubeMusicLink(title: target.title, artist: target.artist, album: target.album))
+            ?? model.core.searchLinks(title: target.title, artist: target.artist).youtubeMusic
+    }
+
+    private func deliver(_ link: String) {
+        guard let url = URL(string: link) else {
+            model.showToast("Couldn't build share link")
+            return
+        }
+        if let onShareURL {
+            onShareURL(url)
+        } else {
+            presentSystemShareSheet(url: url)
+        }
+    }
+
+    private func presentSystemShareSheet(url: URL) {
+        guard let scene = UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+            UIPasteboard.general.string = url.absoluteString
+            model.showToast("Link copied")
+            return
+        }
+        var top = root
+        while let presented = top.presentedViewController { top = presented }
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let pop = controller.popoverPresentationController {
+            pop.sourceView = top.view
+            pop.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+            pop.permittedArrowDirections = []
+        }
+        top.present(controller, animated: true)
+    }
 }
 
 private struct ActivityShareSheet: UIViewControllerRepresentable {
@@ -904,7 +1012,7 @@ struct IOSLyricsView: View {
 
 struct SyncedLyricsView: View {
     @Environment(AppModel.self) private var model
-    var centered: Bool = false
+    var centered: Bool = true
     var compact: Bool = false
 
     var body: some View {
@@ -1013,9 +1121,9 @@ struct QueueListView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 16)
-                .padding(.bottom, 8)
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 6)
 
                 List {
                     ForEach(items) { item in
@@ -1044,11 +1152,15 @@ struct QueueListView: View {
                                 EqualizerIcon(playing: model.now.playing, color: model.palette.accent)
                                     .frame(width: 14, height: 12)
                             }
-                            .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.08)))
-                            .listRowBackground(Color.clear)
+                            .padding(.vertical, 6)
+                            .listRowBackground(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(.white.opacity(0.08))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 2)
+                            )
                             .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 10))
+                            .listRowInsets(EdgeInsets(top: 6, leading: 18, bottom: 6, trailing: 10))
                             .deleteDisabled(true)
                             .contextMenu {
                                 if qIndex < queue.count - 1 {
@@ -1066,7 +1178,7 @@ struct QueueListView: View {
                                         .foregroundStyle(.white)
                                     Spacer()
                                     if hasUpcoming {
-                                        Text("Drag to reorder")
+                                        Text("Drag · Swipe to remove")
                                             .font(.caption2)
                                             .foregroundStyle(.white.opacity(0.45))
                                     }
@@ -1083,49 +1195,46 @@ struct QueueListView: View {
                             .padding(.bottom, 4)
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+                            .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
                             .moveDisabled(true)
                             .deleteDisabled(true)
 
                         case .upcoming(let qIndex, let number, let song):
-                            HStack(spacing: 10) {
-                                Text(String(format: "%02d", number))
-                                    .font(.display(13, weight: .regular).monospacedDigit())
-                                    .foregroundStyle(.white.opacity(0.38))
-                                    .frame(width: 22, alignment: .leading)
-                                CoverView(
-                                    coverArt: song.coverArt,
-                                    size: 120,
-                                    corner: 6,
-                                    serverId: model.serverId(of: song.id)
-                                )
-                                .frame(width: 38, height: 38)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(song.title)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                    Text(song.artist ?? "")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                            SwipeToRemoveQueueRow(
+                                onTap: { model.skip(to: qIndex) },
+                                onRemove: { model.removeFromQueue(qIndex) }
+                            ) {
+                                HStack(spacing: 10) {
+                                    Text(String(format: "%02d", number))
+                                        .font(.display(13, weight: .regular).monospacedDigit())
+                                        .foregroundStyle(.white.opacity(0.38))
+                                        .frame(width: 22, alignment: .leading)
+                                    CoverView(
+                                        coverArt: song.coverArt,
+                                        size: 120,
+                                        corner: 6,
+                                        serverId: model.serverId(of: song.id)
+                                    )
+                                    .frame(width: 38, height: 38)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(song.title)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                        Text(song.artist ?? "")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 4)
                                 }
-                                Spacer(minLength: 4)
+                                .padding(.vertical, 3)
+                                .contentShape(Rectangle())
                             }
-                            .padding(.vertical, 3)
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.skip(to: qIndex) }
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 10))
+                            .listRowInsets(EdgeInsets(top: 3, leading: 14, bottom: 3, trailing: 10))
                             .deleteDisabled(true)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) {
-                                    model.removeFromQueue(qIndex)
-                                } label: {
-                                    Label("Remove", systemImage: "minus.circle")
-                                }
-                            }
                             .contextMenu {
                                 Button { model.skip(to: qIndex) } label: {
                                     Label("Play Now", systemImage: "play.fill")
@@ -1179,6 +1288,160 @@ struct QueueListView: View {
                 .scrollContentBackground(.hidden)
                 .environment(\.editMode, .constant(.active))
             }
+        }
+    }
+}
+
+/// Enables swipe-left-to-remove on edit-mode List rows (where UIKit disables built-in swipeActions) without blocking vertical scrolling or drag handles.
+private struct SwipeToRemoveQueueRow<Content: View>: View {
+    let onTap: () -> Void
+    let onRemove: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @State private var offsetX: CGFloat = 0
+    @State private var revealed = false
+    @State private var crossedFullSwipe = false
+
+    private let revealWidth: CGFloat = 76
+    private let fullSwipeThreshold: CGFloat = 126
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            if offsetX < -2 {
+                Button(role: .destructive) {
+                    withAnimation(.snappy(duration: 0.18)) {
+                        offsetX = 0
+                        revealed = false
+                    }
+                    onRemove()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "trash.fill")
+                            .font(.caption.weight(.semibold))
+                        if abs(offsetX) >= revealWidth - 4 {
+                            Text("Remove")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .frame(width: max(0, min(abs(offsetX) - 6, 160)), height: 38)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(crossedFullSwipe ? Color.red : Color.red.opacity(0.88))
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
+            content()
+                .overlay {
+                    HorizontalSwipePanView(
+                        isRevealed: revealed,
+                        onTap: {
+                            if revealed {
+                                withAnimation(.snappy(duration: 0.2)) {
+                                    offsetX = 0
+                                    revealed = false
+                                }
+                            } else {
+                                onTap()
+                            }
+                        },
+                        onChanged: { dx in
+                            let base: CGFloat = revealed ? -revealWidth : 0
+                            let next = min(0, max(-170, base + dx))
+                            offsetX = next
+                            let pastFull = next <= -fullSwipeThreshold
+                            if pastFull != crossedFullSwipe {
+                                crossedFullSwipe = pastFull
+                                if pastFull {
+                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                }
+                            }
+                        },
+                        onEnded: { dx, vx in
+                            let base: CGFloat = revealed ? -revealWidth : 0
+                            let finalX = min(0, base + dx)
+                            crossedFullSwipe = false
+                            if finalX <= -fullSwipeThreshold || (vx < -700 && finalX < -42) {
+                                withAnimation(.snappy(duration: 0.18)) {
+                                    offsetX = 0
+                                    revealed = false
+                                }
+                                onRemove()
+                            } else if finalX <= -revealWidth * 0.55 {
+                                withAnimation(.snappy(duration: 0.22)) {
+                                    offsetX = -revealWidth
+                                    revealed = true
+                                }
+                            } else {
+                                withAnimation(.snappy(duration: 0.22)) {
+                                    offsetX = 0
+                                    revealed = false
+                                }
+                            }
+                        }
+                    )
+                }
+                .offset(x: offsetX)
+        }
+        .clipped()
+    }
+}
+
+private struct HorizontalSwipePanView: UIViewRepresentable {
+    let isRevealed: Bool
+    let onTap: () -> Void
+    let onChanged: (CGFloat) -> Void
+    let onEnded: (CGFloat, CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
+        pan.delegate = context.coordinator
+        view.addGestureRecognizer(pan)
+
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
+        tap.require(toFail: pan)
+        view.addGestureRecognizer(tap)
+
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: HorizontalSwipePanView
+        init(parent: HorizontalSwipePanView) { self.parent = parent }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+            let v = pan.velocity(in: pan.view)
+            guard abs(v.x) > abs(v.y) * 1.4 else { return false }
+            return v.x < 0 || parent.isRevealed
+        }
+
+        @objc func handlePan(_ pan: UIPanGestureRecognizer) {
+            let tx = pan.translation(in: pan.view).x
+            switch pan.state {
+            case .began, .changed:
+                parent.onChanged(tx)
+            case .ended, .cancelled, .failed:
+                parent.onEnded(tx, pan.velocity(in: pan.view).x)
+            default:
+                break
+            }
+        }
+
+        @objc func handleTap() {
+            parent.onTap()
         }
     }
 }

@@ -90,7 +90,7 @@ struct IOSSearchView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
+        .groovePageBackground()
         .navigationTitle("Search")
         .searchable(text: $query, prompt: "Songs, albums, artists, playlists")
         .task(id: "\(trimmed):\(model.sourceFilterKey):\(model.showDownloaded)") {
