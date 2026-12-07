@@ -1157,9 +1157,17 @@ struct TileRows<Item, Tile: View>: View {
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size.value = $0 }
         .onContinuousHover { phase in
-            var index: Int?
-            if case .active(let point) = phase, pointer.moved() { index = self.index(at: point, columns: n, count: count) }
-            if index != hovered { hovered = index }
+            switch phase {
+            case .active(let point):
+                let next = self.index(at: point, columns: n, count: count)
+                if pointer.moved() {
+                    if next != hovered { hovered = next }
+                } else if next != hovered, hovered != nil {
+                    hovered = nil
+                }
+            case .ended:
+                if hovered != nil { hovered = nil }
+            }
         }
     }
 
@@ -1194,12 +1202,21 @@ struct TileShelf<Item, Tile: View>: View {
         }
         .scrollTargetLayout()
         .onContinuousHover { phase in
-            var index: Int?
-            if case .active(let point) = phase, pointer.moved(), point.x >= 0 {
-                let i = Int(point.x / (width + spacing))
-                if i < items.count, point.x - CGFloat(i) * (width + spacing) <= width { index = i }
+            switch phase {
+            case .active(let point):
+                var next: Int?
+                if point.x >= 0 {
+                    let i = Int(point.x / (width + spacing))
+                    if i < items.count, point.x - CGFloat(i) * (width + spacing) <= width { next = i }
+                }
+                if pointer.moved() {
+                    if next != hovered { hovered = next }
+                } else if next != hovered, hovered != nil {
+                    hovered = nil
+                }
+            case .ended:
+                if hovered != nil { hovered = nil }
             }
-            if index != hovered { hovered = index }
         }
     }
 }

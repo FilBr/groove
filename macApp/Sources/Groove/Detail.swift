@@ -57,6 +57,7 @@ struct TrackList: View {
     var body: some View {
         let sources = sourceWidth
         let discs = discTitle == nil ? nil : discNumbers(songs.map { $0.discNumber.map { Int($0.int32Value) } })
+        let tops = rowTops(discs: discs)
         LazyVStack(spacing: 0) {
             if columns != .none { TrackHeader(style: style, columns: columns, sourceWidth: sources) }
             ForEach(Array(songs.enumerated()), id: \.offset) { i, song in
@@ -87,20 +88,25 @@ struct TrackList: View {
         .overlay(alignment: .topLeading) {
             if let dropAt {
                 Capsule().fill(.tint).frame(height: 2).padding(.horizontal, 10)
-                    .offset(y: rowTop(dropAt) - 1)
+                    .offset(y: dropLineY(dropAt, tops: tops) - 1)
                     .allowsHitTesting(false)
             }
         }
-        .gesture(reorder, isEnabled: move != nil)
+        .gesture(reorder(tops: tops), isEnabled: move != nil)
         .onGeometryChange(for: CGFloat.self) { layoutWidth($0.size.width) } action: { width = $0 }
         .onContinuousHover { phase in
-            var index: Int?
-            if case .active(let point) = phase, pointer.moved() {
-                let y = point.y - (columns != .none ? TrackMetrics.header : 0)
-                let i = Int(floor(y / (rowHeight + 1)))
-                if y >= 0, i < songs.count { index = i }
+            switch phase {
+            case .active(let point):
+                let next = rowIndex(at: point.y, tops: tops)
+                if pointer.moved() {
+                    if next != hovered { hovered = next }
+                } else if next != hovered, hovered != nil {
+                    // Content scrolled under a still pointer; keep hover when re-fired on the same row.
+                    hovered = nil
+                }
+            case .ended:
+                if hovered != nil { hovered = nil }
             }
-            if index != hovered { hovered = index }
         }
         .task(id: songs.count) {
             guard style.isArtwork else { return }
@@ -124,26 +130,63 @@ struct TrackList: View {
         selection.contains(i) && selection.count > 1 ? selection.sorted() : [i]
     }
 
-    private func rowTop(_ i: Int) -> CGFloat {
-        (columns != .none ? TrackMetrics.header : 0) + CGFloat(i) * (rowHeight + 1)
+    /// Exact y-origin of each track row in LazyVStack coordinates, including TrackHeader, DiscHeaders, and 1pt hairlines.
+    private func rowTops(discs: [Int]?) -> [CGFloat] {
+        var y: CGFloat = columns != .none ? TrackMetrics.header : 0
+        var tops: [CGFloat] = []
+        tops.reserveCapacity(songs.count)
+        for i in 0..<songs.count {
+            if let discs, i == 0 || discs[i - 1] != discs[i] {
+                y += i == 0 ? DiscHeader.firstHeight : DiscHeader.nextHeight
+            } else if i > 0 {
+                y += 1
+            }
+            tops.append(y)
+            y += rowHeight
+        }
+        return tops
     }
 
-    private func row(at y: CGFloat, rounded: Bool) -> Int {
-        let r = (y - (columns != .none ? TrackMetrics.header : 0)) / (rowHeight + 1)
-        return Int(rounded ? r.rounded() : floor(r))
+    private func rowIndex(at y: CGFloat, tops: [CGFloat]) -> Int? {
+        var lo = 0
+        var hi = tops.count - 1
+        while lo <= hi {
+            let mid = (lo + hi) >> 1
+            let top = tops[mid]
+            if y < top {
+                hi = mid - 1
+            } else if y >= top + rowHeight {
+                lo = mid + 1
+            } else {
+                return mid
+            }
+        }
+        return nil
+    }
+
+    private func dropLineY(_ slot: Int, tops: [CGFloat]) -> CGFloat {
+        if slot < tops.count { return tops[slot] }
+        guard let last = tops.last else { return columns != .none ? TrackMetrics.header : 0 }
+        return last + rowHeight
+    }
+
+    private func dropSlot(at y: CGFloat, tops: [CGFloat]) -> Int {
+        for (i, top) in tops.enumerated() {
+            if y < top + rowHeight * 0.5 { return i }
+        }
+        return tops.count
     }
 
     /// Drag rows (or the selection) to a new position; a line shows where they'll land.
-    private var reorder: some Gesture {
+    private func reorder(tops: [CGFloat]) -> some Gesture {
         DragGesture(minimumDistance: 6)
             .onChanged { value in
                 if dragFrom == nil {
-                    let from = row(at: value.startLocation.y, rounded: false)
-                    guard (0..<songs.count).contains(from) else { return }
+                    guard let from = rowIndex(at: value.startLocation.y, tops: tops) else { return }
                     dragFrom = from
                     hovered = nil
                 }
-                dropAt = min(max(row(at: value.location.y, rounded: true), 0), songs.count)
+                dropAt = dropSlot(at: value.location.y, tops: tops)
             }
             .onEnded { _ in
                 if let from = dragFrom, let to = dropAt, let move {
@@ -229,6 +272,8 @@ func discNumbers(_ discs: [Int?]) -> [Int]? {
 
 /// "Disc 2 · Bonus" label above each disc's tracks on multi-disc albums.
 struct DiscHeader: View {
+    static let firstHeight: CGFloat = 32
+    static let nextHeight: CGFloat = 44
     let disc: Int
     let title: String?
     let first: Bool
@@ -241,8 +286,8 @@ struct DiscHeader: View {
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 10)
-        .padding(.top, first ? 8 : 20)
         .padding(.bottom, 6)
+        .frame(height: first ? Self.firstHeight : Self.nextHeight, alignment: .bottom)
     }
 }
 
