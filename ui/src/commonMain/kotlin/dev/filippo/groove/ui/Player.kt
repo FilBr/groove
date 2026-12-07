@@ -17,6 +17,9 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AllInclusive
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.DragHandle
@@ -589,6 +593,7 @@ fun QueuePane(modifier: Modifier = Modifier) {
     val now by app.core.nowPlaying.collectAsState()
     val p = rememberNowPalette() ?: Palette.Fallback
     val list = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, now.index))
+    val wide = LocalWide.current
     Column(modifier) {
         SectionHeader("Up next", size = 22.sp, trailing = { Text(plural((now.queue.size - now.index - 1).coerceAtLeast(0), "song"), style = body(12.sp, color = Ink.secondary)) })
         // Snapshot (index, song) pairs so LazyColumn's derivedStateOf never indexes a shrunken now.queue with stale indices.
@@ -602,9 +607,13 @@ fun QueuePane(modifier: Modifier = Modifier) {
                 val qi = entry.queueIndex
                 val song = entry.song
                 val reorderable = qi >= now.index
+                val removable = qi != now.index
                 val active = dragged == qi
+                val rowInteraction = remember { MutableInteractionSource() }
+                val rowHovered by rowInteraction.collectIsHoveredAsState()
                 Box(
                     Modifier
+                        .hoverable(rowInteraction)
                         .onSizeChanged { rowHeight = it.height }
                         .zIndex(if (active) 1f else 0f)
                         .then(if (active) Modifier.graphicsLayer { translationY = offset } else Modifier.animateItem())
@@ -612,38 +621,54 @@ fun QueuePane(modifier: Modifier = Modifier) {
                 ) {
                     TrackRow(
                         song, qi, RowStyle.Artwork, p.accent, { app.core.skipTo(qi) },
-                        onRemove = if (qi == now.index) null else ({ app.core.removeFromQueue(qi) }),
+                        onRemove = if (!removable) null else ({ app.core.removeFromQueue(qi) }),
                         swipeRight = null,
-                        swipeLeft = if (qi == now.index) null else SwipeAction("Remove from queue", Icons.Default.RemoveCircleOutline, Color(0xFFB3261E)) { app.core.removeFromQueue(qi) },
-                        trailing = if (!reorderable) null else ({
-                            Icon(
-                                Icons.Default.DragHandle, "Drag to reorder",
-                                Modifier.size(40.dp).pointerInput(qi) {
-                                    detectDragGestures(
-                                        onDragStart = { dragged = qi; offset = 0f; haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
-                                        onDragEnd = {
-                                            val to = order.indexOfFirst { it.queueIndex == qi }
-                                            dragged = null
-                                            offset = 0f
-                                            if (to != qi && to >= 0) app.core.moveInQueue(qi, to)
-                                        },
-                                        onDragCancel = { dragged = null; offset = 0f; order = now.queue.mapIndexed(::QueueEntry) },
-                                    ) { change, amount ->
-                                        change.consume()
-                                        offset += amount.y
-                                        val at = order.indexOfFirst { it.queueIndex == qi }
-                                        // Swaps with a neighbour once dragged past half of it.
-                                        if (offset > rowHeight / 2f && at in 0 until order.lastIndex) {
-                                            order = order.toMutableList().apply { add(at + 1, removeAt(at)) }
-                                            offset -= rowHeight
-                                        } else if (offset < -rowHeight / 2f && at > 0) {
-                                            order = order.toMutableList().apply { add(at - 1, removeAt(at)) }
-                                            offset += rowHeight
-                                        }
+                        swipeLeft = if (!removable) null else SwipeAction("Remove from queue", Icons.Default.RemoveCircleOutline, Color(0xFFB3261E)) { app.core.removeFromQueue(qi) },
+                        trailing = if (!reorderable && !(wide && removable)) null else ({
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                if (wide && removable && rowHovered) {
+                                    Box(
+                                        Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.1f))
+                                            .tap { app.core.removeFromQueue(qi) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Default.Close, "Remove from queue", Modifier.size(14.dp), tint = Color.White.copy(alpha = 0.85f))
                                     }
-                                }.padding(8.dp),
-                                tint = if (active) p.accent else Ink.secondary,
-                            )
+                                }
+                                if (reorderable) {
+                                    Icon(
+                                        Icons.Default.DragHandle, "Drag to reorder",
+                                        Modifier.size(40.dp).pointerInput(qi) {
+                                            detectDragGestures(
+                                                onDragStart = { dragged = qi; offset = 0f; haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                                                onDragEnd = {
+                                                    val to = order.indexOfFirst { it.queueIndex == qi }
+                                                    dragged = null
+                                                    offset = 0f
+                                                    if (to != qi && to >= 0) app.core.moveInQueue(qi, to)
+                                                },
+                                                onDragCancel = { dragged = null; offset = 0f; order = now.queue.mapIndexed(::QueueEntry) },
+                                            ) { change, amount ->
+                                                change.consume()
+                                                offset += amount.y
+                                                val at = order.indexOfFirst { it.queueIndex == qi }
+                                                // Swaps with a neighbour once dragged past half of it.
+                                                if (offset > rowHeight / 2f && at in 0 until order.lastIndex) {
+                                                    order = order.toMutableList().apply { add(at + 1, removeAt(at)) }
+                                                    offset -= rowHeight
+                                                } else if (offset < -rowHeight / 2f && at > 0) {
+                                                    order = order.toMutableList().apply { add(at - 1, removeAt(at)) }
+                                                    offset += rowHeight
+                                                }
+                                            }
+                                        }.padding(8.dp),
+                                        tint = if (active) p.accent else Ink.secondary,
+                                    )
+                                }
+                            }
                         }),
                     )
                 }

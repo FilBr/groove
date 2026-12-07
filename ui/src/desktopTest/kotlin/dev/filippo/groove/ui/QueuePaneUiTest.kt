@@ -257,6 +257,53 @@ class QueuePaneUiTest {
         }
     }
 
+    private fun ImageComposeScene.findNodeByDescription(desc: String): SemanticsNode? {
+        fun walk(node: SemanticsNode): SemanticsNode? {
+            if (node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it == desc } == true) return node
+            for (child in node.children) walk(child)?.let { return it }
+            return null
+        }
+        for (owner in semanticsOwners) walk(owner.unmergedRootSemanticsNode)?.let { return it }
+        return null
+    }
+
+    @Test
+    fun queuePaneDesktopHoverRemoveButtonRemovesTrack() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val core = testCore(scope)
+        val app = AppState(core, "0.3.0")
+        val client = SubsonicClient(core.http, Credentials("https://srv.test", "u", "t", "s"))
+        val scene = ImageComposeScene(width = 420, height = 800, density = Density(1f)) {
+            CompositionLocalProvider(LocalApp provides app, LocalClient provides client, LocalWide provides true) {
+                QueuePane(Modifier.fillMaxSize())
+            }
+        }
+        try {
+            var t = scene.pumpFrames()
+            val row = requireNotNull(scene.findNodeByText("Track 1"))
+            val pos = row.boundsInRoot.center
+            // Hovering Track 1 reveals the inline desktop remove button.
+            scene.sendPointerEvent(PointerEventType.Enter, position = pos, timeMillis = 100L)
+            scene.sendPointerEvent(PointerEventType.Move, position = pos, timeMillis = 116L)
+            t = scene.pumpFrames(t, count = 4)
+
+            val removeNode = requireNotNull(scene.findNodeByDescription("Remove from queue")) {
+                "Expected desktop hover remove button to appear on Track 1"
+            }
+            val btnCenter = removeNode.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, position = btnCenter, timeMillis = 200L)
+            scene.sendPointerEvent(PointerEventType.Release, position = btnCenter, timeMillis = 220L)
+            scene.pumpFrames(t, count = 4)
+
+            assertEquals(11, core.nowPlaying.value.queue.size)
+            assertTrue("Track 1" !in scene.allTexts())
+            assertTrue("Track 0" in scene.allTexts())
+        } finally {
+            scene.close()
+            scope.cancel()
+        }
+    }
+
     @Test
     fun audioQualityLabelFormatsLosslessLossyAndEmpty() {
         assertEquals(

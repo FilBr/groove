@@ -901,6 +901,7 @@ private struct QueueRow: View {
     var compact = false
     let play: () -> Void
     @State private var hover = false
+    @State private var hoverRemove = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -915,6 +916,20 @@ private struct QueueRow: View {
             }
             .lineLimit(1)
             Spacer(minLength: 4)
+            if hover {
+                Button { model.removeFromQueue(index) } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white.opacity(hoverRemove ? 1 : 0.65))
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(.white.opacity(hoverRemove ? 0.16 : 0.08)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hoverRemove = $0 }
+                .help("Remove from Queue")
+                .accessibilityLabel("Remove from Queue")
+            }
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.white.opacity(hover ? 0.85 : 0.42))
