@@ -4,6 +4,7 @@ on:
   push:
     branches: [main, "release/*", "feat/*"]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -20,11 +21,13 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Install Linux test & metadata dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends desktop-file-utils appstream libmpv2 ffmpeg
+          sudo apt-get install -y --no-install-recommends desktop-file-utils appstream libmpv2
 
       - name: Accept Android SDK licenses
         run: |
@@ -52,6 +55,8 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Select newest Xcode
         run: |
@@ -61,16 +66,52 @@ jobs:
           fi
           xcodebuild -version
 
+      - name: Restore cached GrooveCore XCFramework
+        id: xcf-cache
+        uses: actions/cache@v4
+        with:
+          path: core/build/XCFrameworks/release/GrooveCore.xcframework
+          key: groove-xcf-${{ runner.os }}-${{ hashFiles('core/src/**', 'core/build.gradle.kts', 'gradle/libs.versions.toml', 'settings.gradle.kts') }}
+
       - name: Assemble GrooveCore XCFramework
+        if: steps.xcf-cache.outputs.cache-hit != 'true'
         run: ./gradlew :core:assembleGrooveCoreReleaseXCFramework --console=plain
 
       - name: Run GrooveKit Swift tests
         run: cd GrooveKit && swift test
 
       - name: Build macApp (arm64)
-        run: cd macApp && swift build -c release --arch arm64
+        run: cd macApp && swift build --arch arm64
 
-      - name: Build & UI-test iosApp (iPad Simulator)
+      - name: Build iosApp (iOS Simulator)
+        run: |
+          xcodebuild -project iosApp/Groove.xcodeproj -scheme Groove \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug CODE_SIGNING_ALLOWED=NO build
+
+  ios-uitest:
+    name: iPadOS Simulator UI Tests
+    needs: apple
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          latest_xcode=$(find /Applications -maxdepth 1 -name 'Xcode*.app' 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$latest_xcode" ]; then
+            sudo xcode-select -s "$latest_xcode/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Restore cached GrooveCore XCFramework
+        uses: actions/cache@v4
+        with:
+          path: core/build/XCFrameworks/release/GrooveCore.xcframework
+          key: groove-xcf-${{ runner.os }}-${{ hashFiles('core/src/**', 'core/build.gradle.kts', 'gradle/libs.versions.toml', 'settings.gradle.kts') }}
+
+      - name: Run GrooveUITests on iPad Simulator
         run: |
           sim_id=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
@@ -83,13 +124,11 @@ jobs:
                       print(d["udid"])
                       sys.exit(0)
           ')
-          if [ -n "$sim_id" ]; then
-            echo "Running GrooveUITests on iPad Simulator $sim_id"
-            xcodebuild -project iosApp/Groove.xcodeproj -scheme Groove \
-              -destination "platform=iOS Simulator,id=$sim_id" \
-              -configuration Debug CODE_SIGNING_ALLOWED=NO test
-          else
-            xcodebuild -project iosApp/Groove.xcodeproj -scheme Groove \
-              -destination 'generic/platform=iOS Simulator' \
-              -configuration Debug CODE_SIGNING_ALLOWED=NO build
+          if [ -z "$sim_id" ]; then
+            echo "Error: no available iPad Simulator found." >&2
+            exit 1
           fi
+          echo "Running GrooveUITests on iPad Simulator $sim_id"
+          xcodebuild -project iosApp/Groove.xcodeproj -scheme Groove \
+            -destination "platform=iOS Simulator,id=$sim_id" \
+            -configuration Debug CODE_SIGNING_ALLOWED=NO test

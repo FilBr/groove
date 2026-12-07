@@ -5,7 +5,11 @@ import dev.filippo.groove.player.EngineListener
 import dev.filippo.groove.player.EngineState
 import dev.filippo.groove.player.RepeatMode
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -13,18 +17,41 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** Needs libmpv and ffmpeg installed; plays silent output (`ao=null`). */
+/** Needs libmpv installed; generates pure-Kotlin WAV sine tones and plays to silent output (`ao=null`). */
 class MpvEngineTest {
     private lateinit var engine: MpvEngine
     private val states = CopyOnWriteArrayList<EngineState>()
     private val dir = File(System.getProperty("java.io.tmpdir"), "groove-mpv-test").apply { mkdirs() }
 
     private fun tone(name: String, seconds: Int, hz: Int): EngineItem {
-        val f = File(dir, "$name.flac")
-        if (!f.exists()) {
-            ProcessBuilder("ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=$hz:duration=$seconds", f.path).inheritIO().start().waitFor()
-        }
+        val f = File(dir, "$name.wav")
+        if (!f.exists()) writeWavTone(f, seconds, hz)
         return EngineItem(name, f.path, name, null, null, null, seconds * 1000L)
+    }
+
+    private fun writeWavTone(file: File, seconds: Int, hz: Int) {
+        val sampleRate = 8000
+        val sampleCount = sampleRate * seconds
+        val dataBytes = sampleCount * 2
+        val buf = ByteBuffer.allocate(44 + dataBytes).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put("RIFF".toByteArray())
+        buf.putInt(36 + dataBytes)
+        buf.put("WAVE".toByteArray())
+        buf.put("fmt ".toByteArray())
+        buf.putInt(16)
+        buf.putShort(1) // PCM
+        buf.putShort(1) // mono
+        buf.putInt(sampleRate)
+        buf.putInt(sampleRate * 2)
+        buf.putShort(2)
+        buf.putShort(16)
+        buf.put("data".toByteArray())
+        buf.putInt(dataBytes)
+        val step = 2.0 * PI * hz / sampleRate
+        for (i in 0 until sampleCount) {
+            buf.putShort((sin(i * step) * 8000.0).toInt().toShort())
+        }
+        file.writeBytes(buf.array())
     }
 
     private val last get() = states.lastOrNull() ?: EngineState()
