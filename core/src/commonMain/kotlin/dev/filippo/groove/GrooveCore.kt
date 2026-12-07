@@ -13,6 +13,7 @@ import dev.filippo.groove.continuity.Identity
 import dev.filippo.groove.continuity.RemoteCommand
 import dev.filippo.groove.continuity.RemoteSession
 import dev.filippo.groove.continuity.SidecarLink
+import dev.filippo.groove.demo.DemoFixtures
 import dev.filippo.groove.discover.DiscoverTrack
 import dev.filippo.groove.discover.Names
 import dev.filippo.groove.discover.SoulSyncClient
@@ -289,6 +290,7 @@ class GrooveCore internal constructor(
 
     /** Two failed pings mark the server unreachable; then it's pinged every 20 s until it answers. */
     private fun checkServer() {
+        if (demoMode) return
         checkJob?.cancel()
         checkJob = scope.launch {
             var misses = 0
@@ -308,7 +310,8 @@ class GrooveCore internal constructor(
     private fun clientFor(c: Credentials?, local: Boolean): SubsonicClient? {
         if (c == null) return null
         val base = baseUrl(c, local)
-        return lastClient?.takeIf { it.credentials == c && it.baseUrl == base } ?: SubsonicClient(http, c, cache, base, serverStatus).also { lastClient = it }
+        val status = if (demoMode) null else serverStatus
+        return lastClient?.takeIf { it.credentials == c && it.baseUrl == base } ?: SubsonicClient(http, c, cache, base, status).also { lastClient = it }
     }
 
     val client: StateFlow<SubsonicClient?> = combine(_credentials, _usingLocal, _localServer) { c, local, _ -> clientFor(c, local) }
@@ -885,8 +888,28 @@ class GrooveCore internal constructor(
 
     @Throws(Exception::class)
     suspend fun lyrics(song: Song): Lyrics? {
+        if (demoMode) return DemoFixtures.lyricsFor(song)
         val target = resolve(song.id) ?: return null
         return target.provider.lyrics(song.copy(id = target.remoteId))
+    }
+
+    var demoMode: Boolean = false
+        private set
+
+    /** Populates an offline multi-server fixture library and initial queue for `--demo` runs and UI tests. */
+    fun enterDemoMode() {
+        demoMode = true
+        checkJob?.cancel()
+        serverStatus.reached(true)
+        lastClient = null
+        val demoCreds = Credentials(DemoFixtures.navidromeConfig.url, DemoFixtures.navidromeConfig.username, "demo-token", "demo-salt")
+        _credentials.value = demoCreds
+        finishSetup()
+        addServer(DemoFixtures.navidromeConfig, DemoFixtures.navidromeAuth)
+        addServer(DemoFixtures.jellyfinConfig, DemoFixtures.jellyfinAuth)
+        libraryDb.replaceServerLibrary(DemoFixtures.NAVIDROME_ID, DemoFixtures.navidromeSnapshot())
+        libraryDb.replaceServerLibrary(DemoFixtures.JELLYFIN_ID, DemoFixtures.jellyfinSnapshot())
+        player.load(DemoFixtures.defaultQueueSongs(), startIndex = 0, play = false)
     }
 
     private fun loadSourceFilter(): SourceFilter {
@@ -917,6 +940,7 @@ class GrooveCore internal constructor(
 
     /** Call when the network changes: re-checks whether the local address is reachable. */
     fun networkChanged() {
+        if (demoMode) return
         probeLocal()
         recheckSoulSync()
         if (!serverStatus.reachable.value) checkServer()

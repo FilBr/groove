@@ -61,21 +61,35 @@ fun main(args: Array<String>) {
     val paths = DesktopPaths.current
     // `Groove --quit` (used by the installer) closes the running copy, saving the session.
     if (!SingleInstance.claim("--quit" in args, ::showWindow, { javax.swing.SwingUtilities.invokeLater { quitApp?.invoke() } }, paths.runtimeDir)) return
+    val demo = "--demo" in args || System.getenv("GROOVE_DEMO") == "1"
     val hostName = runCatching { InetAddress.getLocalHost().hostName.substringBefore('.') }.getOrDefault(platform)
     val engine = MpvEngine()
+    val store: dev.filippo.groove.platform.KeyValueStore = if (demo) {
+        object : dev.filippo.groove.platform.KeyValueStore {
+            private val values = mutableMapOf<String, String>()
+            override fun read(key: String): String? = values[key]
+            override fun write(key: String, value: String?) { if (value == null) values.remove(key) else values[key] = value }
+        }
+    } else {
+        PropertiesStore(paths.settingsFile)
+    }
     val core = GrooveCore(
-        store = PropertiesStore(paths.settingsFile),
+        store = store,
         engine = engine,
         platform = platform,
         defaultDeviceName = hostName,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
-        cache = dev.filippo.groove.platform.FileCache(paths.apiCacheDir),
-        libraryDbPath = paths.libraryDbFile.apply { parentFile?.mkdirs() }.path,
+        cache = if (demo) null else dev.filippo.groove.platform.FileCache(paths.apiCacheDir),
+        libraryDbPath = if (demo) dev.filippo.groove.library.LibraryDatabase.IN_MEMORY_PATH else paths.libraryDbFile.apply { parentFile?.mkdirs() }.path,
     )
-    core.downloads.enable(paths.downloadsDir.path)
-    core.resumeLastSession()
-    core.startBackgroundSync()
-    watchWifi(core, platform)
+    if (demo) {
+        core.enterDemoMode()
+    } else {
+        core.downloads.enable(paths.downloadsDir.path)
+        core.resumeLastSession()
+        core.startBackgroundSync()
+        watchWifi(core, platform)
+    }
     val app = AppState(core, System.getProperty("groove.version") ?: "dev")
     var mpris: MprisService? = null
     app.setVolume = { level ->

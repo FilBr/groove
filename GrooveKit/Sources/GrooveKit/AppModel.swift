@@ -205,23 +205,32 @@ public final class AppModel {
         #endif
     }
 
+    public nonisolated static var isDemoLaunch: Bool {
+        UserDefaults.standard.bool(forKey: "GrooveDemoMode")
+            || ProcessInfo.processInfo.arguments.contains("--demo")
+            || ProcessInfo.processInfo.environment["GROOVE_DEMO"] == "1"
+    }
+
     public init(
         platform: String? = nil,
         defaultDeviceName: String? = nil,
-        wifi: (any WifiProvider)? = nil
+        wifi: (any WifiProvider)? = nil,
+        demo: Bool? = nil
     ) {
+        let demo = demo ?? Self.isDemoLaunch
         let resolvedPlatform = platform ?? Self.defaultPlatform
         self.wifiProvider = wifi
         var headers: [String: String] = [:]
-        let engine = AVEngine { headers }
-        self.engine = engine
+        let avEngine = AVEngine { headers }
+        self.engine = avEngine
+        let activeEngine: AudioEngine = demo ? DemoAudioEngine() : avEngine
         core = GrooveCore(
-            store: DefaultsStore(),
-            engine: engine,
+            store: demo ? InMemoryKeyValueStore() : DefaultsStore(),
+            engine: activeEngine,
             platform: resolvedPlatform,
             defaultDeviceName: defaultDeviceName ?? Self.defaultHostDeviceName,
-            cache: DiskCache(),
-            libraryDbPath: Self.libraryDbFile.path
+            cache: demo ? nil : DiskCache(),
+            libraryDbPath: demo ? LibraryDatabase.companion.IN_MEMORY_PATH : Self.libraryDbFile.path
         )
         now = core.nowPlaying.value as! NowPlaying
         downloads = core.downloads.state.value as! DownloadsState
@@ -345,7 +354,9 @@ public final class AppModel {
         }
         engine.volume = Float(volume)
         setUpRemoteCommands()
-        if ProcessInfo.processInfo.environment["GROOVE_DEBUG"] == nil {
+        if demo {
+            core.enterDemoMode()
+        } else if ProcessInfo.processInfo.environment["GROOVE_DEBUG"] == nil {
             core.downloads.enable(directory: Self.downloadsFolder.path)
             core.resumeLastSession()
             core.startBackgroundSync()

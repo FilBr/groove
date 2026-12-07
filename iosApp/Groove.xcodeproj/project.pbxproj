@@ -24,13 +24,25 @@
 		7CDA875D683A286C2B4700D8 /* CarPlay.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FABB60506AF89D4A4EFDFDFD /* CarPlay.framework */; };
 		91DEA76DBCE229F310867102 /* IOSSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DE5E2E05BE226CAF1104C54 /* IOSSettingsView.swift */; };
 		A2879CD84A59B19B4F19B717 /* SiriMediaHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94041D1121E588C70D55206B /* SiriMediaHandler.swift */; };
+		A557DE798D463BCCA1F9843E /* GrooveUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4891FACB829AB916F1851D1 /* GrooveUITests.swift */; };
 		A66762B98651D5AC63554A47 /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC6EC7DFA092C26C616AE85E /* CarPlaySceneDelegate.swift */; };
 		A7506CB625D8979C1DCA027F /* CoreLocation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 06FF798731528660F2AE83A2 /* CoreLocation.framework */; };
 		F694274DE0BB72F30CE35D59 /* NetworkExtension.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CAFB3EC94322934CAE19E9E7 /* NetworkExtension.framework */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		476BA927A66176474C681EAE /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9B5177CFDFE068501CDD734A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 183CFA358C610AC48FAF527E;
+			remoteInfo = Groove;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		06FF798731528660F2AE83A2 /* CoreLocation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreLocation.framework; path = System/Library/Frameworks/CoreLocation.framework; sourceTree = SDKROOT; };
+		12612FC7331C31AA1EABC17C /* GrooveUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = GrooveUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		32FCF8D360DE6F5BD9CE239F /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		415BD591D32B91EC7E5C0C0A /* Groove.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Groove.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5C6E71F4D582BA7164A23028 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -45,6 +57,7 @@
 		B7C60FAA0433FDF8CD05EE53 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		CAFB3EC94322934CAE19E9E7 /* NetworkExtension.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = NetworkExtension.framework; path = System/Library/Frameworks/NetworkExtension.framework; sourceTree = SDKROOT; };
 		CD76CE5EB6C0EF627A201889 /* LoginSetupViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginSetupViews.swift; sourceTree = "<group>"; };
+		D4891FACB829AB916F1851D1 /* GrooveUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GrooveUITests.swift; sourceTree = "<group>"; };
 		D86EAC6F6A5F29F2C3679116 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		D979BB4F2263C9D9ABF3649F /* Flow.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = Flow.jpg; sourceTree = "<group>"; };
 		DF1E7B12A33C85640D683714 /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
@@ -70,6 +83,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		1C09E6DB1E767C64C1659F66 /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				D4891FACB829AB916F1851D1 /* GrooveUITests.swift */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
 		46FB425970ADE07882FBB537 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
@@ -85,6 +106,7 @@
 				46FB425970ADE07882FBB537 /* Packages */,
 				8AC39962E1A95E10D7D1C8FF /* Resources */,
 				BF7C6DCA7383568C898EE7CB /* Sources */,
+				1C09E6DB1E767C64C1659F66 /* UITests */,
 				9CD1C39837D3CC100EAE424D /* Frameworks */,
 				B76CEC5E83BCDAE0439A18BC /* Products */,
 			);
@@ -114,6 +136,7 @@
 			isa = PBXGroup;
 			children = (
 				415BD591D32B91EC7E5C0C0A /* Groove.app */,
+				12612FC7331C31AA1EABC17C /* GrooveUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -168,6 +191,24 @@
 			productReference = 415BD591D32B91EC7E5C0C0A /* Groove.app */;
 			productType = "com.apple.product-type.application";
 		};
+		561D8B64E24801AC3E4B10ED /* GrooveUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F1A7AC8A22CAAADA3D42E8DE /* Build configuration list for PBXNativeTarget "GrooveUITests" */;
+			buildPhases = (
+				7FF1A615F71D79DCE207BEF9 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				CECE6AD1954242F0C6DCA9FE /* PBXTargetDependency */,
+			);
+			name = GrooveUITests;
+			packageProductDependencies = (
+			);
+			productName = GrooveUITests;
+			productReference = 12612FC7331C31AA1EABC17C /* GrooveUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -177,6 +218,9 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
+					561D8B64E24801AC3E4B10ED = {
+						TestTargetID = 183CFA358C610AC48FAF527E;
+					};
 				};
 			};
 			buildConfigurationList = AE23D31B3D216DBB42EF2FC4 /* Build configuration list for PBXProject "Groove" */;
@@ -197,6 +241,7 @@
 			projectRoot = "";
 			targets = (
 				183CFA358C610AC48FAF527E /* Groove */,
+				561D8B64E24801AC3E4B10ED /* GrooveUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -214,6 +259,14 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		7FF1A615F71D79DCE207BEF9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A557DE798D463BCCA1F9843E /* GrooveUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		B3469E5F4FEAB347267FAEDA /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -234,6 +287,14 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		CECE6AD1954242F0C6DCA9FE /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 183CFA358C610AC48FAF527E /* Groove */;
+			targetProxy = 476BA927A66176474C681EAE /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		5A78C56D72C2784C186BE04B /* Debug */ = {
@@ -355,6 +416,26 @@
 			};
 			name = Release;
 		};
+		B6A765E7D295C7EB8C968F7C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.filippo.groove.ios.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Groove;
+			};
+			name = Release;
+		};
 		C7F7BB75A77A312B8B506A69 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -405,6 +486,26 @@
 			};
 			name = Release;
 		};
+		F8B4B2080E6EB7341097AD79 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.filippo.groove.ios.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Groove;
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -422,6 +523,15 @@
 			buildConfigurations = (
 				5A78C56D72C2784C186BE04B /* Debug */,
 				7F93AF947C931AD8C010B157 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F1A7AC8A22CAAADA3D42E8DE /* Build configuration list for PBXNativeTarget "GrooveUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F8B4B2080E6EB7341097AD79 /* Debug */,
+				B6A765E7D295C7EB8C968F7C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

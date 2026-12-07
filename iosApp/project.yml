@@ -79,10 +79,31 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         OTHER_LDFLAGS: "$(inherited) -lc++"
+  GrooveUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Groove
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.filippo.groove.ios.uitests
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        TEST_TARGET_NAME: Groove
+        GENERATE_INFOPLIST_FILE: YES
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
 schemes:
   Groove:
     build:
       targets:
         Groove: all
+        GrooveUITests: [test]
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - GrooveUITests

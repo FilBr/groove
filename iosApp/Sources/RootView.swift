@@ -368,16 +368,17 @@ private struct IPadFloatingDockShell: View {
         }
         .background {
             Group {
-                Button("Search") { tab = .search }.keyboardShortcut("f", modifiers: .command)
-                Button("Back") { popOne() }.keyboardShortcut("[", modifiers: .command)
-                Button("Settings") { showSettings = true }.keyboardShortcut(",", modifiers: .command)
-                Button("Play/Pause") { model.toggle() }.keyboardShortcut(.space, modifiers: [])
-                Button("Next") { model.next() }.keyboardShortcut(.rightArrow, modifiers: .command)
-                Button("Previous") { model.previous() }.keyboardShortcut(.leftArrow, modifiers: .command)
-                Button("Refresh") { model.refreshLibrary() }.keyboardShortcut("r", modifiers: .command)
+                Button("Search") { tab = .search }.keyboardShortcut("f", modifiers: .command).accessibilityHidden(true)
+                Button("Back") { popOne() }.keyboardShortcut("[", modifiers: .command).accessibilityHidden(true)
+                Button("Settings") { showSettings = true }.keyboardShortcut(",", modifiers: .command).accessibilityHidden(true)
+                Button("Play/Pause") { model.toggle() }.keyboardShortcut(.space, modifiers: []).accessibilityHidden(true)
+                Button("Next") { model.next() }.keyboardShortcut(.rightArrow, modifiers: .command).accessibilityHidden(true)
+                Button("Previous") { model.previous() }.keyboardShortcut(.leftArrow, modifiers: .command).accessibilityHidden(true)
+                Button("Refresh") { model.refreshLibrary() }.keyboardShortcut("r", modifiers: .command).accessibilityHidden(true)
             }
             .opacity(0)
             .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 
@@ -456,7 +457,7 @@ private struct IPadFloatingBottomChrome: View {
                     onOpenLyrics: onOpenLyrics,
                     onOpenDevices: onOpenDevices
                 )
-                .frame(maxWidth: showInlineLyrics ? min(660, availableWidth - 32) : min(440, availableWidth - 32))
+                .frame(maxWidth: showInlineLyrics ? min(660, max(0, availableWidth - 32)) : min(440, max(0, availableWidth - 32)))
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
@@ -547,6 +548,7 @@ private struct IPadFloatingBottomChrome: View {
             .buttonStyle(.plain)
             .floatingGlass(in: Circle(), interactive: true, tint: glassTint)
             .accessibilityLabel("Settings")
+            .accessibilityIdentifier("groove.dock.settings")
         }
     }
 }

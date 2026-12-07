@@ -109,6 +109,56 @@ public extension WifiProvider {
     }
 }
 
+/// Silent in-memory AudioEngine for `--demo` mode and UI tests (avoids real AVPlayer HTTP fetches).
+public final class DemoAudioEngine: NSObject, AudioEngine {
+    private var listener: EngineListener?
+    private var items: [EngineItem] = []
+    private var index: Int32 = -1
+    private var playing = false
+    private var positionMs: Int64 = 0
+
+    public override init() { super.init() }
+
+    private func report() {
+        let dur = (index >= 0 && Int(index) < items.count) ? items[Int(index)].durationMs : 0
+        listener?.onStateChanged(state: EngineState(index: index, positionMs: positionMs, durationMs: dur, playing: playing, buffering: false))
+    }
+
+    public func setListener(listener: EngineListener) { self.listener = listener }
+    public func setQueue(items: [EngineItem], startIndex: Int32, startPositionMs: Int64, playWhenReady: Bool) {
+        self.items = items
+        self.index = startIndex
+        self.positionMs = startPositionMs
+        self.playing = playWhenReady
+        report()
+    }
+    public func play() { playing = true; report() }
+    public func pause() { playing = false; report() }
+    public func seekTo(positionMs: Int64) { self.positionMs = positionMs; report() }
+    public func skipTo(index: Int32) { self.index = index; self.positionMs = 0; self.playing = true; report() }
+    public func addItems(items: [EngineItem]) { self.items.append(contentsOf: items); report() }
+    public func replaceQueue(items: [EngineItem], index: Int32) { self.items = items; self.index = index; report() }
+    public func setRepeat(mode: Int32) {}
+}
+
+/// Volatile in-memory KeyValueStore used by `--demo` mode and tests so real preferences and Keychain are untouched.
+public final class InMemoryKeyValueStore: NSObject, KeyValueStore {
+    private var values: [String: String] = [:]
+    private let lock = NSLock()
+
+    public override init() { super.init() }
+
+    public func read(key: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return values[key]
+    }
+
+    public func write(key: String, value: String?) {
+        lock.lock(); defer { lock.unlock() }
+        if let value { values[key] = value } else { values.removeValue(forKey: key) }
+    }
+}
+
 /// Settings in UserDefaults; credentials go to the Keychain instead.
 public final class DefaultsStore: NSObject, KeyValueStore {
     private let defaults: UserDefaults
