@@ -259,9 +259,10 @@ struct Collage: View {
         let parsed = urls.compactMap(URL.init(string:))
         Group {
             if urls == [Self.flow], let image = Self.flowImage {
-                Image(nsImage: image).resizable().scaledToFill()
+                Color.clear
                     .aspectRatio(1, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: corner))
+                    .overlay { Image(nsImage: image).resizable().scaledToFill() }
+                    .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             } else if parsed.count >= 4 {
                 Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                     GridRow { cell(parsed[0]); cell(parsed[1]) }

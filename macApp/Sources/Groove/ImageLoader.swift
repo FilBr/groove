@@ -114,16 +114,23 @@ struct CoverView: View {
     var body: some View {
         // Memory-cached covers show on the first frame, with no second pass once the task runs.
         let shown = image ?? key.flatMap { ImageLoader.shared.cached(key: $0) }
-        ZStack {
-            Rectangle().fill(.white.opacity(0.08))
-            if let shown {
-                Image(decorative: shown, scale: 1).resizable().interpolation(.medium).scaledToFill().transition(.opacity)
-            } else if missing {
-                Image(systemName: "music.note").font(.title2).foregroundStyle(.tertiary)
+        Rectangle()
+            .fill(.white.opacity(0.08))
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let shown {
+                    Image(decorative: shown, scale: 1)
+                        .resizable()
+                        .interpolation(.medium)
+                        .scaledToFill()
+                        .transition(.opacity)
+                } else if missing {
+                    Image(systemName: "music.note")
+                        .font(.title2)
+                        .foregroundStyle(.tertiary)
+                }
             }
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: corner))
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .task(id: key) {
             guard let key else { image = nil; missing = true; return }
             if let hit = ImageLoader.shared.cached(key: key) {
