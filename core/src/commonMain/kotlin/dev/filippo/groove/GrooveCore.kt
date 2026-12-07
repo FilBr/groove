@@ -1199,6 +1199,12 @@ class GrooveCore internal constructor(
         get() = radio.enabled
         set(value) { radio.enabled = value }
 
+    /** Plays [song] immediately and seeds endless playback with a fresh batch of similar songs. */
+    fun startSongRadio(song: Song) {
+        playSongs(listOf(song), startIndex = 0)
+        radio.startFrom(song)
+    }
+
     /** Now Playing draws the seek bar as the song's waveform (on by default; only "off" is stored). */
     var waveformSeekBar: Boolean
         get() = store.read("waveformSeekBar") != "0"

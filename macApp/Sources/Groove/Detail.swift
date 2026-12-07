@@ -360,6 +360,7 @@ private struct TrackRow: View {
                 AddToPlaylistMenu(songs: songs)
             } else {
                 Button("Play", action: play)
+                Button("Start Radio") { model.startSongRadio(song) }
                 Button("Play Next") { model.playNext(songs) }
                 Button("Add to Queue") { model.addToQueue(songs) }
                 AddToPlaylistMenu(songs: songs)
@@ -905,17 +906,26 @@ private struct QueueRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(String(format: "%02d", number))
-                .font(.display(13, weight: .regular).monospacedDigit())
-                .foregroundStyle(.tertiary)
-                .frame(width: 20, alignment: .leading)
-            CoverView(coverArt: song.coverArt, size: 120, corner: compact ? 4 : 6, serverId: model.serverId(of: song.id)).frame(width: compact ? 26 : 34)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(song.title).font(.system(size: 13))
-                Text(song.artist ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Text(String(format: "%02d", number))
+                    .font(.display(13, weight: .regular).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 20, alignment: .leading)
+                CoverView(coverArt: song.coverArt, size: 120, corner: compact ? 4 : 6, serverId: model.serverId(of: song.id)).frame(width: compact ? 26 : 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(song.title).font(.system(size: 13))
+                    Text(song.artist ?? "").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                Spacer(minLength: 4)
             }
-            .lineLimit(1)
-            Spacer(minLength: 4)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2, perform: play)
+            .draggable("groove-queue:\(index)") {
+                Text(song.title).font(.system(size: 13)).padding(8).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+            }
+
+            // Kept outside double-click and draggable modifiers so single-clicking X removes immediately.
             if hover {
                 Button { model.removeFromQueue(index) } label: {
                     Image(systemName: "xmark")
@@ -930,12 +940,16 @@ private struct QueueRow: View {
                 .help("Remove from Queue")
                 .accessibilityLabel("Remove from Queue")
             }
+
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.white.opacity(hover ? 0.85 : 0.42))
                 .padding(.trailing, 4)
                 .onHover { inside in
                     if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
+                }
+                .draggable("groove-queue:\(index)") {
+                    Text(song.title).font(.system(size: 13)).padding(8).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
                 }
         }
         .padding(.vertical, compact ? 3 : 6)
@@ -945,11 +959,7 @@ private struct QueueRow: View {
             if target == index { Capsule().fill(.tint).frame(height: 2).offset(y: -1) }
         }
         .contentShape(Rectangle())
-        .onTapGesture(count: 2, perform: play)
         .onHover { hover = $0 }
-        .draggable("groove-queue:\(index)") {
-            Text(song.title).font(.system(size: 13)).padding(8).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
-        }
         .dropDestination(for: String.self) { items, _ in
             target = nil
             guard let from = items.first.flatMap({ $0.hasPrefix("groove-queue:") ? Int($0.dropFirst(13)) : nil }), from != index else { return false }
@@ -960,6 +970,7 @@ private struct QueueRow: View {
         }
         .contextMenu {
             Button("Play Now", action: play)
+            Button("Start Radio") { model.startSongRadio(song) }
             if index > first { Button("Move to Top") { model.moveInQueue(from: index, to: first) } }
             if index < last { Button("Move to Bottom") { model.moveInQueue(from: index, to: last) } }
             Divider()

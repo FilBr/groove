@@ -930,6 +930,7 @@ private struct PlaybackSettings: View {
                 Picker("Double-clicking a song", selection: $doubleClick) {
                     Text("Plays the list from that song").tag(String?.none)
                     Text("Plays only that song").tag(String?.some("song"))
+                    Text("Starts song radio").tag(String?.some("radio"))
                 }
                 Toggle(isOn: $model.autoplay) {
                     Text("Autoplay similar songs")

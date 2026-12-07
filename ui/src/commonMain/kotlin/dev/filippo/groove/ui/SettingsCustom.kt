@@ -162,9 +162,9 @@ internal fun PlayingSongsGroup() {
     SettingsGroup("Playing songs") {
         ChoiceRow(
             if (wide) "Double-clicking a song" else "Tapping a song",
-            listOf(false, true),
+            SongActivateAction.entries,
             prefs.tapPlaysOnlySong,
-            { if (it) "Plays only that song" else "Plays the list from there" },
+            { it.label },
         ) { prefs.tapPlaysOnlySong = it }
         RowDivider()
         ToggleRow("Autoplay similar songs", "Uses AudioMuse-AI when the queue ends.", autoplay) {

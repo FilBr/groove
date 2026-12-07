@@ -250,6 +250,26 @@ class SettingsAndPlayerUiTest {
             assertTrue(scene.render(32_000_000L).width == 300)
         }
     }
+
+    @Test
+    fun songActivateActionSettingSupportsRadioAndLegacyFlagValues() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val store = MemoryStore()
+            store.write("ui.tapPlaysOnlySong", "1")
+            val legacyCore = GrooveCore(store, FakeEngine(), "linux", "Test", scope, null, LibraryDatabase.IN_MEMORY_PATH)
+            val legacyPrefs = Prefs(legacyCore)
+            assertTrue(legacyPrefs.tapPlaysOnlySong == SongActivateAction.Song)
+
+            legacyPrefs.tapPlaysOnlySong = SongActivateAction.Radio
+            assertTrue(store.read("ui.tapPlaysOnlySong") == "radio")
+
+            val reloaded = Prefs(GrooveCore(store, FakeEngine(), "linux", "Test", scope, null, LibraryDatabase.IN_MEMORY_PATH))
+            assertTrue(reloaded.tapPlaysOnlySong == SongActivateAction.Radio)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
 
 private inline fun ImageComposeScene.use(block: (ImageComposeScene) -> Unit) {

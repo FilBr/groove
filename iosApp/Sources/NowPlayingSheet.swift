@@ -481,6 +481,11 @@ struct NowPlayingSheet: View {
                             Label("Go to Artist", systemImage: "music.mic")
                         }
                     }
+                    Button {
+                        model.startSongRadio(song)
+                    } label: {
+                        Label("Start Radio", systemImage: "dot.radiowaves.left.and.right")
+                    }
                     IOSShareMenu(target: IOSShareTarget(song)) { url in
                         shareItem = ShareItem(url: url)
                     }
@@ -1238,6 +1243,9 @@ struct QueueListView: View {
                             .contextMenu {
                                 Button { model.skip(to: qIndex) } label: {
                                     Label("Play Now", systemImage: "play.fill")
+                                }
+                                Button { model.startSongRadio(song) } label: {
+                                    Label("Start Radio", systemImage: "dot.radiowaves.left.and.right")
                                 }
                                 Button { model.moveInQueue(from: qIndex, to: base) } label: {
                                     Label("Move to Top", systemImage: "arrow.up.to.line")

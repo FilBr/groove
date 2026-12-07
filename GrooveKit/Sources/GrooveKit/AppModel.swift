@@ -458,7 +458,11 @@ public final class AppModel {
     }
     public func playTrack(_ songs: [Song], at index: Int) {
         guard songs.indices.contains(index) else { return }
-        if UserDefaults.standard.string(forKey: UIKey.doubleClick) == "song" { play([songs[index]]) } else { play(songs, at: index) }
+        switch UserDefaults.standard.string(forKey: UIKey.doubleClick) {
+        case "song": play([songs[index]])
+        case "radio": startSongRadio(songs[index])
+        default: play(songs, at: index)
+        }
     }
     public func playAlbum(_ id: String, shuffle: Bool = false) {
         Task { if let album = try? await core.loadAlbum(id: id) { play(album.song, shuffle: shuffle) } }
@@ -485,6 +489,11 @@ public final class AppModel {
     }
     public func moveInQueue(from: Int, to: Int) { core.moveInQueue(from: Int32(from), to: Int32(to)) }
     public func removeFromQueue(_ index: Int) { core.removeFromQueue(index: Int32(index)) }
+    public func startSongRadio(_ song: Song) {
+        core.startSongRadio(song: song)
+        autoplay = core.autoplay
+        showToast("Starting radio from \(song.title)")
+    }
 
     public func readWifi() {
         guard let wifiProvider else { return }

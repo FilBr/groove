@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.ViewAgenda
@@ -638,6 +639,9 @@ private fun TrackMenu(song: Song, accent: Color, open: Boolean, onPlay: () -> Un
             RatingStars(app.rating(song.id, song.userRating), accent, Modifier.padding(top = 4.dp)) { app.setRating(song.id, song.userRating, it) }
         }
         MenuItem("Play", Icons.Default.PlayArrow) { onPlay(); onDismiss() }
+        MenuItem("Start radio", Icons.Default.Radio) {
+            app.core.startSongRadio(song); app.showMessage("Starting radio from ${song.title}"); onDismiss()
+        }
         MenuItem("Play next", Icons.AutoMirrored.Filled.PlaylistPlay) {
             app.core.playNext(listOf(song)); app.showMessage("Playing ${song.title} next"); onDismiss()
         }
@@ -727,7 +731,21 @@ fun TrackCard(songs: List<Song>, style: RowStyle, accent: Color, modifier: Modif
             if (disc != null && (i == 0 || discs[i - 1] != disc)) DiscHeader(disc, discTitle?.invoke(disc), i == 0)
             else if (i > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Ink.hairline))
             Box(Modifier.alpha(if (variants != null && song.id in variants.dimmed) 0.4f else 1f)) {
-                TrackRow(song, i, style, accent, { if (app.prefs.tapPlaysOnlySong) app.core.playSongs(listOf(song)) else onPlay(i) }, showArtist = albumArtist == null || song.artist != albumArtist, onRemove = onRemove?.let { { it(i) } })
+                TrackRow(
+                    song, i, style, accent,
+                    {
+                        when (app.prefs.tapPlaysOnlySong) {
+                            SongActivateAction.List -> onPlay(i)
+                            SongActivateAction.Song -> app.core.playSongs(listOf(song))
+                            SongActivateAction.Radio -> {
+                                app.core.startSongRadio(song)
+                                app.showMessage("Starting radio from ${song.title}")
+                            }
+                        }
+                    },
+                    showArtist = albumArtist == null || song.artist != albumArtist,
+                    onRemove = onRemove?.let { { it(i) } },
+                )
             }
         }
         variants?.footer?.let { label ->

@@ -557,6 +557,7 @@ struct IOSSongRow: View {
             }
         }
         .contextMenu {
+            Button("Start Radio", systemImage: "dot.radiowaves.left.and.right") { model.startSongRadio(song) }
             Button("Play Next", systemImage: "text.insert") { model.playNext([song]) }
             Button("Add to Queue", systemImage: "text.append") { model.addToQueue([song]) }
             Button(model.isStarred(song) ? "Unfavourite" : "Favourite", systemImage: model.isStarred(song) ? "heart.slash" : "heart") {
