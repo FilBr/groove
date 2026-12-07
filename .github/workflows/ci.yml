@@ -39,8 +39,8 @@ jobs:
           desktop-file-validate desktopApp/linux/dev.filippo.groove.desktop
           appstreamcli validate --no-net desktopApp/linux/dev.filippo.groove.metainfo.xml
 
-      - name: Run core, hub, headless Compose UI, desktop tests & Android compile
-        run: ./gradlew :core:desktopTest :hub:test :ui:desktopTest :desktopApp:test :androidApp:compileDebugKotlin --console=plain
+      - name: Run core, hub, headless Compose UI, desktop & Android unit tests
+        run: ./gradlew :core:desktopTest :hub:test :ui:desktopTest :desktopApp:test :androidApp:testDebugUnitTest --console=plain
 
   apple:
     name: GrooveKit Tests, macOS & iOS Build

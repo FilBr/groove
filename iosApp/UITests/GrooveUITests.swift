@@ -65,4 +65,44 @@ final class GrooveUITests: XCTestCase {
         app.buttons["Done"].tap()
         XCTAssertTrue(app.staticTexts["Hollow Talk"].waitForExistence(timeout: 5))
     }
+
+    func testDemoUpNextSwipeToRemoveAndLyricsTapOpensNowPlaying() {
+        let app = launchDemoApp()
+        XCTAssertTrue(app.staticTexts["Hollow Talk"].waitForExistence(timeout: 12))
+
+        // Open Up Next sidebar and swipe left across an upcoming row to remove it.
+        let upNextButton = app.buttons["Up Next"].firstMatch
+        XCTAssertTrue(upNextButton.waitForExistence(timeout: 5))
+        upNextButton.tap()
+
+        let upcoming = app.staticTexts["Too Much Too Soon"].firstMatch
+        XCTAssertTrue(upcoming.waitForExistence(timeout: 5))
+        // Drag >130pt left across the row to trigger SwipeToRemoveQueueRow (either full-swipe or reveal + tap Remove).
+        let start = upcoming.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        let end = upcoming.coordinate(withNormalizedOffset: CGVector(dx: -0.9, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        let removeBtn = app.buttons["Remove"].firstMatch
+        if removeBtn.waitForExistence(timeout: 1.5) {
+            removeBtn.tap()
+        }
+
+        // Wait for removal animation: Too Much Too Soon disappears while Hollow Talk remains playing.
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: upcoming)
+        waitForExpectations(timeout: 5)
+        XCTAssertTrue(app.staticTexts["Hollow Talk"].exists)
+
+        // Close sidebar and tap the live Lyrics preview in the bottom bar; in landscape it opens full-screen Now Playing directly.
+        upNextButton.tap()
+        let lyricsPreview = app.buttons["Lyrics preview"].firstMatch
+        if lyricsPreview.waitForExistence(timeout: 3) {
+            lyricsPreview.tap()
+            XCTAssertTrue(app.buttons["More Options"].waitForExistence(timeout: 6), "Expected tapping lyrics preview to open Now Playing")
+            // Toggle Up Next inside full-screen Now Playing for the 3-column stage.
+            let npQueue = app.buttons["Up Next"].firstMatch
+            XCTAssertTrue(npQueue.waitForExistence(timeout: 4))
+            npQueue.tap()
+            XCTAssertTrue(app.staticTexts["Smooth Operator"].waitForExistence(timeout: 5), "Expected 3-column Up Next queue inside Now Playing")
+        }
+    }
 }

@@ -36,6 +36,22 @@ object GrooveRoutes {
     fun speaker(id: String) = SPEAKER + id
     fun device(id: String) = DEVICE + id
 
+    internal fun platformDescription(platform: String): String = when (platform) {
+        "android" -> "Groove on Android"
+        "ios" -> "Groove on iPhone"
+        "ipados" -> "Groove on iPad"
+        "macos" -> "Groove on Mac"
+        "windows" -> "Groove on Windows"
+        "linux" -> "Groove on Linux"
+        else -> "Groove"
+    }
+
+    internal fun platformDeviceType(platform: String): Int = when (platform) {
+        "android", "ios" -> MediaRouter.RouteInfo.DEVICE_TYPE_SMARTPHONE
+        "ipados" -> MediaRouter.RouteInfo.DEVICE_TYPE_TABLET
+        else -> MediaRouter.RouteInfo.DEVICE_TYPE_COMPUTER
+    }
+
     /** The route that should be selected for what's playing now, or null for this phone. */
     fun current(core: GrooveCore): String? {
         core.cast.active.value?.let { return speaker(it.id) }
@@ -109,22 +125,10 @@ private class GrooveRouteProvider(context: Context, private val core: GrooveCore
 
     private fun deviceRoute(d: DeviceInfo, on: Boolean) =
         MediaRouteDescriptor.Builder(GrooveRoutes.device(d.id), d.name)
-            .setDescription(when (d.platform) {
-                "android" -> "Groove on Android"
-                "ios" -> "Groove on iPhone"
-                "ipados" -> "Groove on iPad"
-                "macos" -> "Groove on Mac"
-                "windows" -> "Groove on Windows"
-                "linux" -> "Groove on Linux"
-                else -> "Groove"
-            })
+            .setDescription(GrooveRoutes.platformDescription(d.platform))
             .addControlFilters(filters)
             .setPlaybackType(MediaRouter.RouteInfo.PLAYBACK_TYPE_REMOTE)
-            .setDeviceType(when (d.platform) {
-                "android", "ios" -> MediaRouter.RouteInfo.DEVICE_TYPE_SMARTPHONE
-                "ipados" -> MediaRouter.RouteInfo.DEVICE_TYPE_TABLET
-                else -> MediaRouter.RouteInfo.DEVICE_TYPE_COMPUTER
-            })
+            .setDeviceType(GrooveRoutes.platformDeviceType(d.platform))
             .setVolumeHandling(MediaRouter.RouteInfo.PLAYBACK_VOLUME_FIXED)
             .setConnectionState(if (on) MediaRouter.RouteInfo.CONNECTION_STATE_CONNECTED else MediaRouter.RouteInfo.CONNECTION_STATE_DISCONNECTED)
             .build()

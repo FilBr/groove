@@ -22,8 +22,11 @@ object CarCoverUri {
     const val SIZE = 600
     private const val MAX_ID_LENGTH = 512
 
+    fun isValidCoverId(id: String?): Boolean =
+        id != null && id.isNotBlank() && id.length <= MAX_ID_LENGTH && '\u0000' !in id && id != "." && id != ".."
+
     fun uri(coverArt: String?, authority: String = AUTHORITY): Uri? {
-        val id = coverArt?.takeIf { it.isNotBlank() && it.length <= MAX_ID_LENGTH && '\u0000' !in it } ?: return null
+        val id = coverArt?.takeIf(::isValidCoverId) ?: return null
         return Uri.Builder()
             .scheme(ContentResolver.SCHEME_CONTENT)
             .authority(authority)
@@ -36,7 +39,7 @@ object CarCoverUri {
         val segments = uri.pathSegments
         if (segments.size != 1) return null
         val id = segments[0]
-        if (id.isBlank() || id.length > MAX_ID_LENGTH || '\u0000' in id || id == "." || id == "..") return null
+        if (!isValidCoverId(id)) return null
         return id
     }
 }
@@ -110,20 +113,20 @@ class CoverContentProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int =
         throw UnsupportedOperationException("CoverContentProvider is read-only")
 
-    private fun trimCache(dir: File) {
-        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".jpg") } ?: return
-        if (files.size <= MAX_CACHED_FILES) return
-        files.sortedBy { it.lastModified() }.take(files.size - MAX_CACHED_FILES).forEach { it.delete() }
-    }
-
-    private fun sha256Hex(value: String): String =
-        MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-
-    private companion object {
+    internal companion object {
         const val CACHE_DIR = "car-covers"
         const val FETCH_TIMEOUT_MS = 10_000L
         const val JPEG_QUALITY = 90
         const val MAX_CACHED_FILES = 200
+
+        internal fun trimCache(dir: File, maxFiles: Int = MAX_CACHED_FILES) {
+            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".jpg") } ?: return
+            if (files.size <= maxFiles) return
+            files.sortedBy { it.lastModified() }.take(files.size - maxFiles).forEach { it.delete() }
+        }
+
+        internal fun sha256Hex(value: String): String =
+            MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
     }
 }

@@ -19,7 +19,7 @@ python3 scripts/check-settings-parity.py
 python3 scripts/check-contracts.py
 
 echo "==> Layer 2 & 3: Kotlin core, hub, headless Compose UI, desktop, and Android compile"
-./gradlew :core:desktopTest :hub:test :ui:desktopTest :desktopApp:test :androidApp:compileDebugKotlin --console=plain ${GRADLE_EXTRA[@]+"${GRADLE_EXTRA[@]}"}
+./gradlew :core:desktopTest :hub:test :ui:desktopTest :desktopApp:test :androidApp:testDebugUnitTest --console=plain ${GRADLE_EXTRA[@]+"${GRADLE_EXTRA[@]}"}
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
   if [[ "$REBUILD_XCF" == "1" || ! -d core/build/XCFrameworks/release/GrooveCore.xcframework ]]; then

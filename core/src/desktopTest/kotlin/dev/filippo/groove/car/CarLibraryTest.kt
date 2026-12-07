@@ -344,11 +344,15 @@ class CarLibraryTest {
                 core.downloads.saveAlbum(AlbumDetail("al-1", "Discovery", "Daft Punk", "ar-1", "cov-al-1", song = listOf(song1, song2)))
                 core.downloads.savePlaylist(PlaylistDetail("pl-1", "Road Trip", "cov-pl-1", entry = listOf(song2, song3)))
                 withTimeout(10_000) {
-                    core.downloads.state.first { s -> s.hasSong("s-1") && s.hasSong("s-2") && s.hasSong("s-3") }
+                    core.downloads.state.first { s ->
+                        s.hasSong("s-1") && s.hasSong("s-2") && s.hasSong("s-3") && s.active.isEmpty()
+                    }
                 }
 
                 core.setOfflineOnly(true)
                 withTimeout(5_000) { core.offline.first { it } }
+                // Let any in-flight cover fetch from saveAlbum/savePlaylist settle before asserting offline silence.
+                kotlinx.coroutines.delay(150)
                 server.requests.clear()
 
                 val car = core.carLibrary
