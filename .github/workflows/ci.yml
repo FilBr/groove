@@ -24,7 +24,7 @@ jobs:
       - name: Install Linux test & metadata dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends desktop-file-utils appstream libmpv2
+          sudo apt-get install -y --no-install-recommends desktop-file-utils appstream libmpv2 ffmpeg
 
       - name: Accept Android SDK licenses
         run: |
