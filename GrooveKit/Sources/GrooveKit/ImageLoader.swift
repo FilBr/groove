@@ -21,6 +21,10 @@ public actor ImageLoader {
     /// Synchronous memory-cache lookup so already-seen covers appear without a placeholder flash.
     public nonisolated func cached(key: String) -> CGImage? { covers.object(forKey: key as NSString) }
 
+    public nonisolated func storeCached(key: String, image: CGImage) {
+        covers.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
+    }
+
     private nonisolated let session: URLSession = {
         let config = URLSessionConfiguration.default
         config.urlCache = URLCache(memoryCapacity: 32 << 20, diskCapacity: 512 << 20)
@@ -128,16 +132,23 @@ public struct CoverView: View {
 
     public var body: some View {
         let shown = image ?? key.flatMap { ImageLoader.shared.cached(key: $0) }
-        ZStack {
-            Rectangle().fill(.white.opacity(0.08))
-            if let shown {
-                Image(decorative: shown, scale: 1).resizable().interpolation(.medium).scaledToFill().transition(.opacity)
-            } else if missing {
-                Image(systemName: "music.note").font(.title2).foregroundStyle(.tertiary)
+        Rectangle()
+            .fill(.white.opacity(0.08))
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let shown {
+                    Image(decorative: shown, scale: 1)
+                        .resizable()
+                        .interpolation(.medium)
+                        .scaledToFill()
+                        .transition(.opacity)
+                } else if missing {
+                    Image(systemName: "music.note")
+                        .font(.title2)
+                        .foregroundStyle(.tertiary)
+                }
             }
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: corner))
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .task(id: key) {
             guard let key else { image = nil; missing = true; return }
             if let hit = ImageLoader.shared.cached(key: key) {

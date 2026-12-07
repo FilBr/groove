@@ -418,11 +418,10 @@ private struct MixCollageView: View {
         let parsed = mix.covers.compactMap(URL.init(string:))
         Group {
             if mix.generated, let image = Self.flowImage {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
+                Color.clear
                     .aspectRatio(1, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: corner))
+                    .overlay { Image(uiImage: image).resizable().scaledToFill() }
+                    .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             } else if parsed.count >= 4 {
                 Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                     GridRow {

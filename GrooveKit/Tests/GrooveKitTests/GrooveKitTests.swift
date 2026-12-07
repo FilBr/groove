@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import GrooveCore
 import GrooveKit
+import SwiftUI
 import XCTest
 
 final class GrooveKitTests: XCTestCase {
@@ -216,5 +217,30 @@ final class GrooveKitTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertEqual(engine.index, 0)
         XCTAssertEqual(engine.items.map(\.title), ["C", "A", "D"])
+    }
+
+    @MainActor
+    func testNonSquareCoverViewStaysStrictlySquare() {
+        let w = 200, h = 100
+        var bytes = [UInt8](repeating: 200, count: w * h * 4)
+        let ctx = CGContext(
+            data: &bytes, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        let wideCover = ctx.makeImage()!
+        let url = URL(string: "https://test.groove/wide-booklet.jpg")!
+        ImageLoader.shared.storeCached(key: url.absoluteString, image: wideCover)
+
+        let model = AppModel(platform: "macos", defaultDeviceName: "Test Mac", demo: true)
+        let view = CoverView(coverArt: nil, size: 160, corner: 6, url: url)
+            .frame(width: 52, height: 52)
+            .environment(model)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        let rendered = renderer.cgImage
+        XCTAssertNotNil(rendered)
+        XCTAssertEqual(rendered?.width, 52)
+        XCTAssertEqual(rendered?.height, 52)
     }
 }
