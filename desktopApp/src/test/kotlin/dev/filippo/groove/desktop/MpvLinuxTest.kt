@@ -73,4 +73,20 @@ class MpvLinuxTest {
         )
         assertTrue(winPaths == listOf("C:\\Program Files\\Groove\\resources"))
     }
+
+    @Test
+    fun loadfileArgsRespectLibmpvClientApiVersion() {
+        assertEquals(
+            listOf("loadfile", "http://x/1", "replace"),
+            MpvEngine.loadfileArgs("http://x/1", "replace", "", takesIndex = false).toList(),
+        )
+        assertEquals(
+            listOf("loadfile", "http://x/1", "replace", "start=1.5"),
+            MpvEngine.loadfileArgs("http://x/1", "replace", "start=1.5", takesIndex = false).toList(),
+        )
+        assertEquals(
+            listOf("loadfile", "http://x/1", "replace", "-1", "start=1.5"),
+            MpvEngine.loadfileArgs("http://x/1", "replace", "start=1.5", takesIndex = true).toList(),
+        )
+    }
 }

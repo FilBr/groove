@@ -2,12 +2,14 @@ package dev.filippo.groove.desktop
 
 import com.sun.jna.Library
 import com.sun.jna.Native
+import com.sun.jna.NativeLong
 import com.sun.jna.Pointer
 import java.io.File
 
 /** The few libmpv client API calls the engine needs. */
 @Suppress("FunctionName")
 internal interface Mpv : Library {
+    fun mpv_client_api_version(): NativeLong
     fun mpv_create(): Pointer?
     fun mpv_initialize(handle: Pointer): Int
     fun mpv_terminate_destroy(handle: Pointer)

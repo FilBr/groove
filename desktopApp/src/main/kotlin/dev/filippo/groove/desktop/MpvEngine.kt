@@ -23,6 +23,8 @@ import java.util.concurrent.TimeUnit
  */
 class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
     private val mpv = Mpv.load()
+    // mpv 0.38 (client API 2.3) inserted an index argument before loadfile options; Ubuntu 24.04 ships 0.37 (API 2.2).
+    private val loadfileTakesIndex: Boolean = mpv.mpv_client_api_version().toLong() >= API_LOADFILE_INDEX
     private val handle: Pointer = mpv.mpv_create() ?: error("mpv_create failed")
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "mpv").apply { isDaemon = true } }
     private val scope = CoroutineScope(SupervisorJob() + thread.asCoroutineDispatcher())
@@ -147,6 +149,9 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
         }
     }.joinToString(",")
 
+    private fun loadFile(url: String, mode: String, options: String) =
+        command(*loadfileArgs(url, mode, options, loadfileTakesIndex))
+
     private fun start(index: Int, positionMs: Long, play: Boolean) {
         val item = items.getOrNull(index) ?: return
         _state.value = EngineState(index = index, positionMs = positionMs, durationMs = item.durationMs, playing = false, buffering = true)
@@ -157,7 +162,7 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
         nextHeaders = emptyMap()
         mpv.mpv_set_property_string(handle, "pause", if (play) "no" else "yes")
         paused = !play
-        command("loadfile", item.url, "replace", "-1", loadOptions(item, positionMs))
+        loadFile(item.url, "replace", loadOptions(item, positionMs))
         currentEntry = entries().lastOrNull() ?: -1
         queueNext()
         publish()
@@ -185,7 +190,7 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
         nextHeaders = headers
         // mpv prefetches appended entries with the active file's headers; defer cross-header switches until EOF.
         if (next == null || url == null || headers != currentHeaders) return
-        command("loadfile", url, "append", "-1", loadOptions(next))
+        loadFile(url, "append", loadOptions(next))
         nextEntry = entries().lastOrNull()?.takeIf { it != currentEntry } ?: -1
     }
 
@@ -278,6 +283,16 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
             command("quit")
             events.join(2_000)
             mpv.mpv_terminate_destroy(handle)
+        }
+    }
+
+    internal companion object {
+        const val API_LOADFILE_INDEX = (2L shl 16) or 3L
+
+        fun loadfileArgs(url: String, mode: String, options: String, takesIndex: Boolean): Array<String> = when {
+            options.isEmpty() -> arrayOf("loadfile", url, mode)
+            takesIndex -> arrayOf("loadfile", url, mode, "-1", options)
+            else -> arrayOf("loadfile", url, mode, options)
         }
     }
 }
