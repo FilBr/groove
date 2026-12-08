@@ -115,7 +115,7 @@ internal fun searchEntries(app: AppState, active: Boolean): List<SearchEntry> {
         }
         r.song.take(3).forEach { s ->
             entries += SearchEntry("song-${s.id}", s.title, listOfNotNull("Song", s.artist).joinToString(" · "), s.coverArt, serverId = app.core.serverIdOf(s.id)) {
-                history.addSong(s); app.closeSearch(); app.core.playSongs(listOf(s))
+                history.addSong(s); app.closeSearch(); app.activateSingleSong(s)
             }
         }
         r.album.take(3).forEach { a ->

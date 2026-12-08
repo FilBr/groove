@@ -197,7 +197,7 @@ private fun RecentSearches() {
 internal fun openRecent(app: AppState, item: RecentSearch) {
     app.core.searchHistory.add(item)
     when (item.kind) {
-        RecentKind.SONG -> item.song?.let { app.core.playSongs(listOf(it)) }
+        RecentKind.SONG -> item.song?.let { app.activateSingleSong(it) }
         RecentKind.ALBUM -> app.navigate(Screen.Album(item.id))
         RecentKind.ARTIST -> app.navigate(Screen.Artist(item.id))
         RecentKind.PLAYLIST -> app.navigate(Screen.Playlist(item.id))

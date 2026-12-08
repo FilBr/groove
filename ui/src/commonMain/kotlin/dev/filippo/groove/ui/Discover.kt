@@ -395,7 +395,7 @@ private fun DiscoverTrackList(tracks: List<DiscoverTrack>, accent: Color, modifi
                 song = song,
                 dim = track.owned && song == null,
                 accent = accent,
-                onPlay = { song?.let { app.core.playSongs(songs, songs.indexOf(it)) } },
+                onPlay = { song?.let { app.activateSong(songs, songs.indexOf(it)) } },
                 share = ShareItem(track.title, track.artist),
                 leading = { current ->
                     Box {

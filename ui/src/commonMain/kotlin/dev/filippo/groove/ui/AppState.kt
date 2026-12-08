@@ -430,6 +430,29 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
         core.scope.launch { runCatching { core.setStarred(song.id, new) } }
     }
 
+    /** Plays a song tapped in a list according to Settings → Playback → Tapping/Double-clicking a song. */
+    fun activateSong(songs: List<Song>, index: Int) {
+        val song = songs.getOrNull(index) ?: return
+        when (prefs.tapPlaysOnlySong) {
+            SongActivateAction.List -> core.playSongs(songs, index)
+            SongActivateAction.Song -> core.playSongs(listOf(song), 0)
+            SongActivateAction.Radio -> {
+                core.startSongRadio(song)
+                showMessage("Starting radio from ${song.title}")
+            }
+        }
+    }
+
+    /** Plays a single standalone song (e.g. from Search) respecting Song Radio mode. */
+    fun activateSingleSong(song: Song) {
+        if (prefs.tapPlaysOnlySong == SongActivateAction.Radio) {
+            core.startSongRadio(song)
+            showMessage("Starting radio from ${song.title}")
+        } else {
+            core.playSongs(listOf(song), 0)
+        }
+    }
+
     fun playAlbum(id: String) {
         core.scope.launch {
             runCatching { core.loadAlbum(id)?.song.orEmpty() }.onSuccess { if (it.isNotEmpty()) core.playSongs(it) }

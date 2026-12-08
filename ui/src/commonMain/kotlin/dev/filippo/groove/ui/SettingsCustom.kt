@@ -154,7 +154,7 @@ internal fun PlayingSongsGroup() {
     val core = app.core
     val prefs = app.prefs
     val wide = LocalWide.current
-    var autoplay by remember { mutableStateOf(core.autoplay) }
+    var autoplay by remember(core.autoplay) { mutableStateOf(core.autoplay) }
     val scrobbling by core.scrobbling.collectAsState()
     val metered by core.networkMetered.collectAsState()
     val mobileQuality by core.mobileQuality.collectAsState()

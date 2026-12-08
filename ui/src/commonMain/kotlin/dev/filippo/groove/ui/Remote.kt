@@ -436,7 +436,7 @@ private fun RemoteAlbumPage(album: RemoteAlbum, tracks: List<RemoteTrack>) {
                         song = song,
                         dim = false,
                         accent = p.accent,
-                        onPlay = { song?.let { s -> app.core.playSongs(songs, songs.indexOf(s)) } },
+                        onPlay = { song?.let { s -> app.activateSong(songs, songs.indexOf(s)) } },
                         share = ShareItem(t.title, t.artist),
                         leading = { current ->
                             Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) {

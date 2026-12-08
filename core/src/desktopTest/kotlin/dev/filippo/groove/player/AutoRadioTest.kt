@@ -186,4 +186,45 @@ class AutoRadioTest {
             http.close()
         }
     }
+
+    @Test
+    fun startFromReplacesPreviousAlbumQueueWithoutDoubleFetching() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakeEngine()
+        var similarCalls = 0
+        val http = HttpClient(MockEngine { req ->
+            if (req.url.encodedPath.endsWith("/getSimilarSongs")) {
+                similarCalls += 1
+                val songs = (1..25).map { songJson("rad-$it") }
+                respond(subsonic(""""similarSongs":{"song":[${songs.joinToString(",")}]}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            } else {
+                respond(subsonic(""""similarSongs2":{"song":[]}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        })
+        try {
+            val client = SubsonicClient(http, Credentials("https://navi.test", "u", "t", "s"))
+            val player = PlayerController(engine, { client }, scope)
+            val radio = AutoRadio(MemoryStore(), player, { client }, scope, { emptySet() })
+
+            val album = (1..10).map { Song("alb-$it", "Album $it", "Artist", artistId = "ar-1", duration = 180) }
+            player.load(album, 0, play = true)
+            delay(50)
+
+            // User starts Song Radio on a track from the currently playing album while autoplay was off.
+            val chosen = album[4]
+            player.load(listOf(chosen), 0, play = true)
+            radio.startFrom(chosen)
+
+            withTimeout(5_000) {
+                while (player.state.value.queue.size < 1 + AutoRadio.TARGET_BATCH) delay(25)
+            }
+            delay(100)
+            assertEquals(1, similarCalls, "Should not launch a duplicate fetch when toggling enabled on")
+            assertEquals("alb-5", player.state.value.current?.id)
+            assertEquals(1 + AutoRadio.TARGET_BATCH, player.state.value.queue.size)
+        } finally {
+            scope.cancel()
+            http.close()
+        }
+    }
 }

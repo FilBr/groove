@@ -251,6 +251,11 @@ class GrooveCore internal constructor(
     fun wifiChanged(name: String?) {
         if (name == _wifiName.value) return
         _wifiName.value = name
+        // Leaving Wi-Fi for mobile data makes any LAN localUrl unreachable immediately; don't wait 800ms for probeLocal.
+        if (!atHome() && _usingLocal.value) {
+            _usingLocal.value = false
+            store.write("usingLocal", null)
+        }
         serverManager.invalidateProviders()
         probeLocal()
         cast.recheckHomeAssistant()
@@ -259,8 +264,9 @@ class GrooveCore internal constructor(
 
     /** Whether the local address should be tried on this network. */
     private fun atHome(): Boolean {
-        val homes = _homeWifi.value
         val wifi = _wifiName.value
+        if (wifi == "") return false
+        val homes = _homeWifi.value
         return homes.isEmpty() || wifi == null || wifi in homes
     }
 
@@ -539,7 +545,12 @@ class GrooveCore internal constructor(
     fun startBackgroundSync() {
         backgroundSyncJob?.cancel()
         backgroundSyncJob = scope.launch {
-            combine(servers, offline) { list, off -> list.any { it.enabled } && !off }
+            // Skip automatic full-library crawls for single-Navidrome setups (which query live) and on metered mobile data.
+            combine(servers, offline, _metered) { list, off, metered ->
+                val enabled = list.filter { it.enabled }
+                val needsIndex = enabled.size > 1 || (enabled.size == 1 && (enabled[0].id != ServerManager.PRIMARY_SERVER_ID || enabled[0].type != ProviderType.OPENSUBSONIC))
+                needsIndex && !off && metered != true
+            }
                 .distinctUntilChanged()
                 .collect { ready ->
                     if (ready) launch { runCatching { syncLibraries() } }
@@ -1199,10 +1210,22 @@ class GrooveCore internal constructor(
         get() = radio.enabled
         set(value) { radio.enabled = value }
 
-    /** Plays [song] immediately and seeds endless playback with a fresh batch of similar songs. */
+    private var remoteRadioJob: Job? = null
+
+    /** Plays [song] immediately and seeds endless playback with a fresh batch of similar songs (locally or on the active remote device). */
     fun startSongRadio(song: Song) {
+        remoteRadioJob?.cancel()
+        val remote = remoteTarget()
         playSongs(listOf(song), startIndex = 0)
-        radio.startFrom(song)
+        if (remote != null) {
+            remoteRadioJob = scope.launch {
+                radio.fetchSimilarBatch(song, blocked = setOf(song.id)) { batch ->
+                    if (remoteTarget() == remote) addToQueue(batch)
+                }
+            }
+        } else {
+            radio.startFrom(song)
+        }
     }
 
     /** Now Playing draws the seek bar as the song's waveform (on by default; only "off" is stored). */

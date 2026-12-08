@@ -385,4 +385,40 @@ class GrooveCoreMultiServerTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun backgroundSyncSkipsSinglePrimaryNavidromeAndMeteredMobileData() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        var syncRequests = 0
+        val http = HttpClient(MockEngine { req ->
+            if (req.url.encodedPath.contains("/rest/getAlbumList2") || req.url.encodedPath.contains("/rest/getArtists")) {
+                syncRequests += 1
+            }
+            respond(subsonicOk(), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        })
+        try {
+            val core = GrooveCore(MemoryStore(), RecordingEngine(), "android", "Phone", scope, null, LibraryDatabase.IN_MEMORY_PATH, http)
+            core.addServer(srv1.copy(id = ServerManager.PRIMARY_SERVER_ID), ServerAuth.SubsonicToken("tok1", "salt1"))
+            core.startBackgroundSync()
+            kotlinx.coroutines.delay(150)
+            // Single primary OpenSubsonic server uses live queries; no background crawl should fire.
+            assertEquals(0, syncRequests)
+
+            // Even with a second server added, metered mobile data suppresses automatic background crawls.
+            core.meteredChanged(true)
+            core.addServer(srv2, ServerAuth.SubsonicToken("tok2", "salt2"))
+            kotlinx.coroutines.delay(150)
+            assertEquals(0, syncRequests)
+
+            // Switching to unmetered Wi-Fi lets multi-server background sync run.
+            core.meteredChanged(false)
+            withTimeout(5_000) {
+                while (syncRequests == 0) kotlinx.coroutines.delay(25)
+            }
+            assertTrue(syncRequests > 0)
+        } finally {
+            scope.cancel()
+            http.close()
+        }
+    }
 }

@@ -125,16 +125,7 @@ private fun LazyListScope.offlineShelves(saved: List<DownloadedCollection>, rece
             SectionHeader("Played recently", Modifier.padding(start = 6.dp), size = 22.sp)
             Column(Modifier.padding(top = 14.dp).glassCard(radius = 18.dp).padding(vertical = 6.dp)) {
                 recent.forEachIndexed { i, song ->
-                    TrackRow(song, i, RowStyle.Artwork, Palette.Fallback.accent, {
-                        when (app.prefs.tapPlaysOnlySong) {
-                            SongActivateAction.List -> app.core.playSongs(recent, i)
-                            SongActivateAction.Song -> app.core.playSongs(listOf(song), 0)
-                            SongActivateAction.Radio -> {
-                                app.core.startSongRadio(song)
-                                app.showMessage("Starting radio from ${song.title}")
-                            }
-                        }
-                    })
+                    TrackRow(song, i, RowStyle.Artwork, Palette.Fallback.accent, { app.activateSong(recent, i) })
                 }
             }
         }
