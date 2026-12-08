@@ -4,7 +4,8 @@
 -keep class com.sun.jna.** { *; }
 -keep interface dev.filippo.groove.desktop.Mpv { *; }
 -keep class org.freedesktop.dbus.** { *; }
--keep class org.newsclub.net.unix.** { *; }
+-keep class org.newsclub.** { *; }
+-keep class androidx.sqlite.** { *; }
 -keep class dev.filippo.groove.desktop.linux.** { *; }
 -keep class * extends org.freedesktop.dbus.Struct { *; }
 -keep class * extends org.freedesktop.dbus.Tuple { *; }

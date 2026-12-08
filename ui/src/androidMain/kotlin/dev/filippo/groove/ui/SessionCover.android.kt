@@ -26,3 +26,15 @@ suspend fun loadSessionCover(context: Context, core: GrooveCore, coverArt: Strin
     val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return null
     return result.image.toBitmap()
 }
+
+/** Loads a direct image URL (e.g. SoulSync mix cover) inside the app with auth headers. */
+suspend fun loadSessionUrlBitmap(context: Context, url: String, headers: Map<String, String>, size: Int): Bitmap? {
+    val request = ImageRequest.Builder(context)
+        .data(url)
+        .withHeaders(headers)
+        .size(size, size)
+        .allowHardware(false)
+        .build()
+    val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return null
+    return result.image.toBitmap()
+}

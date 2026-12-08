@@ -152,7 +152,7 @@ public struct CoverView: View {
         .task(id: key) {
             guard let key else { image = nil; missing = true; return }
             if let hit = ImageLoader.shared.cached(key: key) {
-                if image != nil { image = hit }
+                if image !== hit { image = hit }
                 missing = false
                 return
             }

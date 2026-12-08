@@ -48,13 +48,25 @@ class PlaybackService : MediaLibraryService() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val player = ConnectPlayer(core, scope) { systemRoutes?.controllerId() }.also { this.player = it }
+        val prefs = getSharedPreferences("groove_car", MODE_PRIVATE)
+        val player = ConnectPlayer(
+            core = core,
+            scope = scope,
+            readPref = { key -> prefs.getString(key, null) },
+            writePref = { key, value -> prefs.edit().putString(key, value).apply() },
+            routingControllerId = { systemRoutes?.controllerId() },
+        ).also { this.player = it }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) systemRoutes = SystemRoutes(this) { player.refreshDevice() }
         val callback = CarBrowser(
             core = core,
             scope = scope,
             buttons = { buttons(core, core.nowPlaying.value) },
             onStarToggled = { session?.setMediaButtonPreferences(buttons(core, core.nowPlaying.value)) },
+            onToggleLyrics = {
+                player.toggleLyrics()
+                session?.setMediaButtonPreferences(buttons(core, core.nowPlaying.value))
+            },
+            packageName = packageName,
             coverAuthority = "$packageName.covers",
         )
         session = MediaLibrarySession.Builder(this, player, callback)
@@ -78,7 +90,7 @@ class PlaybackService : MediaLibraryService() {
         }
         scope.launch {
             core.offline.drop(1).collect { off ->
-                session?.notifyChildrenChanged(CarNodeId.Root.encode(), if (off) 2 else 3, null)
+                session?.notifyChildrenChanged(CarNodeId.Root.encode(), if (off) 2 else 4, null)
             }
         }
     }
@@ -95,23 +107,51 @@ class PlaybackService : MediaLibraryService() {
 
     private fun buttons(core: GrooveCore, n: NowPlaying): List<CommandButton> {
         val starred = n.current?.let { core.carLibrary.isStarred(it) } == true
-        return listOf(
-            CommandButton.Builder(if (n.repeat == RepeatMode.OFF) CommandButton.ICON_REPEAT_OFF else if (n.repeat == RepeatMode.ONE) CommandButton.ICON_REPEAT_ONE else CommandButton.ICON_REPEAT_ALL)
-                .setDisplayName(when (n.repeat) { RepeatMode.ALL -> "Repeat all"; RepeatMode.ONE -> "Repeat one"; else -> "Repeat off" })
-                .setSessionCommand(CarBrowser.REPEAT)
-                .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
-                .build(),
-            CommandButton.Builder(if (n.shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
-                .setDisplayName(if (n.shuffle) "Shuffle on" else "Shuffle off")
-                .setSessionCommand(CarBrowser.SHUFFLE)
-                .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
-                .build(),
-            CommandButton.Builder(if (starred) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
-                .setDisplayName(if (starred) "Remove favorite" else "Favorite")
-                .setSessionCommand(CarBrowser.STAR)
-                .setSlots(CommandButton.SLOT_OVERFLOW)
-                .build(),
-        )
+        val lyricsOn = BuildConfig.CAR_LYRICS_ENABLED && player?.lyricsEnabled == true
+        return buildList {
+            if (BuildConfig.CAR_LYRICS_ENABLED) {
+                add(
+                    CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                        .setCustomIconResId(if (lyricsOn) R.drawable.ic_car_lyrics_on else R.drawable.ic_car_lyrics_off)
+                        .setDisplayName(if (lyricsOn) "Hide lyrics" else "Show lyrics")
+                        .setSessionCommand(CarBrowser.LYRICS)
+                        .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
+                        .build(),
+                )
+            }
+            add(
+                CommandButton.Builder(if (starred) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
+                    .setDisplayName(if (starred) "Remove favorite" else "Favorite")
+                    .setSessionCommand(CarBrowser.STAR)
+                    .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
+                    .build(),
+            )
+            add(
+                CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                    .setCustomIconResId(R.drawable.ic_car_radio)
+                    .setDisplayName("Start radio")
+                    .setSessionCommand(CarBrowser.RADIO)
+                    .setSlots(CommandButton.SLOT_OVERFLOW)
+                    .build(),
+            )
+            add(
+                CommandButton.Builder(if (n.shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
+                    .setDisplayName(if (n.shuffle) "Shuffle on" else "Shuffle off")
+                    .setSessionCommand(CarBrowser.SHUFFLE)
+                    .setSlots(
+                        *(if (BuildConfig.CAR_LYRICS_ENABLED) intArrayOf(CommandButton.SLOT_OVERFLOW)
+                        else intArrayOf(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)),
+                    )
+                    .build(),
+            )
+            add(
+                CommandButton.Builder(if (n.repeat == RepeatMode.OFF) CommandButton.ICON_REPEAT_OFF else if (n.repeat == RepeatMode.ONE) CommandButton.ICON_REPEAT_ONE else CommandButton.ICON_REPEAT_ALL)
+                    .setDisplayName(when (n.repeat) { RepeatMode.ALL -> "Repeat all"; RepeatMode.ONE -> "Repeat one"; else -> "Repeat off" })
+                    .setSessionCommand(CarBrowser.REPEAT)
+                    .setSlots(CommandButton.SLOT_OVERFLOW)
+                    .build(),
+            )
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session

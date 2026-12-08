@@ -211,6 +211,20 @@ class Downloads internal constructor(
         return Path(base, "covers", name).toString()
     }
 
+    /** Writes pre-generated artwork bytes (used by `--demo` mode) into the local covers directory. */
+    fun seedCover(coverArt: String, serverId: String?, bytes: ByteArray) {
+        val base = dir ?: return
+        if (coverArt.isEmpty() || bytes.isEmpty()) return
+        val name = coverFile(coverKey(coverArt, serverId))
+        runCatching {
+            val coversDir = Path(base, "covers")
+            SystemFileSystem.createDirectories(coversDir)
+            val dest = Path(coversDir, name)
+            SystemFileSystem.sink(dest).buffered().use { it.write(bytes) }
+            covers = covers + name
+        }
+    }
+
     private fun coverKey(coverArt: String, serverId: String?): String =
         if (!serverId.isNullOrEmpty() && CanonicalId.parse(coverArt) == null) CanonicalId(serverId, coverArt).encode() else coverArt
 

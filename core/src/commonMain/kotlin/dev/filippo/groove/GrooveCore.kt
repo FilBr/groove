@@ -920,6 +920,7 @@ class GrooveCore internal constructor(
         addServer(DemoFixtures.jellyfinConfig, DemoFixtures.jellyfinAuth)
         libraryDb.replaceServerLibrary(DemoFixtures.NAVIDROME_ID, DemoFixtures.navidromeSnapshot())
         libraryDb.replaceServerLibrary(DemoFixtures.JELLYFIN_ID, DemoFixtures.jellyfinSnapshot())
+        DemoFixtures.seedCovers(downloads)
         player.load(DemoFixtures.defaultQueueSongs(), startIndex = 0, play = false)
     }
 

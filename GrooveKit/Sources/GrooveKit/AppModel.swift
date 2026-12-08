@@ -355,6 +355,9 @@ public final class AppModel {
         engine.volume = Float(volume)
         setUpRemoteCommands()
         if demo {
+            let demoDir = FileManager.default.temporaryDirectory.appendingPathComponent("groove-demo-downloads", isDirectory: true)
+            try? FileManager.default.createDirectory(at: demoDir, withIntermediateDirectories: true)
+            core.downloads.enable(directory: demoDir.path)
             core.enterDemoMode()
         } else if ProcessInfo.processInfo.environment["GROOVE_DEBUG"] == nil {
             core.downloads.enable(directory: Self.downloadsFolder.path)
@@ -559,6 +562,9 @@ public final class AppModel {
     }
 
     public func coverURL(_ coverArt: String?, size: Int32 = 300, serverId: String? = nil) -> URL? {
+        if let saved = core.downloads.coverPath(coverArt: coverArt, serverId: serverId) {
+            return URL(fileURLWithPath: saved)
+        }
         let resolved = core.coverUrl(coverArt: coverArt, size: size, serverId: serverId)
             ?? client?.coverUrl(coverArt: coverArt, size: size)
         return resolved.flatMap(URL.init(string:))

@@ -158,15 +158,23 @@ struct IOSHomeView: View {
     private func load(force: Bool) async {
         guard !model.offline else { loading = false; return }
         loading = true
-        async let n = try? client.albumList(type: "newest", size: 16, offset: 0)
-        async let r = try? client.albumList(type: "recent", size: 16, offset: 0)
-        async let f = try? client.albumList(type: "frequent", size: 16, offset: 0)
-        async let rnd = try? client.albumList(type: "random", size: 16, offset: 0)
-        let (nv, rv, fv, rndv) = await (n, r, f, rnd)
-        if let nv { newest = nv }
-        if let rv { recent = rv }
-        if let fv { frequent = fv }
-        if let rndv { random = rndv }
+        if model.useUnifiedLibrary {
+            let filter = model.sourceFilter
+            newest = model.core.libraryAlbums(sortType: "newest", filter: filter, limit: 16, offset: 0)
+            recent = model.core.libraryAlbums(sortType: "recent", filter: filter, limit: 16, offset: 0)
+            frequent = model.core.libraryAlbums(sortType: "frequent", filter: filter, limit: 16, offset: 0)
+            random = model.core.libraryAlbums(sortType: "random", filter: filter, limit: 16, offset: 0)
+        } else {
+            async let n = try? client.albumList(type: "newest", size: 16, offset: 0)
+            async let r = try? client.albumList(type: "recent", size: 16, offset: 0)
+            async let f = try? client.albumList(type: "frequent", size: 16, offset: 0)
+            async let rnd = try? client.albumList(type: "random", size: 16, offset: 0)
+            let (nv, rv, fv, rndv) = await (n, r, f, rnd)
+            if let nv { newest = nv }
+            if let rv { recent = rv }
+            if let fv { frequent = fv }
+            if let rndv { random = rndv }
+        }
         if model.discoverShown, let ss = model.soulSync {
             discoverPage = try? await ss.discovery.page(refresh: force)
         }
@@ -230,8 +238,11 @@ private struct ElsewhereBanner: View {
 
 private struct FeaturedHeroCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let album: Album
     let style: FeaturedStyle
+
+    private var isCompactWidth: Bool { sizeClass == .compact }
 
     var body: some View {
         NavigationLink(value: IOSRoute.album(album.id)) {
@@ -244,9 +255,10 @@ private struct FeaturedHeroCard: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    HStack(spacing: 16) {
+                    let coverSize: CGFloat = style == .compact ? 76 : (isCompactWidth ? 96 : 112)
+                    HStack(spacing: isCompactWidth ? 12 : 16) {
                         CoverView(coverArt: album.coverArt, size: 400, corner: 12, serverId: model.serverId(of: album.id))
-                            .frame(width: style == .compact ? 76 : 112, height: style == .compact ? 76 : 112)
+                            .frame(width: coverSize, height: coverSize)
                         heroMeta
                         Spacer(minLength: 0)
                     }
@@ -271,11 +283,11 @@ private struct FeaturedHeroCard: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            HStack(spacing: 10) {
-                AccentButton(title: "Play", icon: "play.fill") {
+            HStack(spacing: isCompactWidth ? 8 : 10) {
+                AccentButton(title: "Play", icon: "play.fill", compact: isCompactWidth) {
                     model.playAlbum(album.id)
                 }
-                OutlineButton(title: "Shuffle", icon: "shuffle") {
+                OutlineButton(title: "Shuffle", icon: "shuffle", compact: isCompactWidth) {
                     model.playAlbum(album.id, shuffle: true)
                 }
             }
@@ -542,7 +554,11 @@ struct IOSShelfAllView: View {
         .groovePageBackground()
         .navigationTitle(title)
         .task {
-            albums = (try? await client.albumList(type: type, size: 60, offset: 0)) ?? []
+            if model.useUnifiedLibrary {
+                albums = model.core.libraryAlbums(sortType: type, filter: model.sourceFilter, limit: 60, offset: 0)
+            } else {
+                albums = (try? await client.albumList(type: type, size: 60, offset: 0)) ?? []
+            }
         }
     }
 }

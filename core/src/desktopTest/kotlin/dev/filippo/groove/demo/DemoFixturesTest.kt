@@ -12,6 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import java.io.ByteArrayInputStream
+import java.io.File
+import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -80,6 +83,32 @@ class DemoFixturesTest {
             assertTrue(lyrics.lines.size >= 4)
         } finally {
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun demoCoversRenderValidPngsAndResolveLocally() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val tmpDir = File.createTempFile("groove-demo-covers-", "").apply { delete(); mkdirs() }
+        try {
+            val core = GrooveCore(MemoryStore(), SilentEngine(), "test", "Demo", scope, null, LibraryDatabase.IN_MEMORY_PATH)
+            core.downloads.enable(tmpDir.absolutePath)
+            core.enterDemoMode()
+
+            val albums = core.library.albums()
+            assertTrue(albums.all { !it.coverArt.isNullOrBlank() })
+            for (album in albums) {
+                val sid = core.serverIdOf(album.id)
+                val path = core.downloads.coverPath(album.coverArt, sid)
+                assertNotNull(path, "Expected seeded local cover for ${album.name}")
+                val img = ImageIO.read(ByteArrayInputStream(File(path).readBytes()))
+                assertNotNull(img, "Expected valid PNG for ${album.name}")
+                assertEquals(128, img.width)
+                assertEquals(128, img.height)
+            }
+        } finally {
+            scope.cancel()
+            tmpDir.deleteRecursively()
         }
     }
 }

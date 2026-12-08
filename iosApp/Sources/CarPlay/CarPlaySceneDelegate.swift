@@ -72,22 +72,23 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         let rootNodes = (try? await carLibrary.children(parent: CarNodeIdRoot.shared, page: 0, pageSize: Int32(maxTabs))) ?? []
 
         var templates: [CPTemplate] = []
-        for item in rootNodes.prefix(max(1, maxTabs - 1)) {
+        let searchButton: CPBarButton? = UIImage(systemName: "magnifyingglass").map { icon in
+            CPBarButton(image: icon) { [weak self] _ in
+                Task { @MainActor in self?.pushSearch() }
+            }
+        }
+        for item in rootNodes.prefix(max(1, maxTabs)) {
             let list = CPListTemplate(title: item.title, sections: [])
             list.tabTitle = item.title
             list.tabImage = tabIcon(for: item.id)
             list.emptyViewTitleVariants = ["Empty"]
             list.emptyViewSubtitleVariants = [model.offline ? "Download music on iPhone to listen offline." : "No items available."]
+            // CPTabBarTemplate rejects CPSearchTemplate as a tab; present search from the nav bar instead.
+            if let searchButton {
+                list.trailingNavigationBarButtons = [searchButton]
+            }
             templates.append(list)
             Task { await populate(listTemplate: list, parent: item.id, includePlayAll: false) }
-        }
-
-        if templates.count < maxTabs {
-            let search = CPSearchTemplate()
-            search.delegate = self
-            search.tabTitle = "Search"
-            search.tabImage = UIImage(systemName: "magnifyingglass")
-            templates.append(search)
         }
 
         let bar = CPTabBarTemplate(templates: templates)
@@ -95,10 +96,18 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         _ = try? await controller.setRootTemplate(bar, animated: false)
     }
 
+    private func pushSearch() {
+        guard let controller = interfaceController else { return }
+        let search = CPSearchTemplate()
+        search.delegate = self
+        controller.pushTemplate(search, animated: true, completion: nil)
+    }
+
     private func tabIcon(for nodeId: any CarNodeId) -> UIImage? {
         switch nodeId {
         case is CarNodeIdHomeTab: UIImage(systemName: "house.fill")
-        case is CarNodeIdLibraryTab: UIImage(systemName: "music.note.list")
+        case is CarNodeIdPlaylists: UIImage(systemName: "music.note.list")
+        case is CarNodeIdLibraryTab: UIImage(systemName: "square.stack.fill")
         case is CarNodeIdDownloadsTab: UIImage(systemName: "arrow.down.circle.fill")
         default: UIImage(systemName: "music.note")
         }
@@ -109,6 +118,25 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private func populate(listTemplate: CPListTemplate, parent: any CarNodeId, includePlayAll: Bool) async {
         let maxItems = max(1, CPListTemplate.maximumItemCount)
         let children = (try? await carLibrary.children(parent: parent, page: 0, pageSize: Int32(maxItems))) ?? []
+        let maxSections = max(1, CPListTemplate.maximumSectionCount)
+
+        if !includePlayAll && children.contains(where: { $0.groupTitle != nil }) {
+            var order: [String] = []
+            var grouped: [String: [CPListItem]] = [:]
+            var count = 0
+            for item in children {
+                if count >= maxItems { break }
+                let header = item.groupTitle ?? ""
+                if grouped[header] == nil { order.append(header) }
+                grouped[header, default: []].append(makeListItem(for: item))
+                count += 1
+            }
+            let sections = order.prefix(maxSections).map { header in
+                CPListSection(items: grouped[header] ?? [], header: header.isEmpty ? nil : header, sectionIndexTitle: nil)
+            }
+            listTemplate.updateSections(Array(sections))
+            return
+        }
 
         var rows: [CPListItem] = []
         if includePlayAll && !children.isEmpty {
@@ -130,7 +158,6 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         }
 
         let section = CPListSection(items: rows)
-        let maxSections = max(1, CPListTemplate.maximumSectionCount)
         listTemplate.updateSections(Array([section].prefix(maxSections)))
     }
 
@@ -144,7 +171,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         }
 
         if let coverArt = item.coverArt {
-            let sid = model.serverId(of: item.song?.id ?? item.id.encode())
+            let sid = model.serverId(of: item.song?.id ?? coverArt)
             Task { [weak self, weak row] in
                 guard let self, let row else { return }
                 if let image = await self.loadCarArtwork(coverArt: coverArt, serverId: sid) {

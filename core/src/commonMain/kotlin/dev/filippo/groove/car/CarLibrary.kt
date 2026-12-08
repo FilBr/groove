@@ -8,6 +8,8 @@ import dev.filippo.groove.subsonic.Playlist
 import dev.filippo.groove.subsonic.Song
 import dev.filippo.groove.subsonic.SubsonicClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -95,6 +97,10 @@ sealed interface CarNodeId {
         override fun encode() = "action:shuffle_all"
     }
 
+    data class PlayCollection(val target: String, val shuffle: Boolean = false) : CarNodeId {
+        override fun encode() = "play:${if (shuffle) "1" else "0"}:${encodePart(target)}"
+    }
+
     companion object {
         fun parse(raw: String): CarNodeId? {
             if (raw.isEmpty()) return null
@@ -121,6 +127,11 @@ sealed interface CarNodeId {
                     else -> null
                 }
                 "action" -> if (parts.size == 2 && parts[1] == "shuffle_all") ShuffleAll else null
+                "play" -> if (parts.size == 3 && (parts[1] == "0" || parts[1] == "1")) {
+                    decodePart(parts[2])?.let { PlayCollection(it, shuffle = parts[1] == "1") }
+                } else {
+                    null
+                }
                 "album" -> if (parts.size == 2) decodePart(parts[1])?.let(::Album) else null
                 "playlist" -> if (parts.size == 2) decodePart(parts[1])?.let(::Playlist) else null
                 "artist" -> if (parts.size == 2) decodePart(parts[1])?.let(::Artist) else null
@@ -198,6 +209,8 @@ data class CarItem(
     val style: CarDisplayStyle = CarDisplayStyle.LIST,
     val mediaType: CarMediaType = CarMediaType.FOLDER,
     val song: Song? = null,
+    val groupTitle: String? = null,
+    val itemStyle: CarDisplayStyle? = null,
 )
 
 /** Shared offline-aware browse, search, and playback model for Android Auto and CarPlay. */
@@ -223,6 +236,52 @@ class CarLibrary(private val core: GrooveCore) {
         mediaType = CarMediaType.FOLDER,
     )
 
+    /** Playable recommendations for Android Auto's Coolwalk "For you" dashboard card. */
+    suspend fun suggestedItems(limit: Int = 12): List<CarItem> {
+        if (limit <= 0) return emptyList()
+        if (isOffline) {
+            return buildList {
+                if (offlinePlayableSongs().isNotEmpty()) add(shuffleAllItem())
+                core.downloads.albums().take(limit).forEach { album ->
+                    add(
+                        albumItem(album).copy(
+                            id = CarNodeId.PlayCollection(CarNodeId.Album(album.id).encode(), shuffle = false),
+                            browsable = false,
+                            playable = true,
+                        ),
+                    )
+                }
+            }.take(limit)
+        }
+        return coroutineScope {
+            val recentDef = async { shelfChildren(CarShelf.RECENTLY_PLAYED, 0, 6) }
+            val mixesDef = async { discoverMixes().take(6) }
+            val recent = recentDef.await()
+            val mixes = mixesDef.await()
+            buildList {
+                recent.forEach { item ->
+                    add(
+                        item.copy(
+                            id = CarNodeId.PlayCollection(item.id.encode(), shuffle = false),
+                            browsable = false,
+                            playable = true,
+                        ),
+                    )
+                }
+                mixes.forEach { mix ->
+                    val item = discoverMixItem(mix)
+                    add(
+                        item.copy(
+                            id = CarNodeId.PlayCollection(item.id.encode(), shuffle = false),
+                            browsable = false,
+                            playable = true,
+                        ),
+                    )
+                }
+                add(shuffleAllItem())
+            }.take(limit)
+        }
+    }
     /** Most relevant item for head-unit auto-resume (current queue track or latest cached/downloaded track). */
     fun recentItem(): CarItem? {
         val song = core.nowPlaying.value.current
@@ -252,35 +311,73 @@ class CarLibrary(private val core: GrooveCore) {
             }
             is CarNodeId.Album -> {
                 val parentEncoded = parent.encode()
-                paginate(albumSongs(parent.id), page, pageSize).map { song ->
-                    remember(song)
-                    songItem(song, parentEncoded)
+                val songs = albumSongs(parent.id)
+                val all = buildList {
+                    if (songs.isNotEmpty()) {
+                        add(playCollectionItem(parentEncoded, "Play album", shuffle = false, subtitle = countLabel(songs.size, "song")))
+                        add(playCollectionItem(parentEncoded, "Shuffle album", shuffle = true))
+                    }
+                    songs.forEach { song ->
+                        remember(song)
+                        add(songItem(song, parentEncoded))
+                    }
                 }
+                paginate(all, page, pageSize)
             }
             is CarNodeId.Playlist -> {
                 val parentEncoded = parent.encode()
-                paginate(playlistSongs(parent.id), page, pageSize).map { song ->
-                    remember(song)
-                    songItem(song, parentEncoded)
+                val songs = playlistSongs(parent.id)
+                val all = buildList {
+                    if (songs.isNotEmpty()) {
+                        add(playCollectionItem(parentEncoded, "Play playlist", shuffle = false, subtitle = countLabel(songs.size, "song")))
+                        add(playCollectionItem(parentEncoded, "Shuffle playlist", shuffle = true))
+                    }
+                    songs.forEach { song ->
+                        remember(song)
+                        add(songItem(song, parentEncoded))
+                    }
                 }
+                paginate(all, page, pageSize)
             }
-            is CarNodeId.Artist -> paginate(artistAlbums(parent.id), page, pageSize).map(::albumItem)
+            is CarNodeId.Artist -> {
+                val parentEncoded = parent.encode()
+                val albums = artistAlbums(parent.id)
+                val all = buildList {
+                    add(playCollectionItem(parentEncoded, "Play top songs", shuffle = false))
+                    add(playCollectionItem(parentEncoded, "Shuffle artist", shuffle = true))
+                    albums.forEach { album ->
+                        add(
+                            albumItem(album).copy(
+                                subtitle = album.year?.takeIf { it > 0 }?.toString() ?: album.artist,
+                            ),
+                        )
+                    }
+                }
+                paginate(all, page, pageSize)
+            }
             is CarNodeId.DiscoverMix -> {
                 val parentEncoded = parent.encode()
-                paginate(discoverMixSongs(parent.key), page, pageSize).map { song ->
-                    remember(song)
-                    songItem(song, parentEncoded)
+                val songs = discoverMixSongs(parent.key)
+                val all = buildList {
+                    if (songs.isNotEmpty()) {
+                        add(playCollectionItem(parentEncoded, "Play mix", shuffle = false, subtitle = countLabel(songs.size, "song")))
+                    }
+                    songs.forEach { song ->
+                        remember(song)
+                        add(songItem(song, parentEncoded))
+                    }
                 }
+                paginate(all, page, pageSize)
             }
-            is CarNodeId.Song, CarNodeId.ShuffleAll -> emptyList()
+            is CarNodeId.Song, CarNodeId.ShuffleAll, is CarNodeId.PlayCollection -> emptyList()
         }
     }
 
     suspend fun item(id: CarNodeId): CarItem? = when (id) {
         CarNodeId.Root -> root()
-        CarNodeId.HomeTab -> tabItem(CarNodeId.HomeTab, "Home")
-        CarNodeId.LibraryTab -> tabItem(CarNodeId.LibraryTab, "Library")
-        CarNodeId.DownloadsTab -> tabItem(CarNodeId.DownloadsTab, "Downloads")
+        CarNodeId.HomeTab -> tabItem(CarNodeId.HomeTab, "Home", style = CarDisplayStyle.GRID)
+        CarNodeId.LibraryTab -> tabItem(CarNodeId.LibraryTab, "Library", style = CarDisplayStyle.LIST)
+        CarNodeId.DownloadsTab -> tabItem(CarNodeId.DownloadsTab, "Downloads", style = CarDisplayStyle.GRID)
         is CarNodeId.Shelf -> shelfItem(id.kind)
         CarNodeId.Playlists -> folderItem(CarNodeId.Playlists, "Playlists", style = CarDisplayStyle.LIST)
         CarNodeId.Albums -> folderItem(CarNodeId.Albums, "Albums", style = CarDisplayStyle.GRID)
@@ -304,6 +401,11 @@ class CarLibrary(private val core: GrooveCore) {
             CarDisplayStyle.LIST,
         )
         CarNodeId.ShuffleAll -> shuffleAllItem()
+        is CarNodeId.PlayCollection -> playCollectionItem(
+            id.target,
+            if (id.shuffle) "Shuffle" else "Play all",
+            shuffle = id.shuffle,
+        )
         is CarNodeId.Album -> resolveAlbum(id.id)?.let(::albumItem)
         is CarNodeId.Playlist -> resolvePlaylist(id.id)?.let(::playlistItem)
         is CarNodeId.Artist -> resolveArtist(id.id)?.let(::artistItem)
@@ -346,28 +448,30 @@ class CarLibrary(private val core: GrooveCore) {
 
     suspend fun play(id: CarNodeId): Boolean = when (id) {
         CarNodeId.ShuffleAll -> playShuffleAll()
-        is CarNodeId.Album -> {
-            val songs = albumSongs(id.id)
-            if (songs.isEmpty()) false else { core.playSongs(songs, 0, shuffle = false); true }
-        }
-        is CarNodeId.Playlist -> {
-            val songs = playlistSongs(id.id)
-            if (songs.isEmpty()) false else { core.playSongs(songs, 0, shuffle = false); true }
-        }
-        is CarNodeId.Artist -> {
-            val songs = artistSongs(id.id)
-            if (songs.isEmpty()) false else { core.playSongs(songs, 0, shuffle = false); true }
-        }
-        is CarNodeId.DiscoverMix -> {
-            val songs = discoverMixSongs(id.key)
-            if (songs.isEmpty()) false else { core.playSongs(songs, 0, shuffle = false); true }
-        }
+        is CarNodeId.PlayCollection -> playCollection(id.target, id.shuffle)
+        is CarNodeId.Album -> playCollection(id.encode(), shuffle = false)
+        is CarNodeId.Playlist -> playCollection(id.encode(), shuffle = false)
+        is CarNodeId.Artist -> playCollection(id.encode(), shuffle = false)
+        is CarNodeId.DiscoverMix -> playCollection(id.encode(), shuffle = false)
         CarNodeId.CachedSongs -> {
             val songs = core.downloads.cachedSongs()
             if (songs.isEmpty()) false else { core.playSongs(songs, 0, shuffle = false); true }
         }
         is CarNodeId.Song -> playSong(id)
         else -> false
+    }
+
+    private suspend fun playCollection(targetEncoded: String, shuffle: Boolean): Boolean {
+        val songs = when (val target = CarNodeId.parse(targetEncoded)) {
+            is CarNodeId.Album -> albumSongs(target.id)
+            is CarNodeId.Playlist -> playlistSongs(target.id)
+            is CarNodeId.Artist -> artistSongs(target.id)
+            is CarNodeId.DiscoverMix -> discoverMixSongs(target.key)
+            else -> emptyList()
+        }
+        if (songs.isEmpty()) return false
+        core.playSongs(songs, 0, shuffle = shuffle)
+        return true
     }
 
     suspend fun toggleStarCurrent(): Boolean {
@@ -381,59 +485,96 @@ class CarLibrary(private val core: GrooveCore) {
 
     private fun rootChildren(): List<CarItem> = if (isOffline) {
         listOf(
-            tabItem(CarNodeId.DownloadsTab, "Downloads"),
-            tabItem(CarNodeId.LibraryTab, "Library"),
+            tabItem(CarNodeId.DownloadsTab, "Downloads", style = CarDisplayStyle.GRID),
+            tabItem(CarNodeId.LibraryTab, "Library", style = CarDisplayStyle.LIST),
         )
     } else {
         listOf(
-            tabItem(CarNodeId.HomeTab, "Home"),
-            tabItem(CarNodeId.LibraryTab, "Library"),
-            tabItem(CarNodeId.DownloadsTab, "Downloads"),
+            tabItem(CarNodeId.HomeTab, "Home", style = CarDisplayStyle.GRID),
+            tabItem(CarNodeId.Playlists, "Playlists", style = CarDisplayStyle.LIST),
+            tabItem(CarNodeId.LibraryTab, "Library", style = CarDisplayStyle.LIST),
+            tabItem(CarNodeId.DownloadsTab, "Downloads", style = CarDisplayStyle.GRID),
         )
     }
 
     private suspend fun homeChildren(): List<CarItem> {
         if (isOffline) {
             return buildList {
-                if (offlinePlayableSongs().isNotEmpty()) add(shuffleAllItem())
+                if (offlinePlayableSongs().isNotEmpty()) {
+                    add(shuffleAllItem().copy(groupTitle = "Quick play", itemStyle = CarDisplayStyle.LIST))
+                }
                 addAll(downloadsChildren())
             }
         }
-        return buildList {
-            add(shuffleAllItem())
-            add(shelfItem(CarShelf.RECENTLY_PLAYED))
-            add(shelfItem(CarShelf.RECENTLY_ADDED))
-            add(shelfItem(CarShelf.MOST_PLAYED))
-            if (discoverMixes().isNotEmpty()) add(shelfItem(CarShelf.DISCOVER_MIXES))
+        return coroutineScope {
+            val recentDef = async { shelfChildren(CarShelf.RECENTLY_PLAYED, 0, HOME_SHELF_LIMIT) }
+            val newestDef = async { shelfChildren(CarShelf.RECENTLY_ADDED, 0, HOME_SHELF_LIMIT) }
+            val frequentDef = async { shelfChildren(CarShelf.MOST_PLAYED, 0, HOME_SHELF_LIMIT) }
+            val mixesDef = async { discoverMixes().take(HOME_SHELF_LIMIT) }
+
+            val recent = recentDef.await()
+            val newest = newestDef.await()
+            val frequent = frequentDef.await()
+            val mixes = mixesDef.await()
+
+            buildList {
+                if (recent.isNotEmpty()) {
+                    recent.forEach { add(it.copy(groupTitle = "Recently played", itemStyle = CarDisplayStyle.GRID)) }
+                }
+                if (newest.isNotEmpty()) {
+                    newest.forEach { add(it.copy(groupTitle = "Recently added", itemStyle = CarDisplayStyle.GRID)) }
+                }
+                if (mixes.isNotEmpty()) {
+                    mixes.forEach { add(discoverMixItem(it).copy(groupTitle = "Daily mixes", itemStyle = CarDisplayStyle.GRID)) }
+                }
+                if (frequent.isNotEmpty()) {
+                    frequent.forEach { add(it.copy(groupTitle = "Most played", itemStyle = CarDisplayStyle.GRID)) }
+                }
+                add(shuffleAllItem().copy(groupTitle = "Quick play", itemStyle = CarDisplayStyle.LIST))
+            }
         }
     }
 
     private fun libraryChildren(): List<CarItem> = listOf(
-        folderItem(CarNodeId.Playlists, "Playlists", style = CarDisplayStyle.LIST),
         folderItem(CarNodeId.Albums, "Albums", style = CarDisplayStyle.GRID),
         folderItem(CarNodeId.Artists, "Artists", style = CarDisplayStyle.LIST),
+        folderItem(CarNodeId.Playlists, "Playlists", style = CarDisplayStyle.LIST),
+        shuffleAllItem(),
     )
 
-    private fun downloadsChildren(): List<CarItem> = listOf(
-        folderItem(
-            CarNodeId.DownloadedAlbums,
-            "Downloaded albums",
-            countLabel(core.downloads.albums().size, "album"),
-            CarDisplayStyle.GRID,
-        ),
-        folderItem(
-            CarNodeId.DownloadedPlaylists,
-            "Downloaded playlists",
-            countLabel(core.downloads.playlists().size, "playlist"),
-            CarDisplayStyle.LIST,
-        ),
-        folderItem(
-            CarNodeId.CachedSongs,
-            "Recently cached",
-            countLabel(core.downloads.cachedSongs().size, "song"),
-            CarDisplayStyle.LIST,
-        ),
-    )
+    private fun downloadsChildren(): List<CarItem> {
+        val albums = core.downloads.albums()
+        val playlists = core.downloads.playlists()
+        val cached = core.downloads.cachedSongs()
+        return buildList {
+            if (albums.isNotEmpty()) {
+                albums.forEach { add(albumItem(it).copy(groupTitle = "Downloaded albums", itemStyle = CarDisplayStyle.GRID)) }
+            }
+            if (playlists.isNotEmpty()) {
+                playlists.forEach { add(playlistItem(it).copy(groupTitle = "Downloaded playlists", itemStyle = CarDisplayStyle.LIST)) }
+            }
+            if (cached.isNotEmpty()) {
+                add(
+                    folderItem(
+                        CarNodeId.CachedSongs,
+                        "Recently cached",
+                        countLabel(cached.size, "song"),
+                        CarDisplayStyle.LIST,
+                    ).copy(groupTitle = "Cached", itemStyle = CarDisplayStyle.LIST),
+                )
+            }
+            if (isEmpty()) {
+                add(
+                    folderItem(
+                        CarNodeId.DownloadedAlbums,
+                        "Downloaded albums",
+                        "0 albums",
+                        CarDisplayStyle.GRID,
+                    ),
+                )
+            }
+        }
+    }
 
     private suspend fun shelfChildren(kind: CarShelf, page: Int, pageSize: Int): List<CarItem> {
         if (kind == CarShelf.DISCOVER_MIXES) {
@@ -446,6 +587,10 @@ class CarLibrary(private val core: GrooveCore) {
             CarShelf.MOST_PLAYED -> "frequent"
             CarShelf.DISCOVER_MIXES -> return emptyList()
         }
+        if (!isOffline && core.useUnifiedLibrary()) {
+            val unified = core.libraryAlbums(type, core.sourceFilter.value, limit = pageSize, offset = page * pageSize)
+            if (unified.isNotEmpty()) return unified.map(::albumItem)
+        }
         val client = onlineClient()
         if (client != null) {
             val remote = safeCall { client.albumList(type, size = pageSize, offset = page * pageSize) }
@@ -455,6 +600,10 @@ class CarLibrary(private val core: GrooveCore) {
     }
 
     private suspend fun playlistsChildren(page: Int, pageSize: Int): List<CarItem> {
+        if (!isOffline && core.useUnifiedLibrary()) {
+            val unified = core.libraryPlaylists(core.sourceFilter.value)
+            if (unified.isNotEmpty()) return paginate(unified, page, pageSize).map(::playlistItem)
+        }
         val client = onlineClient()
         val list = if (client != null) {
             safeCall { client.playlists() } ?: core.downloads.playlists()
@@ -465,22 +614,44 @@ class CarLibrary(private val core: GrooveCore) {
     }
 
     private suspend fun albumsChildren(page: Int, pageSize: Int): List<CarItem> {
+        if (!isOffline && core.useUnifiedLibrary()) {
+            val unified = core.libraryAlbums("alphabeticalByName", core.sourceFilter.value, limit = pageSize, offset = page * pageSize)
+            if (unified.isNotEmpty()) return unified.map(::albumItem)
+        }
         val client = onlineClient()
         if (client != null) {
-            val remote = safeCall { client.albumList("alphabeticalByName", size = pageSize, offset = page * pageSize) }
-            if (remote != null) return remote.map(::albumItem)
+            // Subsonic caps albumList size at 500 per call; loop chunks so Android Auto's A-Z jump bar sees the whole library.
+            val all = mutableListOf<Album>()
+            var offset = page * pageSize
+            while (all.size < pageSize) {
+                val chunkSize = minOf(SUBSONIC_ALBUM_CHUNK, pageSize - all.size)
+                val chunk = safeCall { client.albumList("alphabeticalByName", size = chunkSize, offset = offset) }
+                    ?: if (all.isEmpty()) return paginate(core.downloads.albums(), page, pageSize).map(::albumItem) else break
+                if (chunk.isEmpty()) break
+                all += chunk
+                if (chunk.size < chunkSize) break
+                offset += chunk.size
+            }
+            return all.map(::albumItem)
         }
         return paginate(core.downloads.albums(), page, pageSize).map(::albumItem)
     }
 
     private suspend fun artistsChildren(page: Int, pageSize: Int): List<CarItem> {
-        val client = onlineClient()
-        val list = if (client != null) {
-            safeCall { client.artists() } ?: core.downloads.artists()
+        val list = if (!isOffline && core.useUnifiedLibrary()) {
+            core.libraryArtists(core.sourceFilter.value)
+                .map { Artist(id = it.id, name = it.name, albumCount = it.albumCount, coverArt = it.coverArt) }
+                .ifEmpty { core.downloads.artists() }
         } else {
-            core.downloads.artists()
+            val client = onlineClient()
+            if (client != null) {
+                safeCall { client.artists() } ?: core.downloads.artists()
+            } else {
+                core.downloads.artists()
+            }
         }
-        return paginate(list, page, pageSize).map(::artistItem)
+        val sorted = list.sortedBy { it.name.trim().lowercase() }
+        return paginate(sorted, page, pageSize).map(::artistItem)
     }
 
     private suspend fun albumSongs(id: String): List<Song> {
@@ -651,14 +822,14 @@ class CarLibrary(private val core: GrooveCore) {
         seenSongs[song.id] = song
     }
 
-    private fun tabItem(id: CarNodeId, title: String) = CarItem(
+    private fun tabItem(id: CarNodeId, title: String, style: CarDisplayStyle = CarDisplayStyle.LIST) = CarItem(
         id = id,
         title = title,
         subtitle = null,
         coverArt = null,
         browsable = true,
         playable = false,
-        style = CarDisplayStyle.LIST,
+        style = style,
         mediaType = CarMediaType.FOLDER,
     )
 
@@ -699,13 +870,26 @@ class CarLibrary(private val core: GrooveCore) {
         mediaType = CarMediaType.MUSIC,
     )
 
+    private fun playCollectionItem(targetEncoded: String, title: String, shuffle: Boolean, subtitle: String? = null) = CarItem(
+        id = CarNodeId.PlayCollection(targetEncoded, shuffle),
+        title = title,
+        subtitle = subtitle,
+        coverArt = null,
+        browsable = false,
+        playable = true,
+        style = CarDisplayStyle.LIST,
+        mediaType = CarMediaType.MUSIC,
+        itemStyle = CarDisplayStyle.LIST,
+    )
+
+    // Keep containers browse-only so tapping an artist/album/playlist in Android Auto opens it instead of auto-playing.
     private fun albumItem(album: Album) = CarItem(
         id = CarNodeId.Album(album.id),
         title = album.name,
         subtitle = album.artist,
         coverArt = album.coverArt,
         browsable = true,
-        playable = true,
+        playable = false,
         style = CarDisplayStyle.LIST,
         mediaType = CarMediaType.ALBUM,
     )
@@ -716,7 +900,7 @@ class CarLibrary(private val core: GrooveCore) {
         subtitle = if (playlist.songCount > 0) countLabel(playlist.songCount, "song") else null,
         coverArt = playlist.coverArt,
         browsable = true,
-        playable = true,
+        playable = false,
         style = CarDisplayStyle.LIST,
         mediaType = CarMediaType.PLAYLIST,
     )
@@ -727,21 +911,24 @@ class CarLibrary(private val core: GrooveCore) {
         subtitle = if (artist.albumCount > 0) countLabel(artist.albumCount, "album") else null,
         coverArt = artist.coverArt,
         browsable = true,
-        playable = true,
-        style = CarDisplayStyle.GRID,
+        playable = false,
+        style = CarDisplayStyle.LIST,
         mediaType = CarMediaType.ARTIST,
     )
 
     private fun discoverMixItem(mix: DiscoverMix): CarItem {
-        val discovery = core.soulSync.value?.discovery
-        val coverArt = mix.covers.firstOrNull()?.let { discovery?.coverArtOf(it) }
+        val coverArt = when {
+            mix.generated -> "car-icon:flow"
+            mix.covers.isNotEmpty() -> "car-mix:${mix.key}"
+            else -> "car-icon:flow"
+        }
         return CarItem(
             id = CarNodeId.DiscoverMix(mix.key),
             title = mix.name,
             subtitle = mix.blurb.ifBlank { null },
             coverArt = coverArt,
             browsable = true,
-            playable = true,
+            playable = false,
             style = CarDisplayStyle.LIST,
             mediaType = CarMediaType.PLAYLIST,
         )
@@ -800,5 +987,10 @@ class CarLibrary(private val core: GrooveCore) {
             artists.forEach { add(it to score(it, 3)) }
         }
         return combined.sortedBy { it.second }.map { it.first }.take(limit)
+    }
+
+    companion object {
+        private const val HOME_SHELF_LIMIT = 8
+        private const val SUBSONIC_ALBUM_CHUNK = 500
     }
 }

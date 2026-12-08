@@ -15,13 +15,14 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [x] Wayland/X11 system tray (`org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`) and close-to-tray
 - [x] Linux `libmpv` library search paths, ProGuard rules, `.desktop`/AppStream/Flatpak manifest, `.github/workflows/linux.yml` (`.deb` + AppImage), Linux audio-only `libmpv.so.2` build job, and `"linux"` parity in `settings-spec.json`
 - [x] Live Ubuntu 24.04 Docker D-Bus verification: `desktop-file-validate`, `appstreamcli --pedantic`, `libmpv.so.2`, and live `MprisService` passed; fixed `dbus-java` non-generic `Tuple` marshaling in `LinuxTray` and `LinuxKeyring` with `DbusMarshalingTest`, and fixed 4 `actionlint` shellcheck warnings in `libmpv.yml`
-- [ ] **Check (Linux):** live desktop session tray/keyring and Ubuntu CI `.deb`/AppImage/Flatpak artifacts
+- [x] Live Ubuntu 24.04 Docker `.deb` + ProGuard + D-Bus verification: fixed two release-only ProGuard keep gaps (`org.newsclub.**` for `junixsocket` D-Bus and `androidx.sqlite.**` for bundled SQLite JNI on Linux & Windows), built and `dpkg -i`-installed `groove_0.3.0_arm64.deb`, and verified `GrooveCore` SQLite, `LinuxTray` (`StatusNotifierItem` + `dbusmenu` 8-item layout), and `MprisService` live over session D-Bus against `/opt/groove` release JARs
+- [ ] **Check (Linux):** visual desktop session (GNOME/KDE) tray + login keyring and GitHub Actions `linux.yml` x86_64 `.deb`/AppImage artifacts
 
 #### Android Auto & shared Car browse tree (`feat/android-auto`)
 - [x] Shared offline-aware `CarLibrary` + typed `CarNodeId` in `core` (for both Android Auto and CarPlay)
 - [x] Credential-free `CoverContentProvider` (`content://dev.filippo.groove.covers/<id>`) with multi-server canonical cover routing
 - [x] `PlaybackService` upgraded to `MediaLibraryService` + `CarBrowser` (browse tree, Google Assistant voice search/play, `isRecent` auto-resume, Repeat/Shuffle/Star actions) and `automotive_app_desc.xml`
-- [ ] **Check (Android Auto):** browse tree, artwork loading, voice commands, and Now Playing actions on DHU or a car head unit
+- [x] **Check (Android Auto):** verified live on OnePlus 13 + DHU 2.1 — revamped 4-tab visual navigation (inline Home album grids, 1-tap Playlists, Library, Downloads, custom vector icons), fixed A–Z Artists/Albums cutoff (`MAX_PAGE_SIZE = 5000` + chunked pagination), browse-first Artist/Album/Playlist navigation with top Play/Shuffle rows, fixed Artist page scroll-jump, and optional 2-line synced Now Playing lyrics toggle (off by default; omitted in `-PplayStore=true` builds)
 
 #### Multi-server unified library (`feat/multi-server-core` + provider branches)
 - [x] Provider abstraction (`MusicProvider`, `ProviderCapabilities`, `CanonicalId`, `ServerConfig`/`ServerAuth`, `ServerManager` with legacy migration) + `OpenSubsonicProvider`

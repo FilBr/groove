@@ -275,19 +275,17 @@ class CarLibraryTest {
                 val car = core.carLibrary
 
                 val rootTabs = car.children(CarNodeId.Root)
-                assertEquals(listOf(CarNodeId.HomeTab, CarNodeId.LibraryTab, CarNodeId.DownloadsTab), rootTabs.map { it.id })
+                assertEquals(
+                    listOf(CarNodeId.HomeTab, CarNodeId.Playlists, CarNodeId.LibraryTab, CarNodeId.DownloadsTab),
+                    rootTabs.map { it.id },
+                )
                 assertTrue(rootTabs.all { it.browsable && !it.playable })
 
                 val home = car.children(CarNodeId.HomeTab)
-                assertEquals(
-                    listOf(
-                        CarNodeId.ShuffleAll,
-                        CarNodeId.Shelf(CarShelf.RECENTLY_PLAYED),
-                        CarNodeId.Shelf(CarShelf.RECENTLY_ADDED),
-                        CarNodeId.Shelf(CarShelf.MOST_PLAYED),
-                    ),
-                    home.map { it.id },
-                )
+                assertTrue(home.any { it.groupTitle == "Recently played" && it.id == CarNodeId.Album("al-1") })
+                assertTrue(home.any { it.groupTitle == "Recently added" && it.id == CarNodeId.Album("al-2") })
+                assertTrue(home.any { it.groupTitle == "Most played" && it.id == CarNodeId.Album("al-1") })
+                assertTrue(home.any { it.groupTitle == "Quick play" && it.id == CarNodeId.ShuffleAll })
 
                 val recent = car.children(CarNodeId.Shelf(CarShelf.RECENTLY_PLAYED))
                 assertEquals(listOf(CarNodeId.Album("al-1")), recent.map { it.id })
@@ -300,33 +298,42 @@ class CarLibraryTest {
                 assertEquals(listOf(CarNodeId.Album("al-1"), CarNodeId.Album("al-2")), frequent.map { it.id })
 
                 val library = car.children(CarNodeId.LibraryTab)
-                assertEquals(listOf(CarNodeId.Playlists, CarNodeId.Albums, CarNodeId.Artists), library.map { it.id })
+                assertEquals(
+                    listOf(CarNodeId.Albums, CarNodeId.Artists, CarNodeId.Playlists, CarNodeId.ShuffleAll),
+                    library.map { it.id },
+                )
 
                 val playlists = car.children(CarNodeId.Playlists)
                 assertEquals(listOf(CarNodeId.Playlist("pl-1")), playlists.map { it.id })
                 assertEquals("Road Trip", playlists.first().title)
+                assertTrue(playlists.first().browsable && !playlists.first().playable)
 
-                val playlistTracks = car.children(CarNodeId.Playlist("pl-1"))
-                assertEquals(listOf("s-2", "s-3"), playlistTracks.map { (it.id as CarNodeId.Song).id })
-                assertTrue(playlistTracks.all { (it.id as CarNodeId.Song).parentId == CarNodeId.Playlist("pl-1").encode() })
+                val playlistChildren = car.children(CarNodeId.Playlist("pl-1"))
+                val playlistTracks = playlistChildren.mapNotNull { it.id as? CarNodeId.Song }
+                assertEquals(listOf("s-2", "s-3"), playlistTracks.map { it.id })
+                assertTrue(playlistTracks.all { it.parentId == CarNodeId.Playlist("pl-1").encode() })
+                assertTrue(playlistChildren.first().id is CarNodeId.PlayCollection)
 
                 val albums = car.children(CarNodeId.Albums)
                 assertEquals(listOf(CarNodeId.Album("al-1"), CarNodeId.Album("al-2")), albums.map { it.id })
+                assertTrue(albums.all { it.browsable && !it.playable })
 
-                val albumTracks = car.children(CarNodeId.Album("al-1"))
-                assertEquals(listOf("s-1", "s-2"), albumTracks.map { (it.id as CarNodeId.Song).id })
+                val albumChildren = car.children(CarNodeId.Album("al-1"))
+                val albumTracks = albumChildren.mapNotNull { it.id as? CarNodeId.Song }
+                assertEquals(listOf("s-1", "s-2"), albumTracks.map { it.id })
+                assertTrue(albumChildren.first().id is CarNodeId.PlayCollection)
 
                 val artists = car.children(CarNodeId.Artists)
                 assertEquals(listOf(CarNodeId.Artist("ar-1")), artists.map { it.id })
+                assertTrue(artists.all { it.browsable && !it.playable })
 
-                val artistAlbums = car.children(CarNodeId.Artist("ar-1"))
-                assertEquals(listOf(CarNodeId.Album("al-1"), CarNodeId.Album("al-2")), artistAlbums.map { it.id })
+                val artistChildren = car.children(CarNodeId.Artist("ar-1"))
+                val artistAlbums = artistChildren.mapNotNull { it.id as? CarNodeId.Album }
+                assertEquals(listOf(CarNodeId.Album("al-1"), CarNodeId.Album("al-2")), artistAlbums)
+                assertTrue(artistChildren.first().id is CarNodeId.PlayCollection)
 
                 val downloads = car.children(CarNodeId.DownloadsTab)
-                assertEquals(
-                    listOf(CarNodeId.DownloadedAlbums, CarNodeId.DownloadedPlaylists, CarNodeId.CachedSongs),
-                    downloads.map { it.id },
-                )
+                assertEquals(listOf(CarNodeId.DownloadedAlbums), downloads.map { it.id })
             }
         } finally {
             server.stop()
@@ -374,11 +381,11 @@ class CarLibraryTest {
                 val libArtists = car.children(CarNodeId.Artists)
                 assertEquals(listOf(CarNodeId.Artist("ar-1")), libArtists.map { it.id })
 
-                val tracks = car.children(CarNodeId.Album("al-1"))
-                assertEquals(listOf("s-1", "s-2"), tracks.map { (it.id as CarNodeId.Song).id })
+                val tracks = car.children(CarNodeId.Album("al-1")).mapNotNull { it.id as? CarNodeId.Song }
+                assertEquals(listOf("s-1", "s-2"), tracks.map { it.id })
 
-                val plTracks = car.children(CarNodeId.Playlist("pl-1"))
-                assertEquals(listOf("s-2", "s-3"), plTracks.map { (it.id as CarNodeId.Song).id })
+                val plTracks = car.children(CarNodeId.Playlist("pl-1")).mapNotNull { it.id as? CarNodeId.Song }
+                assertEquals(listOf("s-2", "s-3"), plTracks.map { it.id })
 
                 assertTrue(server.requests.isEmpty(), "Expected zero network calls offline, got: ${server.requests}")
             }

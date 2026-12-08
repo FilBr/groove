@@ -1,5 +1,7 @@
 package dev.filippo.groove.android
 
+import android.content.ContentResolver
+import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -35,6 +37,8 @@ class CarBrowser(
     private val scope: CoroutineScope,
     private val buttons: () -> List<CommandButton>,
     private val onStarToggled: () -> Unit,
+    private val onToggleLyrics: () -> Unit,
+    private val packageName: String = "dev.filippo.groove",
     private val coverAuthority: String = CarCoverUri.AUTHORITY,
 ) : MediaLibrarySession.Callback {
 
@@ -49,6 +53,8 @@ class CarBrowser(
             .add(SHUFFLE)
             .add(REPEAT)
             .add(STAR)
+            .add(RADIO)
+            .apply { if (BuildConfig.CAR_LYRICS_ENABLED) add(LYRICS) }
             .build()
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
             .setAvailableSessionCommands(commands)
@@ -75,6 +81,19 @@ class CarBrowser(
             onStarToggled()
             if (ok) SessionResult(SessionResult.RESULT_SUCCESS) else SessionResult(SessionError.ERROR_IO)
         }
+        LYRICS.customAction -> {
+            onToggleLyrics()
+            Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+        RADIO.customAction -> {
+            val current = core.nowPlaying.value.current
+            if (current != null) {
+                core.startSongRadio(current)
+                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            } else {
+                Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
+            }
+        }
         else -> super.onCustomCommand(session, controller, customCommand, args)
     }
 
@@ -92,6 +111,10 @@ class CarBrowser(
         if (params?.isRecent == true) {
             val recentParams = LibraryParams.Builder().setRecent(true).setExtras(extras).build()
             return Futures.immediateFuture(LibraryResult.ofItem(recentRootItem(), recentParams))
+        }
+        if (params?.isSuggested == true) {
+            val suggestedParams = LibraryParams.Builder().setSuggested(true).setExtras(extras).build()
+            return Futures.immediateFuture(LibraryResult.ofItem(suggestedRootItem(), suggestedParams))
         }
         val rootParams = LibraryParams.Builder()
             .setOffline(core.offline.value)
@@ -112,6 +135,10 @@ class CarBrowser(
             val recent = listOfNotNull(core.carLibrary.recentItem()?.toMediaItem())
             return@future LibraryResult.ofItemList(ImmutableList.copyOf(recent), params)
         }
+        if (parentId == SUGGESTED_ROOT_ID) {
+            val items = core.carLibrary.suggestedItems(limit = pageSize.coerceIn(1, 24)).map { it.toMediaItem() }
+            return@future LibraryResult.ofItemList(ImmutableList.copyOf(items), params)
+        }
         val node = CarNodeId.parse(parentId)
             ?: return@future LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
         val safePage = page.coerceAtLeast(0)
@@ -126,6 +153,7 @@ class CarBrowser(
         mediaId: String,
     ): ListenableFuture<LibraryResult<MediaItem>> = future {
         if (mediaId == RECENT_ROOT_ID) return@future LibraryResult.ofItem(recentRootItem(), null)
+        if (mediaId == SUGGESTED_ROOT_ID) return@future LibraryResult.ofItem(suggestedRootItem(), null)
         val node = CarNodeId.parse(mediaId) ?: CarNodeId.Song(mediaId)
         val item = core.carLibrary.item(node)
             ?: return@future LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
@@ -254,6 +282,18 @@ class CarBrowser(
         )
         .build()
 
+    private fun suggestedRootItem(): MediaItem = MediaItem.Builder()
+        .setMediaId(SUGGESTED_ROOT_ID)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle("For you")
+                .setIsBrowsable(true)
+                .setIsPlayable(false)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+                .build(),
+        )
+        .build()
+
     private fun CarItem.toMediaItem(): MediaItem {
         val styleValue = if (style == CarDisplayStyle.GRID) {
             MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
@@ -265,7 +305,10 @@ class CarBrowser(
                 putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, styleValue)
                 putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM)
             }
+            groupTitle?.let { putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, it) }
         }
+        val artworkUri = CarCoverUri.uri(coverArt, coverAuthority)
+            ?: if (id == CarNodeId.ShuffleAll) CarCoverUri.uri("car-icon:shuffle", coverAuthority) else iconUriFor(id)
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
             .setSubtitle(subtitle)
@@ -274,7 +317,7 @@ class CarBrowser(
             .setMediaType(mediaTypeInt())
             .setExtras(extras)
             .apply {
-                CarCoverUri.uri(coverArt, coverAuthority)?.let { setArtworkUri(it) }
+                artworkUri?.let { setArtworkUri(it) }
                 song?.let { s ->
                     setArtist(s.artist)
                     setAlbumTitle(s.album)
@@ -285,6 +328,26 @@ class CarBrowser(
         return MediaItem.Builder()
             .setMediaId(id.encode())
             .setMediaMetadata(metadata)
+            .build()
+    }
+
+    private fun iconUriFor(node: CarNodeId): Uri? {
+        val name = when (node) {
+            CarNodeId.HomeTab -> "ic_car_home"
+            CarNodeId.Playlists, CarNodeId.DownloadedPlaylists -> "ic_car_playlists"
+            CarNodeId.LibraryTab -> "ic_car_library"
+            CarNodeId.DownloadsTab, CarNodeId.CachedSongs -> "ic_car_downloads"
+            CarNodeId.Albums, CarNodeId.DownloadedAlbums -> "ic_car_albums"
+            CarNodeId.Artists -> "ic_car_artists"
+            CarNodeId.ShuffleAll -> "ic_car_shuffle"
+            is CarNodeId.PlayCollection -> if (node.shuffle) "ic_car_shuffle" else "ic_car_play"
+            else -> return null
+        }
+        return Uri.Builder()
+            .scheme(ContentResolver.SCHEME_ANDROID_RESOURCE)
+            .authority(packageName)
+            .appendPath("drawable")
+            .appendPath(name)
             .build()
     }
 
@@ -340,9 +403,13 @@ class CarBrowser(
         val SHUFFLE = SessionCommand("groove.shuffle", Bundle.EMPTY)
         val REPEAT = SessionCommand("groove.repeat", Bundle.EMPTY)
         val STAR = SessionCommand("groove.star", Bundle.EMPTY)
+        val LYRICS = SessionCommand("groove.lyrics", Bundle.EMPTY)
+        val RADIO = SessionCommand("groove.radio", Bundle.EMPTY)
         const val RECENT_ROOT_ID = "recent"
+        const val SUGGESTED_ROOT_ID = "suggested"
         private const val EXTRA_CONTENT_STYLE_SUPPORTED = "android.media.browse.CONTENT_STYLE_SUPPORTED"
-        private const val MAX_PAGE_SIZE = 100
+        // Allow Android Auto's A-Z jump bar to see the entire artist and album list in one page-0 call.
+        private const val MAX_PAGE_SIZE = 5_000
         private const val MAX_SEARCH_RESULTS = 50
         private const val MAX_SEARCH_CACHE = 10
     }

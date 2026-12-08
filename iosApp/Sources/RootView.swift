@@ -804,7 +804,9 @@ private struct GroovePageBackground: ViewModifier {
         if hasRootAmbient {
             content.containerBackground(.clear, for: .navigation)
         } else {
-            content.background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
         }
     }
 }

@@ -93,22 +93,26 @@ public struct AccentButton: View {
     public let title: String
     public let icon: String
     public var palette: Palette?
+    public var compact: Bool = false
     public let action: () -> Void
 
-    public init(title: String, icon: String, palette: Palette? = nil, action: @escaping () -> Void) {
+    public init(title: String, icon: String, palette: Palette? = nil, compact: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.palette = palette
+        self.compact = compact
         self.action = action
     }
 
     public var body: some View {
         Button(action: action) {
             Label(title.uppercased(), systemImage: icon)
-                .font(.kicker(11))
-                .tracking(1.2)
-                .padding(.horizontal, 20)
-                .frame(height: 38)
+                .font(.kicker(compact ? 10.5 : 11))
+                .tracking(compact ? 0.8 : 1.2)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, compact ? 13 : 20)
+                .frame(height: compact ? 34 : 38)
                 .foregroundStyle(.black)
                 .background(Capsule().fill(.white))
                 .contentShape(Capsule())
@@ -121,21 +125,25 @@ public struct AccentButton: View {
 public struct OutlineButton: View {
     public let title: String
     public let icon: String
+    public var compact: Bool = false
     public let action: () -> Void
 
-    public init(title: String, icon: String, action: @escaping () -> Void) {
+    public init(title: String, icon: String, compact: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
+        self.compact = compact
         self.action = action
     }
 
     public var body: some View {
         Button(action: action) {
             Label(title.uppercased(), systemImage: icon)
-                .font(.kicker(11))
-                .tracking(1.2)
-                .padding(.horizontal, 20)
-                .frame(height: 38)
+                .font(.kicker(compact ? 10.5 : 11))
+                .tracking(compact ? 0.8 : 1.2)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, compact ? 13 : 20)
+                .frame(height: compact ? 34 : 38)
                 .foregroundStyle(.white)
                 .background(Capsule().fill(.white.opacity(0.1)))
                 .overlay(Capsule().strokeBorder(.white.opacity(0.2)))

@@ -83,6 +83,8 @@ fun main(args: Array<String>) {
         libraryDbPath = if (demo) dev.filippo.groove.library.LibraryDatabase.IN_MEMORY_PATH else paths.libraryDbFile.apply { parentFile?.mkdirs() }.path,
     )
     if (demo) {
+        val demoDir = java.io.File(System.getProperty("java.io.tmpdir"), "groove-demo-downloads").apply { mkdirs() }
+        core.downloads.enable(demoDir.path)
         core.enterDemoMode()
     } else {
         core.downloads.enable(paths.downloadsDir.path)

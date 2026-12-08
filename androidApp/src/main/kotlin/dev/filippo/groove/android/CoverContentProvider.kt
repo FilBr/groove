@@ -3,11 +3,22 @@ package dev.filippo.groove.android
 import android.content.ContentProvider
 import android.content.ContentResolver
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Shader
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import androidx.core.content.ContextCompat
+import dev.filippo.groove.GrooveCore
 import dev.filippo.groove.ui.loadSessionCover
+import dev.filippo.groove.ui.loadSessionUrlBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -55,9 +66,9 @@ class CoverContentProvider : ContentProvider() {
         val ctx = context?.applicationContext ?: throw FileNotFoundException("Application context unavailable")
         val authority = "${ctx.packageName}.covers"
         val coverId = CarCoverUri.parseCoverId(uri, authority) ?: throw FileNotFoundException("Invalid cover URI")
-        val core = (ctx as? GrooveApplication)?.app?.core ?: throw FileNotFoundException("Groove not initialized")
+        val core = (ctx as? GrooveApplication)?.coreOrNull()
 
-        core.downloads.coverPath(coverId)?.let { path ->
+        core?.downloads?.coverPath(coverId)?.let { path ->
             val downloaded = File(path)
             if (downloaded.isFile && downloaded.length() > 0) {
                 return ParcelFileDescriptor.open(downloaded, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -71,8 +82,21 @@ class CoverContentProvider : ContentProvider() {
             return ParcelFileDescriptor.open(cached, ParcelFileDescriptor.MODE_READ_ONLY)
         }
 
-        val bitmap = runBlocking(Dispatchers.IO) {
-            withTimeoutOrNull(FETCH_TIMEOUT_MS) { loadSessionCover(ctx, core, coverId, CarCoverUri.SIZE) }
+        val bitmap = when {
+            coverId == "car-icon:flow" -> BitmapFactory.decodeResource(ctx.resources, R.drawable.car_flow)
+            coverId == "car-icon:shuffle" -> renderShuffleArtwork(ctx)
+            coverId.startsWith("car-mix:") -> {
+                val activeCore = core ?: throw FileNotFoundException("Groove not initialized")
+                runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(FETCH_TIMEOUT_MS) { loadMixArtwork(ctx, activeCore, coverId.removePrefix("car-mix:")) }
+                }
+            }
+            else -> {
+                val activeCore = core ?: throw FileNotFoundException("Groove not initialized")
+                runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(FETCH_TIMEOUT_MS) { loadSessionCover(ctx, activeCore, coverId, CarCoverUri.SIZE) }
+                }
+            }
         } ?: throw FileNotFoundException("Cover unavailable")
 
         val tmp = File(dir, "${cached.name}.${System.nanoTime()}.tmp")
@@ -94,6 +118,55 @@ class CoverContentProvider : ContentProvider() {
         }
 
         return ParcelFileDescriptor.open(cached, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    private fun renderShuffleArtwork(ctx: Context): Bitmap {
+        val size = CarCoverUri.SIZE
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, size.toFloat(), size.toFloat(),
+                intArrayOf(Color.rgb(34, 28, 72), Color.rgb(112, 46, 118), Color.rgb(206, 98, 66)),
+                null,
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bg)
+        ContextCompat.getDrawable(ctx, R.drawable.ic_car_shuffle)?.let { d ->
+            val inset = (size * 0.24f).toInt()
+            d.setBounds(inset, inset, size - inset, size - inset)
+            d.draw(canvas)
+        }
+        return bmp
+    }
+
+    private suspend fun loadMixArtwork(ctx: Context, core: GrooveCore, mixKey: String): Bitmap? {
+        val discovery = core.soulSync.value?.discovery ?: return null
+        val page = discovery.cachedPage ?: runCatching { discovery.page(false) }.getOrNull() ?: return null
+        val mix = (page.made + page.fresh + page.picks + page.listenBrainz).firstOrNull { it.key == mixKey } ?: return null
+        val urls = mix.covers.filter { it.isNotBlank() }.take(4)
+        if (urls.isEmpty()) return BitmapFactory.decodeResource(ctx.resources, R.drawable.car_flow)
+        val bitmaps = urls.mapNotNull { rawUrl ->
+            val navCover = discovery.coverArtOf(rawUrl)
+            if (navCover != null) {
+                loadSessionCover(ctx, core, navCover, 300)
+            } else {
+                loadSessionUrlBitmap(ctx, rawUrl, discovery.imageHeaders(rawUrl), 300)
+            }
+        }
+        if (bitmaps.isEmpty()) return BitmapFactory.decodeResource(ctx.resources, R.drawable.car_flow)
+        if (bitmaps.size < 4) return bitmaps.first()
+        val size = CarCoverUri.SIZE
+        val half = size / 2
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(bitmaps[0], null, Rect(0, 0, half, half), paint)
+        canvas.drawBitmap(bitmaps[1], null, Rect(half, 0, size, half), paint)
+        canvas.drawBitmap(bitmaps[2], null, Rect(0, half, half, size), paint)
+        canvas.drawBitmap(bitmaps[3], null, Rect(half, half, size, size), paint)
+        return out
     }
 
     override fun query(

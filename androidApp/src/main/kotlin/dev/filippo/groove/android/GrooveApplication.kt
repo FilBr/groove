@@ -29,6 +29,8 @@ class GrooveApplication : Application() {
     lateinit var app: AppState
         private set
 
+    fun coreOrNull(): GrooveCore? = if (::app.isInitialized) app.core else null
+
     // Keeps the playback service bound so it can go foreground whenever playback starts.
     private var controller: ListenableFuture<MediaController>? = null
 
