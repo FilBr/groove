@@ -438,7 +438,7 @@ internal fun HomeAndLibraryGroup() {
     var editingSection by remember { mutableStateOf<HomeSection?>(null) }
     SettingsGroup(
         "Home sections",
-        "Hold and drag a row to reorder Home sections, or tap its style pill to customize it. Made for You and New Releases require SoulSync.",
+        "Hold and drag a row to reorder Home sections, or tap its style pill to customize it. Made for You and New Releases require Aurral or SoulSync.",
     ) {
         OrderList(
             HomeSection.entries,

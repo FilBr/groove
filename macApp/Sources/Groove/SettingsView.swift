@@ -1113,7 +1113,7 @@ private struct AppearanceSettings: View {
             } header: {
                 Text("Home sections")
             } footer: {
-                Footer("Drag a row to reorder Home sections, or pick a style per section here or directly on Home. Made for You and New Releases require SoulSync.")
+                Footer("Drag a row to reorder Home sections, or pick a style per section here or directly on Home. Made for You and New Releases require Aurral or SoulSync.")
             }
 
             Section {
@@ -1328,11 +1328,27 @@ private struct ServicesSettings: View {
 
     var body: some View {
         @Bindable var model = model
-        let soulSyncConfigured = model.connections { $0.soulSyncSettings.configured }
+        let hasAurral = model.connections { $0.aurralSettings.configured }
+        let hasSoulSync = model.connections { $0.soulSyncSettings.configured }
+        let discoverConfigured = hasAurral || hasSoulSync
         Form {
             Section {
+                AurralRow()
                 SoulSyncRow()
-                if soulSyncConfigured {
+                if hasAurral && hasSoulSync {
+                    Picker("Discovery service", selection: Binding(
+                        get: { model.soulSync?.backend ?? model.connections { $0.preferredAcquireBackend } },
+                        set: {
+                            model.core.saveAcquireBackend(backend: $0)
+                            model.connectionsChanged()
+                        }
+                    )) {
+                        ForEach(AcquireBackend.entries, id: \.name) { backend in
+                            Text(backend.displayName).tag(backend)
+                        }
+                    }
+                }
+                if discoverConfigured {
                     Toggle(isOn: $model.showMissing) {
                         Text("Show missing music")
                         Text("Shows releases you don't own yet on artist, album and Discover pages.")

@@ -125,7 +125,7 @@ fun TrackRequestControl(track: RemoteTrack, owned: Boolean, wanted: Boolean = fa
                 StatusBadge(shown, Modifier.combinedClickable(onLongClick = { if (status?.wishlistId != null) menu = true }, onClick = {}))
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(
-                        { Text("Remove from wishlist") },
+                        { Text("Remove from ${app.discoverQueue}") },
                         onClick = { menu = false; status?.let { app.unwish(it, track.title) } },
                         leadingIcon = { Icon(Icons.Default.BookmarkRemove, null) },
                     )
@@ -219,7 +219,7 @@ fun RemoteAlbumTile(album: RemoteAlbum, modifier: Modifier = Modifier, subtitle:
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("Request ${album.typeLabel.lowercase()}") }, onClick = { menu = false; app.request(album) }, leadingIcon = { Icon(Icons.Default.Add, null) })
                 if (status != null) {
-                    DropdownMenuItem({ Text("Remove from wishlist") }, onClick = { menu = false; app.unwish(album) }, leadingIcon = { Icon(Icons.Default.BookmarkRemove, null) })
+                    DropdownMenuItem({ Text("Remove from ${app.discoverQueue}") }, onClick = { menu = false; app.unwish(album) }, leadingIcon = { Icon(Icons.Default.BookmarkRemove, null) })
                 }
                 val item = ShareItem(album.title, album.artist, album = true)
                 OpenInYouTubeMusicItem(item) { menu = false }
@@ -249,7 +249,7 @@ fun RemoteArtistTile(artist: RemoteArtist, modifier: Modifier = Modifier, note: 
 
 @Composable
 private fun NeedsSoulSync() =
-    EmptyState("SoulSync isn't set up", "Add your SoulSync instance in Settings to browse music outside your library.", Modifier.fillMaxSize())
+    EmptyState("Discovery isn't set up", "Add an Aurral or SoulSync instance in Settings to browse music outside your library.", Modifier.fillMaxSize())
 
 // Artist
 
@@ -338,7 +338,7 @@ private fun RemoteArtistPage(artist: RemoteArtist, albums: List<RemoteAlbum>) {
     if (confirm) {
         ChoiceDialog(
             "Request ${plural(full.size, "album")} by ${artist.name}?",
-            "Every track on these albums goes on the SoulSync wishlist. EPs and singles aren't included.",
+            "Every track on these albums goes to the ${app.discoverName} ${app.discoverQueue}. EPs and singles aren't included.",
             { confirm = false },
             Choice("Cancel", null) {},
             Choice("Request", Icons.Default.Add, primary = true) { app.requestAlbums(full) },
@@ -417,7 +417,7 @@ private fun RemoteAlbumPage(album: RemoteAlbum, tracks: List<RemoteTrack>) {
                         if (songs.isEmpty()) AccentButton(text, Icons.Default.Add, onClick = go) else OutlineButton(text, Icons.Default.Add, onClick = go)
                     }
                     songs.firstOrNull()?.albumId?.let { id -> OutlineButton("Open in library", Icons.AutoMirrored.Filled.QueueMusic) { app.navigate(Screen.Album(id)) } }
-                    if (wished) OutlineButton("Remove from wishlist", Icons.Default.BookmarkRemove) { app.unwish(album) }
+                    if (wished) OutlineButton("Remove from ${app.discoverQueue}", Icons.Default.BookmarkRemove) { app.unwish(album) }
                     label(app.status(album))?.let { StatusBadge(it, Modifier.align(Alignment.CenterVertically)) }
                 }
             }
@@ -516,7 +516,7 @@ fun MissingReleases(artistName: String, owned: List<Album>) {
         } else emptyList()
         byName.filter { !Names.owns(it, owned, songs) }
     }.value as? Load.Ok)?.value.orEmpty()
-    if (missing.isNotEmpty()) RemoteDiscography("Not in your library", missing, note = "From SoulSync")
+    if (missing.isNotEmpty()) RemoteDiscography("Not in your library", missing, note = "From ${ss.backend.displayName}")
 }
 
 /** Tracks of a library album that the library is missing. */

@@ -14,6 +14,10 @@ import dev.filippo.groove.continuity.RemoteCommand
 import dev.filippo.groove.continuity.RemoteSession
 import dev.filippo.groove.continuity.SidecarLink
 import dev.filippo.groove.demo.DemoFixtures
+import dev.filippo.groove.discover.AcquireBackend
+import dev.filippo.groove.discover.AcquireClient
+import dev.filippo.groove.discover.AurralClient
+import dev.filippo.groove.discover.AurralSettings
 import dev.filippo.groove.discover.DiscoverTrack
 import dev.filippo.groove.discover.Names
 import dev.filippo.groove.discover.SoulSyncClient
@@ -216,7 +220,7 @@ class GrooveCore internal constructor(
     fun isSetUp(step: SetupStep): Boolean = when (step) {
         SetupStep.HOME -> homeWifi.value.isNotEmpty() || localServer.value.isNotBlank()
         SetupStep.SPEAKERS -> cast.homeAssistant.configured
-        SetupStep.DISCOVER -> soulSyncSettings.configured || spotifyConfigured || youTubeConfigured
+        SetupStep.DISCOVER -> anyDiscoverConfigured || spotifyConfigured || youTubeConfigured
         SetupStep.DEVICES -> sync.state.value.paired
     }
 
@@ -244,7 +248,7 @@ class GrooveCore internal constructor(
         serverManager.invalidateProviders()
         probeLocal()
         cast.recheckHomeAssistant()
-        recheckSoulSync()
+        recheckDiscover()
     }
 
     /** Platforms report the current Wi-Fi name here (null if it can't be read, "" when not on Wi-Fi). */
@@ -259,7 +263,7 @@ class GrooveCore internal constructor(
         serverManager.invalidateProviders()
         probeLocal()
         cast.recheckHomeAssistant()
-        recheckSoulSync()
+        recheckDiscover()
     }
 
     /** Whether the local address should be tried on this network. */
@@ -954,7 +958,7 @@ class GrooveCore internal constructor(
     fun networkChanged() {
         if (demoMode) return
         probeLocal()
-        recheckSoulSync()
+        recheckDiscover()
         if (!serverStatus.reachable.value) checkServer()
         cast.refresh()
         downloads.retry()
@@ -1234,7 +1238,7 @@ class GrooveCore internal constructor(
         get() = store.read("waveformSeekBar") != "0"
         set(value) { store.write("waveformSeekBar", if (value) null else "0") }
 
-    /** Whether pages show SoulSync music that isn't in the library. */
+    /** Whether pages show music from SoulSync or Aurral that isn't in the library. */
     var showMissing: Boolean
         get() = store.read("showMissing") != "false"
         set(value) { store.write("showMissing", if (value) null else "false") }
@@ -1242,56 +1246,118 @@ class GrooveCore internal constructor(
     private val _soulSyncUsingLocal = MutableStateFlow(false)
     /** Whether SoulSync is reached through its local address right now. */
     val soulSyncUsingLocal: StateFlow<Boolean> = _soulSyncUsingLocal.asStateFlow()
-    private var soulSyncCheck: Job? = null
+
+    private val _aurralUsingLocal = MutableStateFlow(false)
+    /** Whether Aurral is reached through its local address right now. */
+    val aurralUsingLocal: StateFlow<Boolean> = _aurralUsingLocal.asStateFlow()
+
+    private var discoverCheck: Job? = null
 
     private val _soulSyncUnavailable = MutableStateFlow(false)
-    /** SoulSync can't be reached and nothing from it is saved, so Discover has nothing to show. */
+    /** The active discovery backend can't be reached and nothing from it is saved, so Discover has nothing to show. */
     val soulSyncUnavailable: StateFlow<Boolean> = _soulSyncUnavailable.asStateFlow()
     private var soulSyncProbe: Job? = null
-
-    private val _soulSync = MutableStateFlow(loadSoulSync())
-    /** Present when a SoulSync instance is configured: finds missing music and wishlists it. */
-    val soulSync: StateFlow<SoulSyncClient?> = _soulSync.asStateFlow()
 
     val soulSyncSettings: SoulSyncSettings
         get() = SoulSyncSettings(store.read("soulsyncUrl").orEmpty(), store.read("soulsyncKey").orEmpty(), store.read("soulsyncLocalUrl").orEmpty())
 
-    /** Saves the public address and key; removing them also removes the local address. */
+    val aurralSettings: AurralSettings
+        get() = AurralSettings(store.read("aurralUrl").orEmpty(), store.read("aurralKey").orEmpty(), store.read("aurralLocalUrl").orEmpty())
+
+    val anyDiscoverConfigured: Boolean
+        get() = soulSyncSettings.configured || aurralSettings.configured
+
+    val activeBackend: AcquireBackend?
+        get() {
+            val hasSoulSync = soulSyncSettings.configured
+            val hasAurral = aurralSettings.configured
+            if (!hasSoulSync && !hasAurral) return null
+            val preferred = AcquireBackend.fromId(store.read("acquireBackend"))
+            return when {
+                preferred == AcquireBackend.AURRAL && hasAurral -> AcquireBackend.AURRAL
+                preferred == AcquireBackend.SOULSYNC && hasSoulSync -> AcquireBackend.SOULSYNC
+                hasAurral -> AcquireBackend.AURRAL
+                else -> AcquireBackend.SOULSYNC
+            }
+        }
+
+    val preferredAcquireBackend: AcquireBackend
+        get() = activeBackend ?: AcquireBackend.fromId(store.read("acquireBackend")) ?: AcquireBackend.AURRAL
+
+    private val _soulSync = MutableStateFlow(loadAcquireClient())
+    /** Present when SoulSync or Aurral is configured: finds missing music and requests it. */
+    val soulSync: StateFlow<AcquireClient?> = _soulSync.asStateFlow()
+
+    /** Switches the active discovery & acquisition backend when both SoulSync and Aurral are configured. */
+    fun saveAcquireBackend(backend: AcquireBackend) {
+        store.write("acquireBackend", backend.id)
+        _soulSync.value = loadAcquireClient()
+        recheckDiscover()
+    }
+
+    /** Saves SoulSync's public address and key; removing them also removes the local address. */
     fun saveSoulSync(url: String, apiKey: String) {
+        val wasConfigured = soulSyncSettings.configured
         store.write("soulsyncUrl", url.trim().ifEmpty { null })
         store.write("soulsyncKey", apiKey.trim().ifEmpty { null })
         if (url.isBlank() || apiKey.isBlank()) store.write("soulsyncLocalUrl", null)
-        _soulSync.value = loadSoulSync()
-        recheckSoulSync()
+        if (!wasConfigured && soulSyncSettings.configured) {
+            store.write("acquireBackend", AcquireBackend.SOULSYNC.id)
+        }
+        _soulSync.value = loadAcquireClient()
+        recheckDiscover()
     }
 
-    /** Picks SoulSync's local address on a home Wi-Fi when it answers, otherwise the public one. */
-    private fun recheckSoulSync() {
-        soulSyncCheck?.cancel()
-        soulSyncCheck = scope.launch {
+    /** Saves Aurral's public address and API key; removing them also removes the local address. */
+    fun saveAurral(url: String, apiKey: String) {
+        val wasConfigured = aurralSettings.configured
+        store.write("aurralUrl", url.trim().ifEmpty { null })
+        store.write("aurralKey", apiKey.trim().ifEmpty { null })
+        if (url.isBlank() || apiKey.isBlank()) store.write("aurralLocalUrl", null)
+        if (!wasConfigured && aurralSettings.configured) {
+            store.write("acquireBackend", AcquireBackend.AURRAL.id)
+        }
+        _soulSync.value = loadAcquireClient()
+        recheckDiscover()
+    }
+
+    /** Picks each discovery service's local address on a home Wi-Fi when it answers, otherwise the public one. */
+    private fun recheckDiscover() {
+        discoverCheck?.cancel()
+        discoverCheck = scope.launch {
             delay(800)
-            val settings = soulSyncSettings
-            val local = settings.localUrl.takeIf { settings.configured && it.isNotBlank() && atHome() }
-            val reachable = local != null && withTimeoutOrNull(2_500) {
-                runCatching { SoulSyncClient(http, settings.copy(url = local)).check() }.isSuccess
+            val home = atHome()
+            val ss = soulSyncSettings
+            val ssLocal = ss.localUrl.takeIf { ss.configured && it.isNotBlank() && home }
+            val ssReachable = ssLocal != null && withTimeoutOrNull(2_500) {
+                runCatching { SoulSyncClient(http, ss.copy(url = ssLocal)).check() }.isSuccess
             } == true
-            if (reachable == _soulSyncUsingLocal.value) {
-                if (_soulSyncUnavailable.value) _soulSync.value?.let { probeSoulSync(it) }
-                return@launch
+
+            val au = aurralSettings
+            val auLocal = au.localUrl.takeIf { au.configured && it.isNotBlank() && home }
+            val auReachable = auLocal != null && withTimeoutOrNull(2_500) {
+                runCatching { AurralClient(http, au.copy(url = auLocal)).check() }.isSuccess
+            } == true
+
+            val changed = ssReachable != _soulSyncUsingLocal.value || auReachable != _aurralUsingLocal.value
+            _soulSyncUsingLocal.value = ssReachable
+            _aurralUsingLocal.value = auReachable
+            if (changed) {
+                _soulSync.value = loadAcquireClient()
+            } else if (_soulSyncUnavailable.value) {
+                _soulSync.value?.let { probeDiscover(it) }
             }
-            _soulSyncUsingLocal.value = reachable
-            _soulSync.value = loadSoulSync()
         }
     }
 
     fun saveSoulSyncLocal(url: String) {
         store.write("soulsyncLocalUrl", url.trim().trimEnd('/').ifEmpty { null }?.let { if ("://" in it) it else "http://$it" })
         _soulSyncUsingLocal.value = false
-        _soulSync.value = loadSoulSync()
-        recheckSoulSync()
+        _soulSync.value = loadAcquireClient()
+        recheckDiscover()
     }
 
-    /** Checks a local address with the saved key, or throws why it failed. */
+    /** Checks a local SoulSync address with the saved key, or throws why it failed. */
     @Throws(Exception::class)
     suspend fun testSoulSyncLocal(url: String): String {
         val settings = soulSyncSettings.takeIf { it.configured } ?: throw Exception("Connect SoulSync first")
@@ -1300,9 +1366,30 @@ class GrooveCore internal constructor(
             .getOrElse { throw Exception("Not reachable from here: ${redact(it.message) ?: it::class.simpleName}") }
     }
 
+    fun saveAurralLocal(url: String) {
+        store.write("aurralLocalUrl", url.trim().trimEnd('/').ifEmpty { null }?.let { if ("://" in it) it else "http://$it" })
+        _aurralUsingLocal.value = false
+        _soulSync.value = loadAcquireClient()
+        recheckDiscover()
+    }
+
+    /** Checks a local Aurral address with the saved API key, or throws why it failed. */
+    @Throws(Exception::class)
+    suspend fun testAurralLocal(url: String): String {
+        val settings = aurralSettings.takeIf { it.configured } ?: throw Exception("Connect Aurral first")
+        val base = url.trim().let { if ("://" in it) it else "http://$it" }
+        return runCatching { withTimeout(4_000) { AurralClient(http, settings.copy(url = base)).check() }; "Aurral answers here" }
+            .getOrElse { throw Exception("Not reachable from here: ${redact(it.message) ?: it::class.simpleName}") }
+    }
+
     /** Uses a SoulSync instance for this run only, without saving it (screenshot testing). */
     fun previewSoulSync(url: String, apiKey: String) {
         _soulSync.value = SoulSyncClient(http, SoulSyncSettings(url, apiKey))
+    }
+
+    /** Uses an Aurral instance for this run only, without saving it. */
+    fun previewAurral(url: String, apiKey: String) {
+        _soulSync.value = AurralClient(http, AurralSettings(url, apiKey))
     }
 
     private val linkResolver = SongLinkResolver(http)
@@ -1379,25 +1466,25 @@ class GrooveCore internal constructor(
         }.getOrNull() ?: search
     }
 
-    /** Verifies a URL and key before saving them; returns the server version if reported. */
+    /** Verifies a SoulSync URL and key before saving them; returns the server version if reported. */
     @Throws(Exception::class)
     suspend fun testSoulSync(url: String, apiKey: String): String =
         SoulSyncClient(http, SoulSyncSettings(url, apiKey)).check()
 
-    /** Best effort: starts a Navidrome scan so finished SoulSync downloads show up sooner (ignored unless admin). */
+    /** Verifies an Aurral URL and API key before saving them; returns the server version if reported. */
+    @Throws(Exception::class)
+    suspend fun testAurral(url: String, apiKey: String): String =
+        AurralClient(http, AurralSettings(url, apiKey)).check()
+
+    /** Best effort: starts a Navidrome scan so finished downloads show up sooner (ignored unless admin). */
     fun scanForArrivals() {
         val c = client.value ?: return
         scope.launch { runCatching { c.startScan() } }
     }
 
-    /** Current wishlist and downloads, or null without SoulSync. */
+    /** Current wishlist/queue and downloads, or null without SoulSync or Aurral. */
     @Throws(Exception::class)
-    suspend fun soulSyncState(): SoulSyncState? {
-        val client = _soulSync.value ?: return null
-        val wishlist = client.wishlist()
-        val downloads = runCatching { client.downloads() }.getOrDefault(emptyList())
-        return SoulSyncState(wishlist, downloads)
-    }
+    suspend fun soulSyncState(): SoulSyncState? = _soulSync.value?.state()
 
     private val discoverMatches = mutableMapOf<String, Song?>()
 
@@ -1426,14 +1513,27 @@ class GrooveCore internal constructor(
         return pick(c.search("$title ${t.artist}").song) ?: pick(c.search(title).song)
     }
 
-    private fun loadSoulSync(): SoulSyncClient? =
-        soulSyncSettings.takeIf { it.configured }?.let { s ->
-            SoulSyncClient(http, if (_soulSyncUsingLocal.value && s.localUrl.isNotBlank()) s.copy(url = s.localUrl) else s, cache)
-                .also { probeSoulSync(it) }
-        }.also { if (it == null) { soulSyncProbe?.cancel(); _soulSyncUnavailable.value = false } }
+    private fun loadAcquireClient(): AcquireClient? {
+        val client: AcquireClient? = when (activeBackend) {
+            AcquireBackend.AURRAL -> aurralSettings.takeIf { it.configured }?.let { s ->
+                AurralClient(http, if (_aurralUsingLocal.value && s.localUrl.isNotBlank()) s.copy(url = s.localUrl) else s, cache)
+            }
+            AcquireBackend.SOULSYNC -> soulSyncSettings.takeIf { it.configured }?.let { s ->
+                SoulSyncClient(http, if (_soulSyncUsingLocal.value && s.localUrl.isNotBlank()) s.copy(url = s.localUrl) else s, cache)
+            }
+            null -> null
+        }
+        if (client != null) {
+            probeDiscover(client)
+        } else {
+            soulSyncProbe?.cancel()
+            _soulSyncUnavailable.value = false
+        }
+        return client
+    }
 
-    /** Loads the saved Discover page, or tries SoulSync until it answers when nothing is saved. */
-    private fun probeSoulSync(client: SoulSyncClient) {
+    /** Loads the saved Discover page, or tries the active backend until it answers when nothing is saved. */
+    private fun probeDiscover(client: AcquireClient) {
         soulSyncProbe?.cancel()
         soulSyncProbe = scope.launch {
             client.discovery.loadSaved()
@@ -1484,9 +1584,9 @@ class GrooveCore internal constructor(
         if ("localServer" in changed || "homeWifi" in changed) {
             if (_localServer.value.isBlank() && _usingLocal.value) saveLocalServer("") else probeLocal()
         }
-        if (changed.any { it.startsWith("soulsync") }) {
-            _soulSync.value = loadSoulSync()
-            recheckSoulSync()
+        if (changed.any { it.startsWith("soulsync") || it.startsWith("aurral") || it == "acquireBackend" }) {
+            _soulSync.value = loadAcquireClient()
+            recheckDiscover()
         }
         if (changed.any { it.startsWith("ha") }) cast.refresh()
         if ("castHidden" in changed) cast.reloadHidden()
@@ -1610,7 +1710,7 @@ class GrooveCore internal constructor(
     }.stateIn(scope, SharingStarted.Eagerly, NowPlaying(emptyList(), -1, 0, 0, false, null, null))
 
     init {
-        recheckSoulSync()
+        recheckDiscover()
         store.read("playerModes")?.split(",")?.let { (shuffle, repeat) -> player.adoptModes(shuffle == "1", repeat.toIntOrNull() ?: 0) }
         scope.launch {
             player.state.map { "${if (it.shuffle) 1 else 0},${it.repeat}" }.distinctUntilChanged().drop(1).collect { store.write("playerModes", it) }

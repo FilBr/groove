@@ -222,7 +222,7 @@ private fun RemoteSearchResults(query: String, library: SearchResult, filter: St
     if ((!showSongs || tracks.isEmpty()) && (!showArtists || artists.isEmpty()) && (!showAlbums || albums.isEmpty())) return
     Column(verticalArrangement = Arrangement.spacedBy(28.dp)) {
         Column(Modifier.padding(horizontal = Metrics.page).padding(top = 8.dp)) {
-            Kicker("From SoulSync", size = 9.sp)
+            Kicker("From ${ss.backend.displayName}", size = 9.sp)
             Text("Not in your library", Modifier.padding(top = 4.dp), style = display(26.sp))
         }
         if (showSongs && tracks.isNotEmpty()) {

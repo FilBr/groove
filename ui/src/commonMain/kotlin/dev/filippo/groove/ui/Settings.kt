@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
+import dev.filippo.groove.discover.AcquireBackend
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -148,10 +149,10 @@ fun SettingsScreen() {
             "Home Assistant".takeIf { core.cast.homeAssistant.configured },
         ).joinToString(" · ").ifEmpty { "Not set up" }
         SettingsSection.Services -> listOfNotNull(
-            "SoulSync".takeIf { soulSync != null },
+            soulSync?.backend?.displayName,
             "Spotify".takeIf { core.spotifyConfigured },
             "YouTube Music".takeIf { core.youTubeConfigured },
-        ).let { if (it.isEmpty()) "SoulSync, Spotify, YouTube Music" else it.joinToString(" · ") }
+        ).let { if (it.isEmpty()) "Aurral, SoulSync, Spotify, YouTube Music" else it.joinToString(" · ") }
         SettingsSection.Devices -> hub.deviceName + if (sync.paired) " · syncing" else ""
     }
 
@@ -1115,12 +1116,25 @@ private fun HomeAssistantSection() {
 @Composable
 private fun ServicesGroup() {
     val app = LocalApp.current
-    val configured = app.core.soulSyncSettings.configured
+    val core = app.core
+    val syncRev by core.syncRevision.collectAsState()
+    val hasAurral = remember(syncRev, app.soulSync) { core.aurralSettings.configured }
+    val hasSoulSync = remember(syncRev, app.soulSync) { core.soulSyncSettings.configured }
+    val configured = hasAurral || hasSoulSync
     SettingsGroup(
         "Optional services",
         "All optional. Tap edit on any service to configure keys or view setup steps.",
     ) {
+        AurralSummaryRow()
+        RowDivider()
         SoulSyncSummaryRow()
+        if (hasAurral && hasSoulSync) {
+            RowDivider()
+            val selected = app.soulSync?.backend ?: core.preferredAcquireBackend
+            ChoiceRow("Discovery service", AcquireBackend.entries, selected, { it.displayName }) {
+                core.saveAcquireBackend(it)
+            }
+        }
         if (configured) {
             RowDivider()
             ToggleRow("Show missing music", "On artist pages, Discover and Home.", app.showMissing, enabled = app.soulSync != null) {

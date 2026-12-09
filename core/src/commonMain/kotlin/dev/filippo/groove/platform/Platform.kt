@@ -13,7 +13,7 @@ interface KeyValueStore {
 object SecretKeys {
     val all: Set<String> = setOf(
         "token", "salt", "apiKey", "headers", "lastHeaders", "haToken", "hubToken",
-        "soulsyncKey", "spotifyClientSecret", "youtubeApiKey", "sync.group",
+        "soulsyncKey", "aurralKey", "spotifyClientSecret", "youtubeApiKey", "sync.group",
     )
 
     fun isSecret(key: String): Boolean = key in all || isServerSecretKey(key)

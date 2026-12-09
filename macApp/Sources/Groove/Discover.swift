@@ -97,7 +97,7 @@ struct TrackRequestControl: View {
                 StatusBadge(label: label)
                     .contextMenu {
                         if let status, status.wishlistId != nil {
-                            Button("Remove from Wishlist") { model.unwish(status, title: track.title) }
+                            Button("Remove from \(model.discoverQueue)") { model.unwish(status, title: track.title) }
                         }
                     }
                     .help(status?.detail ?? label.text)
@@ -114,7 +114,7 @@ struct TrackRequestControl: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help(status?.detail ?? "Add this track to the SoulSync wishlist")
+                .help(status?.detail ?? "Add this track to the \(model.discoverName) \(model.discoverQueue)")
             }
         }
         .frame(width: 118, alignment: .trailing)
@@ -221,7 +221,7 @@ struct RemoteAlbumTile: View {
                                     .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
-                            .help("Request this \(album.typeLabel.lowercased()) via SoulSync")
+                            .help("Request this \(album.typeLabel.lowercased()) via \(model.discoverName)")
                             .transition(.opacity.combined(with: .scale(scale: 0.8)))
                         }
                     }
@@ -244,7 +244,7 @@ struct RemoteAlbumTile: View {
         .modifier(OwnHover(enabled: hovered == nil, hover: $ownHover))
         .contextMenu {
             Button("Request \(album.typeLabel)") { model.request(album) }
-            if label != nil { Button("Remove from Wishlist") { model.unwish(album) } }
+            if label != nil { Button("Remove from \(model.discoverQueue)") { model.unwish(album) } }
             Divider()
             OpenInYouTubeMusic(item: ShareItem(title: album.title, artist: album.artist, album: true))
             ShareMenu(item: ShareItem(title: album.title, artist: album.artist, album: true))
@@ -480,18 +480,18 @@ struct MissingReleases: View {
             if model.discoverEnabled, let albums, let songs {
                 let missing = albums.filter { !Names.shared.owns(album: $0, albums: owned, songs: songs) }
                 if !missing.isEmpty {
-                    RemoteDiscography(title: "Not in your library", note: "From SoulSync", albums: missing)
+                    RemoteDiscography(title: "Not in your library", note: "From \(model.discoverName)", albums: missing)
                         .transition(.opacity)
                 }
             }
         }
-        .task(id: "\(artistName)|\(model.soulSync?.settings.url ?? "")|\(model.showMissing)") {
+        .task(id: "\(artistName)|\(model.soulSync?.baseUrl ?? "")|\(model.showMissing)") {
             guard model.discoverEnabled, let soulSync = model.soulSync else { return }
             guard let artist = try? await soulSync.findArtist(name: artistName),
                   let found = try? await soulSync.discography(artistId: artist.id, artistName: artist.name) else { return }
             withAnimation(.easeOut(duration: 0.25)) { albums = found }
         }
-        .task(id: model.soulSync?.settings.url) { await model.followSoulSync() }
+        .task(id: model.soulSync?.baseUrl) { await model.followSoulSync() }
     }
 }
 
@@ -529,7 +529,7 @@ struct MissingTracks: View {
                 }
             }
         }
-        .task(id: "\(album.id)|\(model.soulSync?.settings.url ?? "")|\(model.showMissing)") {
+        .task(id: "\(album.id)|\(model.soulSync?.baseUrl ?? "")|\(model.showMissing)") {
             guard model.discoverEnabled, let soulSync = model.soulSync, let artist = album.artist else { return }
             guard let found = try? await soulSync.search(query: "\(artist) \(album.name)") else { return }
             let candidates = found.albums.filter { Names.shared.sameArtist(a: $0.artist, b: artist) }
@@ -538,7 +538,7 @@ struct MissingTracks: View {
                   let detail = try? await soulSync.album(album: match) else { return }
             withAnimation(.easeOut(duration: 0.25)) { remote = detail }
         }
-        .task(id: model.soulSync?.settings.url) { await model.followSoulSync() }
+        .task(id: model.soulSync?.baseUrl) { await model.followSoulSync() }
     }
 }
 
@@ -565,7 +565,7 @@ struct RemoteSearchResults: View {
                     VStack(alignment: .leading, spacing: 28) {
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Text("Not in your library").font(.display(30))
-                            Kicker(text: "From SoulSync", size: 9).foregroundStyle(.secondary)
+                            Kicker(text: "From \(model.discoverName)", size: 9).foregroundStyle(.secondary)
                         }
                         .padding(.top, 8)
                         if !tracks.isEmpty {
@@ -607,8 +607,8 @@ struct RemoteSearchResults: View {
 
 private struct NeedsSoulSync: View {
     var body: some View {
-        ContentUnavailableView("SoulSync Isn't Set Up", systemImage: "arrow.down.circle",
-                               description: Text("Add your SoulSync instance in Settings to browse music outside your library."))
+        ContentUnavailableView("Discovery Isn't Set Up", systemImage: "arrow.down.circle",
+                               description: Text("Add an Aurral or SoulSync instance in Settings to browse music outside your library."))
     }
 }
 
@@ -680,14 +680,14 @@ private struct RemoteArtistPage: View {
         .pagePalette(palette)
         .task(id: artist.id) {
             guard let imageURL else { return }
-            let found = await ImageLoader.shared.palette(imageURL, headers: [:])
+            let found = await ImageLoader.shared.palette(imageURL, headers: model.soulSync?.discovery.imageHeaders(url: imageURL.absoluteString) ?? [:])
             withAnimation(.easeInOut(duration: 0.4)) { palette = found }
         }
         .task { await model.followSoulSync() }
         .confirmationDialog("Request \(fullAlbums.count) albums by \(artist.name)?", isPresented: $confirm) {
             Button("Request \(fullAlbums.count) Albums") { model.request(albums: fullAlbums) }
         } message: {
-            Text("Every track on these albums goes on the SoulSync wishlist. EPs and singles aren't included; select them separately.")
+            Text("Every track on these albums goes to the \(model.discoverName) \(model.discoverQueue). EPs and singles aren't included; select them separately.")
         }
     }
 
@@ -780,7 +780,7 @@ private struct RemoteAlbumPage: View {
                                 .buttonStyle(.plain)
                             }
                             if wished {
-                                OutlineButton(title: "Remove from wishlist", icon: "bookmark.slash") { model.unwish(album) }
+                                OutlineButton(title: "Remove from \(model.discoverQueue)", icon: "bookmark.slash") { model.unwish(album) }
                             }
                             if let label = StatusLabel(model.status(album)) { StatusBadge(label: label) }
                         }
@@ -802,7 +802,7 @@ private struct RemoteAlbumPage: View {
         .pagePalette(palette)
         .task(id: album.id) {
             guard let imageURL else { return }
-            let found = await ImageLoader.shared.palette(imageURL, headers: [:])
+            let found = await ImageLoader.shared.palette(imageURL, headers: model.soulSync?.discovery.imageHeaders(url: imageURL.absoluteString) ?? [:])
             withAnimation(.easeInOut(duration: 0.4)) { palette = found }
         }
         .task(id: "\(album.id)|\(model.libraryVersion)") {

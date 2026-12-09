@@ -340,12 +340,26 @@
       "composeCase": "Services",
       "controls": [
         {
+          "id": "aurral",
+          "platforms": ["macos", "android", "windows"],
+          "synced": true,
+          "macPattern": "AurralRow|aurralSettings",
+          "composePattern": "AurralSummaryRow|aurralSettings"
+        },
+        {
           "id": "soulsync",
           "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "SoulSyncRow|soulSyncSettings",
           "iosPattern": "soulSyncSettings",
           "composePattern": "SoulSyncSummaryRow|soulSyncSettings"
+        },
+        {
+          "id": "acquireBackend",
+          "platforms": ["macos", "android", "windows"],
+          "synced": true,
+          "macPattern": "saveAcquireBackend|AcquireBackend",
+          "composePattern": "saveAcquireBackend|AcquireBackend"
         },
         {
           "id": "showMissing",

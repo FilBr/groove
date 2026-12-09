@@ -458,6 +458,63 @@ struct HomeAssistantRow: View {
     }
 }
 
+struct AurralRow: View {
+    @Environment(AppModel.self) private var model
+    var showSubtitle = false
+    @State private var editing = false
+
+    var body: some View {
+        let s = model.connections { $0.aurralSettings }
+        let bothConfigured = model.connections { $0.soulSyncSettings.configured && $0.aurralSettings.configured }
+        let isActive = model.soulSync?.backend == .aurral
+        let status: ConnectionStatus = {
+            guard s.configured else { return .notSetUp }
+            let host = serverHost(s.url)
+            if isActive && model.soulSyncUnavailable { return .failed("Not reachable · \(host)") }
+            var parts = [host]
+            if !s.localUrl.isEmpty { parts.append(model.aurralUsingLocal ? "using local" : "local set") }
+            if bothConfigured { parts.append(isActive ? "active" : "standby") }
+            return .connected(parts.joined(separator: " · "))
+        }()
+        ServiceSummaryRow(
+            title: "Aurral",
+            systemImage: "safari",
+            status: status,
+            subtitle: showSubtitle ? "Discover and download music you don't own yet" : nil,
+            configured: s.configured,
+            onEdit: { editing = true },
+            onRemove: {
+                model.core.saveAurral(url: "", apiKey: "")
+                model.core.saveAurralLocal(url: "")
+                model.connectionsChanged()
+            }
+        )
+        .sheet(isPresented: $editing) {
+            ConnectionSheet(
+                title: "Aurral",
+                subtitle: "Shows releases you don't own yet on artist, album and search pages and lets you download them.",
+                fields: [
+                    .init(label: "Address", prompt: "https://aurral.example.com"),
+                    .init(label: "API key", prompt: "API key", secure: true),
+                ],
+                initialValues: [s.url, s.apiKey],
+                localField: .init(label: "Local address", prompt: "http://192.168.1.30:3001"),
+                initialLocal: s.localUrl,
+                help: .aurral,
+                actionLabel: "Connect"
+            ) { values, local in
+                _ = try await model.core.testAurral(url: values[0], apiKey: values[1])
+                model.core.saveAurral(url: values[0], apiKey: values[1])
+                if !local.isEmpty {
+                    _ = try await model.core.testAurralLocal(url: local)
+                }
+                model.core.saveAurralLocal(url: local)
+                model.connectionsChanged()
+            }
+        }
+    }
+}
+
 struct SoulSyncRow: View {
     @Environment(AppModel.self) private var model
     var showSubtitle = false
@@ -465,12 +522,16 @@ struct SoulSyncRow: View {
 
     var body: some View {
         let s = model.connections { $0.soulSyncSettings }
+        let bothConfigured = model.connections { $0.soulSyncSettings.configured && $0.aurralSettings.configured }
+        let isActive = model.soulSync?.backend == .soulsync
         let status: ConnectionStatus = {
             guard s.configured else { return .notSetUp }
-            if model.soulSyncUnavailable { return .failed("Not reachable · \(serverHost(s.url))") }
             let host = serverHost(s.url)
-            if s.localUrl.isEmpty { return .connected(host) }
-            return .connected(model.soulSyncUsingLocal ? "\(host) · using local" : "\(host) · local set")
+            if isActive && model.soulSyncUnavailable { return .failed("Not reachable · \(host)") }
+            var parts = [host]
+            if !s.localUrl.isEmpty { parts.append(model.soulSyncUsingLocal ? "using local" : "local set") }
+            if bothConfigured { parts.append(isActive ? "active" : "standby") }
+            return .connected(parts.joined(separator: " · "))
         }()
         ServiceSummaryRow(
             title: "SoulSync",
@@ -753,6 +814,14 @@ struct KeyHelp {
         note: "Music Assistant speakers need the Music Assistant integration in Home Assistant.",
         link: "Home Assistant help",
         url: URL(string: "https://www.home-assistant.io/docs/authentication/#your-account-profile")
+    )
+
+    static let aurral = KeyHelp(
+        title: "Where to get an Aurral API key",
+        steps: [
+            "Open Aurral and go to Settings → Profile (personal API key) or Settings → System (admin API key).",
+            "Reveal and copy the API key, along with the address you open Aurral at.",
+        ]
     )
 
     static let soulSync = KeyHelp(

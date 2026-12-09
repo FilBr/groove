@@ -46,6 +46,7 @@ public final class AppModel {
     public private(set) var castVolume: Int?
     public private(set) var haUsingLocal = false
     public private(set) var soulSyncUsingLocal = false
+    public private(set) var aurralUsingLocal = false
     public private(set) var soulSyncUnavailable = false
 
     public var outputVolume: Double {
@@ -85,8 +86,10 @@ public final class AppModel {
     public private(set) var lyricsLoading = false
     public private(set) var lyricLine = -1
     @ObservationIgnored private var lyricTimer: Timer?
-    public private(set) var soulSync: SoulSyncClient?
+    public private(set) var soulSync: (any AcquireClient)?
     public private(set) var acquire: SoulSyncState?
+    public var discoverName: String { soulSync?.backend.displayName ?? "Discovery" }
+    public var discoverQueue: String { soulSync?.backend.queueLabel ?? "wishlist" }
     public private(set) var libraryVersion = 0
     public private(set) var servers: [ServerConfig] = []
     public private(set) var syncStatus: [String: any SyncStatus] = [:]
@@ -312,6 +315,7 @@ public final class AppModel {
                 variantRevision += 1
             },
             watch(core.soulSyncUsingLocal) { [unowned self] (v: KotlinBoolean?) in soulSyncUsingLocal = v?.boolValue ?? false },
+            watch(core.aurralUsingLocal) { [unowned self] (v: KotlinBoolean?) in aurralUsingLocal = v?.boolValue ?? false },
             watch(core.soulSyncUnavailable) { [unowned self] (v: KotlinBoolean?) in soulSyncUnavailable = v?.boolValue ?? false },
             watch(core.cast.volume) { [unowned self] (v: KotlinInt?) in castVolume = v?.intValue },
             watch(core.cast.searching) { [unowned self] (b: KotlinBoolean?) in castSearching = b?.boolValue ?? false },
@@ -328,7 +332,7 @@ public final class AppModel {
                 let active = d.active.mapValues { Int($0.floatValue * 20) * 5 }
                 if active != downloadActive { downloadActive = active }
             },
-            watch(core.soulSync) { [unowned self] (c: SoulSyncClient?) in
+            watch(core.soulSync) { [unowned self] (c: AcquireClient?) in
                 soulSync = c
                 acquire = nil
                 acquireStamp = .distantPast
@@ -343,6 +347,7 @@ public final class AppModel {
         ]
         #if DEBUG
         if let url = ProcessInfo.processInfo.environment["GROOVE_SOULSYNC"] { core.previewSoulSync(url: url, apiKey: "preview") }
+        if let url = ProcessInfo.processInfo.environment["GROOVE_AURRAL"] { core.previewAurral(url: url, apiKey: "preview") }
         #endif
         ticker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -688,53 +693,62 @@ public final class AppModel {
 
     public func request(_ album: RemoteAlbum, tracks: [String] = []) {
         guard let soulSync else { return }
+        let name = soulSync.backend.displayName
+        let queue = soulSync.backend.queueLabel
         let key = tracks.count == 1 ? tracks[0] : album.id
         run(key) {
             let added = try await soulSync.request(album: album, trackIds: tracks).intValue
-            return added == 0 ? "Already in your library or wishlist" : "Added \(Self.tracks(added)) to the SoulSync wishlist"
+            return added == 0 ? "Already in your library or \(queue)" : "Added \(Self.tracks(added)) to the \(name) \(queue)"
         }
     }
 
     public func request(_ track: RemoteTrack) {
         guard let soulSync else { return }
+        let name = soulSync.backend.displayName
+        let queue = soulSync.backend.queueLabel
         run(track.id) {
-            let detail = try await soulSync.albumById(id: track.albumId, title: track.albumTitle, artist: track.artist)
-            let added = try await soulSync.request(album: detail.album, trackIds: [track.id]).intValue
-            return added == 0 ? "Already in your library or wishlist" : "Added “\(track.title)” to the SoulSync wishlist"
+            let added = try await soulSync.requestTrack(track: track).intValue
+            return added == 0 ? "Already in your library or \(queue)" : "Added “\(track.title)” to the \(name) \(queue)"
         }
     }
 
     public func request(discover tracks: [DiscoverTrack], key: String? = nil) {
         guard let soulSync, !tracks.isEmpty else { return }
+        let name = soulSync.backend.displayName
+        let queue = soulSync.backend.queueLabel
         run((key.map { [$0] } ?? []) + tracks.map(\.id)) {
             let added = try await soulSync.discovery.request(tracks: tracks).intValue
-            if added == 0 { return "Already in your library or wishlist" }
-            return tracks.count == 1 ? "Added “\(tracks[0].title)” to the SoulSync wishlist" : "Added \(Self.tracks(added)) to the SoulSync wishlist"
+            if added == 0 { return "Already in your library or \(queue)" }
+            return tracks.count == 1 ? "Added “\(tracks[0].title)” to the \(name) \(queue)" : "Added \(Self.tracks(added)) to the \(name) \(queue)"
         }
     }
 
     public func request(albums: [RemoteAlbum]) {
         guard let soulSync, !albums.isEmpty else { return }
+        let name = soulSync.backend.displayName
+        let queue = soulSync.backend.queueLabel
         run(albums.map(\.id)) {
             let added = try await soulSync.requestAlbums(albums: albums).intValue
             let what = albums.count == 1 ? albums[0].title : "\(albums.count) albums"
-            return "Added \(Self.tracks(added)) from \(what) to the SoulSync wishlist"
+            return "Added \(Self.tracks(added)) from \(what) to the \(name) \(queue)"
         }
     }
 
     public func unwish(_ status: TrackAcquire, title: String) {
         guard let soulSync, let id = status.wishlistId else { return }
+        let queue = soulSync.backend.queueLabel
         run(id) {
             try await soulSync.removeTrack(wishlistId: id)
-            return "Removed “\(title)” from the wishlist"
+            return "Removed “\(title)” from the \(queue)"
         }
     }
 
     public func unwish(_ album: RemoteAlbum) {
         guard let soulSync else { return }
+        let queue = soulSync.backend.queueLabel
         run(album.id) {
             try await soulSync.removeAlbum(album: album)
-            return "Removed \(album.title) from the wishlist"
+            return "Removed \(album.title) from the \(queue)"
         }
     }
 

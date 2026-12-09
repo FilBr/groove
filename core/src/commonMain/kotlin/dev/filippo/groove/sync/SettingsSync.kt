@@ -54,6 +54,8 @@ import kotlinx.serialization.json.Json
 internal val SYNCED_KEYS = listOf(
     "localServer", "homeWifi",
     "soulsyncUrl", "soulsyncKey", "soulsyncLocalUrl",
+    "aurralUrl", "aurralKey", "aurralLocalUrl",
+    "acquireBackend",
     "haUrl", "haToken", "haLocalUrl",
     "spotifyClientId", "spotifyClientSecret", "youtubeApiKey",
     "castHidden", "castLeavingHome", "castRememberVolume",

@@ -250,6 +250,7 @@ private struct SpeakersStep: View {
 private struct ServicesStep: View {
     var body: some View {
         Section {
+            AurralRow(showSubtitle: true)
             SoulSyncRow(showSubtitle: true)
             SpotifyRow(showSubtitle: true)
             YouTubeRow(showSubtitle: true)

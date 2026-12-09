@@ -255,7 +255,7 @@ struct HomeView: View {
                 withAnimation(.easeOut(duration: 0.25)) { featured = fresh }
             }
         }
-        .task(id: "\(model.soulSync?.settings.url ?? "")|\(model.discoverEnabled)|\(model.libraryVersion)") {
+        .task(id: "\(model.soulSync?.baseUrl ?? "")|\(model.discoverEnabled)|\(model.libraryVersion)") {
             guard model.discoverEnabled, let soulSync = model.soulSync,
                   let found = try? await soulSync.discovery.page(refresh: false) else { return }
             withAnimation(.easeOut(duration: 0.25)) { discoverPage = found }

@@ -70,7 +70,7 @@ fun DiscoverScreen() {
     if (ss == null || !app.discoverEnabled) {
         EmptyState(
             "Discover isn't available",
-            if (app.offline) "Recommendations come back when you're online." else "Add your SoulSync instance in Settings to get recommendations.",
+            if (app.offline) "Recommendations come back when you're online." else "Add an Aurral or SoulSync instance in Settings to get recommendations.",
             Modifier.fillMaxSize(),
         )
         return
@@ -79,23 +79,24 @@ fun DiscoverScreen() {
     val page by load(ss, refresh, cached = { ss.discovery.cachedPage.takeIf { refresh == 0 } }) { ss.discovery.page(refresh > 0) }
     LaunchedEffect(ss) { app.followSoulSync() }
     val pad = LocalPagePadding.current
+    val backendName = ss.backend.displayName
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(34.dp)) {
         item {
-            PageHeader("From SoulSync", "Discover", Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) {
+            PageHeader("From $backendName", "Discover", Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) {
                 CircleIconButton(Icons.Default.Refresh, "Reload recommendations", size = 40.dp) { refresh++ }
             }
         }
         when (val p = page) {
-            is Load.Ok -> discoverSections(p.value)
+            is Load.Ok -> discoverSections(p.value, backendName)
             is Load.Failed -> item { EmptyState("Couldn't load", p.message, Modifier.fillMaxWidth().padding(top = 40.dp)) }
             Load.Loading -> item { Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) { Spinner() } }
         }
     }
 }
 
-private fun LazyListScope.discoverSections(page: DiscoverPage) {
+private fun LazyListScope.discoverSections(page: DiscoverPage, backendName: String) {
     if (page.isEmpty) {
-        item { EmptyState("Nothing yet", "SoulSync hasn't built any recommendations yet. Open its Discover page to get it started.", Modifier.fillMaxWidth().padding(top = 40.dp)) }
+        item { EmptyState("Nothing yet", "$backendName hasn't built any recommendations yet. Open its Discover page to get it started.", Modifier.fillMaxWidth().padding(top = 40.dp)) }
         return
     }
     if (page.made.isNotEmpty()) item(key = "made") { MixShelf("Made for you", page.made, section = HomeSection.Made) }
@@ -416,7 +417,7 @@ private fun DiscoverTrackList(tracks: List<DiscoverTrack>, accent: Color, modifi
 @Composable
 fun DiscoverMixScreen(key: String) {
     val app = LocalApp.current
-    val ss = app.soulSync ?: return EmptyState("SoulSync isn't set up", modifier = Modifier.fillMaxSize())
+    val ss = app.soulSync ?: return EmptyState("Discovery isn't set up", modifier = Modifier.fillMaxSize())
     val detail by load(ss, key) { ss.discovery.mix(key) }
     Loaded(detail) { d ->
         DiscoverSongsPage(key, if (d.mix.section == "listenbrainz") "ListenBrainz" else "Mix", d.mix.name, d.mix.blurb, d.mix.artwork, d.tracks)
@@ -426,7 +427,7 @@ fun DiscoverMixScreen(key: String) {
 @Composable
 fun DiscoverPlaylistScreen(playlist: DiscoverPlaylist) {
     val app = LocalApp.current
-    val ss = app.soulSync ?: return EmptyState("SoulSync isn't set up", modifier = Modifier.fillMaxSize())
+    val ss = app.soulSync ?: return EmptyState("Discovery isn't set up", modifier = Modifier.fillMaxSize())
     val detail by load(ss, playlist.id) { ss.discovery.playlist(playlist) }
     Loaded(detail) { d ->
         DiscoverSongsPage(

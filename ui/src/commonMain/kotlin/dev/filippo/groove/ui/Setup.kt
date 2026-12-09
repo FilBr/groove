@@ -154,6 +154,8 @@ private fun ServicesStep() {
         "Optional services",
         "All optional. Tap + to configure keys or view setup steps.",
     ) {
+        AurralSummaryRow(pitchSubtitle = true)
+        RowDivider()
         SoulSyncSummaryRow(pitchSubtitle = true)
         RowDivider()
         SpotifySummaryRow(pitchSubtitle = true)

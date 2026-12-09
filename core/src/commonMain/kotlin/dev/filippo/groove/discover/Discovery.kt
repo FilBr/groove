@@ -84,7 +84,7 @@ class DiscoverPage(
 }
 
 /** SoulSync's Discover page: its mixes, recommendations and new releases, through the routes its web app uses. */
-class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient) {
+class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient) : DiscoveryClient {
     private val json = Json { ignoreUnknownKeys = true }
     private val raw = mutableMapOf<String, JsonObject>()
     private val generatedKeys = mutableSetOf<String>()
@@ -92,11 +92,11 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
     private var pageAt = 0L
 
     /** The last loaded page, if any, without asking SoulSync. */
-    val cachedPage: DiscoverPage? get() = page
+    override val cachedPage: DiscoverPage? get() = page
 
     /** All sections, kept for ten minutes unless [refresh]. Sections that fail are left out; the saved copy stands in while SoulSync can't be reached. */
     @Throws(Exception::class)
-    suspend fun page(refresh: Boolean): DiscoverPage {
+    override suspend fun page(refresh: Boolean): DiscoverPage {
         val now = Clock.System.now().toEpochMilliseconds()
         page?.takeIf { !refresh && now - pageAt < 600_000 }?.let { return it }
         val before = client.fallbacks
@@ -108,7 +108,7 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
     }
 
     /** Loads the last saved page from disk, so the first visit shows it at once. */
-    suspend fun loadSaved() {
+    override suspend fun loadSaved() {
         if (page != null) return
         runCatching { build(saved = true) }.getOrNull()?.let { if (page == null) page = it }
     }
@@ -167,7 +167,7 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
 
     /** A mix's songs; owned ones say so, missing ones can be requested by position. */
     @Throws(Exception::class)
-    suspend fun mix(key: String): DiscoverMixDetail {
+    override suspend fun mix(key: String): DiscoverMixDetail {
         val data = client.getJsonSaved("/api/player/discover-playlists/${key.encodeURLPathPart()}") as JsonObject
         val p = data["playlist"] as? JsonObject ?: throw SoulSyncException("SoulSync has no such mix")
         val mix = p.toMix() ?: throw SoulSyncException("SoulSync has no such mix")
@@ -272,7 +272,7 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
 
     /** An editorial playlist's songs. SoulSync looks up each album, so this can take a while. */
     @Throws(Exception::class)
-    suspend fun playlist(playlist: DiscoverPlaylist): DiscoverPlaylistDetail {
+    override suspend fun playlist(playlist: DiscoverPlaylist): DiscoverPlaylistDetail {
         val data = client.getJsonSaved("/api/deezer/playlist/${playlist.id.encodeURLPathPart()}") as JsonObject
         val tracks = data.list("tracks").mapNotNull { element ->
             (element as? JsonObject)?.let { track(JsonObject(it + ("source" to JsonPrimitive("deezer")))) }
@@ -320,7 +320,7 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
 
     /** Wishlists missing songs: mix songs through SoulSync's own "get missing", others like its download dialog. */
     @Throws(Exception::class)
-    suspend fun request(tracks: List<DiscoverTrack>): Int = client.addLock.withLock {
+    override suspend fun request(tracks: List<DiscoverTrack>): Int = client.addLock.withLock {
         var added = 0
         var failure: Exception? = null
         tracks.filter { it.mixKey != null }.groupBy { it.mixKey!! }.forEach { (key, songs) ->
@@ -391,17 +391,17 @@ class SoulSyncDiscovery internal constructor(private val client: SoulSyncClient)
     }
 
     /** Absolute URL for SoulSync-relative images. */
-    fun url(path: String): String = if (path.startsWith("/")) client.base + path else path
+    override fun url(path: String): String = if (path.startsWith("/")) client.base + path else path
 
     /** Headers needed to load [url]: SoulSync's own images need the key. */
-    fun imageHeaders(url: String): Map<String, String> =
+    override fun imageHeaders(url: String): Map<String, String> =
         if (url.startsWith(client.base + "/")) mapOf("Authorization" to "Bearer ${client.settings.apiKey.trim()}") else emptyMap()
 
     /** Navidrome cover id for an image SoulSync serves from the library, so it loads without SoulSync. */
-    fun coverArtOf(url: String): String? = coverArt(url)
+    override fun coverArtOf(url: String): String? = coverArt(url)
 
     /** Cache key for an image that's the same at home and away, where SoulSync's address differs. */
-    fun imageKey(url: String): String = if (url.startsWith(client.base + "/")) "soulsync:" + url.removePrefix(client.base) else url
+    override fun imageKey(url: String): String = if (url.startsWith(client.base + "/")) "soulsync:" + url.removePrefix(client.base) else url
 
     private fun coverArt(path: String): String? = path.substringAfter("/api/navidrome/cover/", "").substringBefore("?").ifEmpty { null }
 

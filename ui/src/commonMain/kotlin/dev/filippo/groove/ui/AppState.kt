@@ -507,6 +507,9 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     fun status(track: RemoteTrack): TrackAcquire? = acquire?.track(track)
     fun status(album: RemoteAlbum): AlbumAcquire? = acquire?.album(album)
 
+    val discoverName: String get() = soulSync?.backend?.displayName ?: "Discovery"
+    val discoverQueue: String get() = soulSync?.backend?.queueLabel ?: "wishlist"
+
     private fun run(keys: List<String>, block: suspend () -> String) {
         if (keys.any { it in requesting }) return
         requesting.addAll(keys)
@@ -516,31 +519,32 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
                 refreshSoulSync(force = true)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                showMessage(e.message ?: "SoulSync request failed")
+                showMessage(e.message ?: "$discoverName request failed")
             } finally {
                 requesting.removeAll(keys)
             }
         }
     }
 
-    private fun added(n: Int, what: String) = if (n == 0) "Already in your library or wishlist" else "Added $what to the SoulSync wishlist"
+    private fun added(n: Int, what: String) =
+        if (n == 0) "Already in your library or $discoverQueue"
+        else "Added $what to the $discoverName $discoverQueue"
 
-    /** Wishlists an album's tracks (all of them when [trackIds] is empty). */
+    /** Requests an album's tracks (all of them when [trackIds] is empty). */
     fun request(album: RemoteAlbum, trackIds: List<String> = emptyList()) {
         val ss = soulSync ?: return
         run(listOf(if (trackIds.size == 1) trackIds[0] else album.id)) { ss.request(album, trackIds).let { added(it, tracks(it)) } }
     }
 
-    /** Wishlists a single track, looking up its album first. */
+    /** Requests a single track. */
     fun request(track: RemoteTrack) {
         val ss = soulSync ?: return
         run(listOf(track.id)) {
-            val detail = ss.albumById(track.albumId, track.albumTitle, track.artist)
-            added(ss.request(detail.album, listOf(track.id)), "“${track.title}”")
+            added(ss.requestTrack(track), "“${track.title}”")
         }
     }
 
-    /** Wishlists SoulSync recommendations; [key] marks the whole set as busy. */
+    /** Requests recommendations; [key] marks the whole set as busy. */
     fun requestDiscover(list: List<DiscoverTrack>, key: String? = null) {
         val ss = soulSync ?: return
         if (list.isEmpty()) return
@@ -555,19 +559,19 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
         if (albums.isEmpty()) return
         run(albums.map { it.id }) {
             val n = ss.requestAlbums(albums)
-            "Added ${tracks(n)} from ${if (albums.size == 1) albums[0].title else "${albums.size} albums"} to the SoulSync wishlist"
+            "Added ${tracks(n)} from ${if (albums.size == 1) albums[0].title else "${albums.size} albums"} to the $discoverName $discoverQueue"
         }
     }
 
     fun unwish(status: TrackAcquire, title: String) {
         val ss = soulSync ?: return
         val id = status.wishlistId ?: return
-        run(listOf(id)) { ss.removeTrack(id); "Removed “$title” from the wishlist" }
+        run(listOf(id)) { ss.removeTrack(id); "Removed “$title” from the $discoverQueue" }
     }
 
     fun unwish(album: RemoteAlbum) {
         val ss = soulSync ?: return
-        run(listOf(album.id)) { ss.removeAlbum(album); "Removed ${album.title} from the wishlist" }
+        run(listOf(album.id)) { ss.removeAlbum(album); "Removed ${album.title} from the $discoverQueue" }
     }
 
     fun logout() {
