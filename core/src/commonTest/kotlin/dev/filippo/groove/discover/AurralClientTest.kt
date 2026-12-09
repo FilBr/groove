@@ -320,4 +320,50 @@ class AurralClientTest {
         assertTrue("aurralLocalUrl" in SYNCED_KEYS)
         assertTrue("acquireBackend" in SYNCED_KEYS)
     }
+
+    @Test
+    fun findAlbumFallsBackToDiscographyAndParsesWrappedTracks() = runTest {
+        val artistMbid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        val albumMbid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        val client = AurralClient(
+            HttpClient(MockEngine { req ->
+                when (req.url.encodedPath) {
+                    "/api/search/unified" -> {
+                        val q = req.url.parameters["q"].orEmpty()
+                        if (q.equals("Queen", ignoreCase = true)) {
+                            respond("""{"artists":[{"id":"$artistMbid","name":"Queen"}],"albums":[],"tracks":[]}""", HttpStatusCode.OK, jsonHeaders)
+                        } else {
+                            // Simulates MusicBrainz unified search missing the album for combined "Queen A Night at the Opera".
+                            respond("""{"artists":[],"albums":[],"tracks":[]}""", HttpStatusCode.OK, jsonHeaders)
+                        }
+                    }
+                    "/api/artists/$artistMbid" -> respond(
+                        """{"id":"$artistMbid","name":"Queen","release-groups":[{"id":"$albumMbid","title":"A Night at the Opera","first-release-date":"1975-11-21","primary-type":"Album","secondary-types":[]}]}""",
+                        HttpStatusCode.OK,
+                        jsonHeaders,
+                    )
+                    "/api/artists/release-group/$albumMbid" -> respond(
+                        """{"id":"$albumMbid","title":"A Night at the Opera","first-release-date":"1975-11-21","primary-type":"Album","secondary-types":[],"artist-credit":[{"name":"Queen","artist":{"id":"$artistMbid","name":"Queen"}}]}""",
+                        HttpStatusCode.OK,
+                        jsonHeaders,
+                    )
+                    "/api/artists/release-group/$albumMbid/tracks" -> respond(
+                        """{"media":[{"position":1,"tracks":[{"position":1,"title":"Death on Two Legs","recording":{"id":"rec-1","title":"Death on Two Legs","length":223000}},{"position":11,"title":"Bohemian Rhapsody","recording":{"id":"rec-11","title":"Bohemian Rhapsody","length":354000}}]}]}""",
+                        HttpStatusCode.OK,
+                        jsonHeaders,
+                    )
+                    else -> respond("{}", HttpStatusCode.NotFound, jsonHeaders)
+                }
+            }),
+            AurralSettings("http://aurral.test", "secret-key"),
+        )
+
+        val matched = client.findAlbum("Queen", "A Night at the Opera")
+        assertNotNull(matched)
+        assertEquals(albumMbid, matched.id)
+
+        val detail = client.album(matched)
+        assertEquals(listOf("Death on Two Legs", "Bohemian Rhapsody"), detail.tracks.map { it.title })
+        assertEquals(listOf(1, 11), detail.tracks.map { it.number })
+    }
 }

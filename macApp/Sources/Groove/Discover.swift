@@ -531,10 +531,7 @@ struct MissingTracks: View {
         }
         .task(id: "\(album.id)|\(model.soulSync?.baseUrl ?? "")|\(model.showMissing)") {
             guard model.discoverEnabled, let soulSync = model.soulSync, let artist = album.artist else { return }
-            guard let found = try? await soulSync.search(query: "\(artist) \(album.name)") else { return }
-            let candidates = found.albums.filter { Names.shared.sameArtist(a: $0.artist, b: artist) }
-            guard let match = candidates.first(where: { $0.title.lowercased() == album.name.lowercased() })
-                    ?? candidates.first(where: { Names.shared.same(a: $0.title, b: album.name) }),
+            guard let match = try? await soulSync.findAlbum(artist: artist, title: album.name),
                   let detail = try? await soulSync.album(album: match) else { return }
             withAnimation(.easeOut(duration: 0.25)) { remote = detail }
         }

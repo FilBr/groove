@@ -628,7 +628,7 @@ internal fun AurralSummaryRow(pitchSubtitle: Boolean = false) {
         ) { primary, local ->
             core.testAurral(primary[0], primary[1])
             core.saveAurral(primary[0], primary[1])
-            if (local.isNotBlank()) core.testAurralLocal(local)
+            // Save the optional local address without blocking setup when away from home; recheckDiscover probes it automatically.
             core.saveAurralLocal(local)
             rev++
         }
@@ -687,7 +687,7 @@ internal fun SoulSyncSummaryRow(pitchSubtitle: Boolean = false) {
         ) { primary, local ->
             core.testSoulSync(primary[0], primary[1])
             core.saveSoulSync(primary[0], primary[1])
-            if (local.isNotBlank()) core.testSoulSyncLocal(local)
+            // Save the optional local address without blocking setup when away from home; recheckDiscover probes it automatically.
             core.saveSoulSyncLocal(local)
             rev++
         }

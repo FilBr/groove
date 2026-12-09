@@ -993,6 +993,7 @@ class GrooveCore internal constructor(
     @Throws(Exception::class)
     suspend fun testLocalServer(url: String): String {
         val c = _credentials.value ?: throw Exception("Sign in first")
+        if (!atHome()) return "Saved for home Wi-Fi"
         val base = url.trim().trimEnd('/').let { if ("://" in it) it else "http://$it" }
         return runCatching { withTimeout(4_000) { SubsonicClient(http, c, null, base).ping() }; "Reachable" }
             .getOrElse { throw Exception("Not reachable: ${redact(it.message) ?: it::class.simpleName}") }
@@ -1361,6 +1362,7 @@ class GrooveCore internal constructor(
     @Throws(Exception::class)
     suspend fun testSoulSyncLocal(url: String): String {
         val settings = soulSyncSettings.takeIf { it.configured } ?: throw Exception("Connect SoulSync first")
+        if (!atHome()) return "Saved for home Wi-Fi"
         val base = url.trim().let { if ("://" in it) it else "http://$it" }
         return runCatching { withTimeout(4_000) { SoulSyncClient(http, settings.copy(url = base)).check() }; "SoulSync answers here" }
             .getOrElse { throw Exception("Not reachable from here: ${redact(it.message) ?: it::class.simpleName}") }
@@ -1377,6 +1379,7 @@ class GrooveCore internal constructor(
     @Throws(Exception::class)
     suspend fun testAurralLocal(url: String): String {
         val settings = aurralSettings.takeIf { it.configured } ?: throw Exception("Connect Aurral first")
+        if (!atHome()) return "Saved for home Wi-Fi"
         val base = url.trim().let { if ("://" in it) it else "http://$it" }
         return runCatching { withTimeout(4_000) { AurralClient(http, settings.copy(url = base)).check() }; "Aurral answers here" }
             .getOrElse { throw Exception("Not reachable from here: ${redact(it.message) ?: it::class.simpleName}") }

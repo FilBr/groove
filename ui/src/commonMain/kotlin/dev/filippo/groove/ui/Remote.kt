@@ -528,9 +528,7 @@ fun MissingTracks(album: AlbumDetail) {
     if (ss == null || !app.discoverEnabled || artist == null) return
     LaunchedEffect(ss) { app.followSoulSync() }
     val remote = (load(ss, album.id) {
-        val candidates = ss.search("$artist ${album.name}").albums.filter { Names.sameArtist(it.artist, artist) }
-        val match = candidates.firstOrNull { it.title.equals(album.name, ignoreCase = true) } ?: candidates.firstOrNull { Names.same(it.title, album.name) }
-        match?.let { ss.album(it) }
+        ss.findAlbum(artist, album.name)?.let { ss.album(it) }
     }.value as? Load.Ok)?.value ?: return
     val missing = Names.missing(remote, album.song)
     if (missing.isEmpty()) return

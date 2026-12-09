@@ -505,9 +505,7 @@ struct AurralRow: View {
             ) { values, local in
                 _ = try await model.core.testAurral(url: values[0], apiKey: values[1])
                 model.core.saveAurral(url: values[0], apiKey: values[1])
-                if !local.isEmpty {
-                    _ = try await model.core.testAurralLocal(url: local)
-                }
+                // Save the optional local address without blocking setup when away from home; recheckDiscover probes it automatically.
                 model.core.saveAurralLocal(url: local)
                 model.connectionsChanged()
             }
@@ -562,9 +560,7 @@ struct SoulSyncRow: View {
             ) { values, local in
                 _ = try await model.core.testSoulSync(url: values[0], apiKey: values[1])
                 model.core.saveSoulSync(url: values[0], apiKey: values[1])
-                if !local.isEmpty {
-                    _ = try await model.core.testSoulSyncLocal(url: local)
-                }
+                // Save the optional local address without blocking setup when away from home; recheckDiscover probes it automatically.
                 model.core.saveSoulSyncLocal(url: local)
                 model.connectionsChanged()
             }

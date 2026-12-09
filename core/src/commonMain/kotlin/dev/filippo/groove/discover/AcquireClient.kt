@@ -75,6 +75,22 @@ interface AcquireClient {
     @Throws(Exception::class)
     suspend fun discography(artistId: String, artistName: String): List<RemoteAlbum>
 
+    /** Finds the remote album matching a library album, falling back from search to artist discography. */
+    @Throws(Exception::class)
+    suspend fun findAlbum(artist: String, title: String): RemoteAlbum? {
+        fun pick(albums: List<RemoteAlbum>): RemoteAlbum? {
+            val byArtist = albums.filter { Names.sameArtist(it.artist, artist) }
+            return byArtist.firstOrNull { it.title.equals(title, ignoreCase = true) }
+                ?: byArtist.firstOrNull { Names.same(it.title, title) }
+        }
+        runCatching { pick(search("$artist $title").albums) }.getOrNull()?.let { return it }
+        runCatching { pick(search(title).albums) }.getOrNull()?.let { return it }
+        val remoteArtist = runCatching { findArtist(artist) }.getOrNull() ?: return null
+        val releases = runCatching { discography(remoteArtist.id, remoteArtist.name) }.getOrNull().orEmpty()
+        return releases.firstOrNull { it.title.equals(title, ignoreCase = true) }
+            ?: releases.firstOrNull { Names.same(it.title, title) }
+    }
+
     @Throws(Exception::class)
     suspend fun album(album: RemoteAlbum): RemoteAlbumDetail
 

@@ -227,11 +227,12 @@ class AurralClient(
             return cached.copy(detail = cached.detail.copy(album = merged))
         }
         val encoded = id.encodeURLPathPart()
-        val (rg, rawTracks) = coroutineScope {
+        val (rg, rawTracksElement) = coroutineScope {
             val rgJob = async { runCatching { getJson("/api/artists/release-group/$encoded") as? JsonObject }.getOrNull() }
-            val tracksJob = async { getJson("/api/artists/release-group/$encoded/tracks") as? JsonArray ?: JsonArray(emptyList()) }
+            val tracksJob = async { runCatching { getJson("/api/artists/release-group/$encoded/tracks") }.getOrNull() }
             rgJob.await() to tracksJob.await()
         }
+        val rawTracks = extractTrackEntries(rawTracksElement).ifEmpty { extractTrackEntries(rg) }
         val credit = rg?.let { firstCredit(it) }
         val artistMbid = credit?.second ?: artistMbidsByAlbum[id]
         if (!artistMbid.isNullOrBlank()) artistMbidsByAlbum[id] = artistMbid
@@ -254,14 +255,19 @@ class AurralClient(
             trackCount = known?.trackCount ?: 0,
             source = "musicbrainz",
         )
-        val trackMetas = rawTracks.mapIndexedNotNull { idx, element ->
-            val o = element as? JsonObject ?: return@mapIndexedNotNull null
-            val trackId = o.str("id") ?: o.str("mbid") ?: return@mapIndexedNotNull null
-            val trackTitle = o.str("title") ?: o.str("trackName") ?: return@mapIndexedNotNull null
+        val trackMetas = rawTracks.mapIndexedNotNull { idx, (discHint, o) ->
+            val rec = o["recording"] as? JsonObject
+            val trackTitle = o.str("title") ?: o.str("trackName") ?: o.str("name") ?: rec?.str("title") ?: return@mapIndexedNotNull null
+            val number = o.int("trackNumber") ?: o.int("position") ?: o.str("number")?.toIntOrNull() ?: (idx + 1)
+            val disc = o.int("discNumber") ?: o.int("disc") ?: discHint
+            val trackMbid = o.str("mbid") ?: o.str("recordingMbid") ?: o.str("recordingId") ?: rec?.str("id") ?: o.str("id")
+            val trackId = o.str("id") ?: trackMbid ?: "$id:$disc:$number"
             val credits = o.list("credits").mapNotNull { (it as? JsonObject)?.str("name") }.filter { it.isNotBlank() }
-            val duration = (o["length"] as? JsonPrimitive)?.longOrNull ?: 0L
-            val number = o.int("trackNumber") ?: o.int("position") ?: (idx + 1)
-            val disc = o.int("discNumber") ?: 1
+                .ifEmpty { listOfNotNull(firstCredit(o).first ?: rec?.let { firstCredit(it).first }) }
+            val duration = (o["length"] as? JsonPrimitive)?.longOrNull
+                ?: (o["durationMs"] as? JsonPrimitive)?.longOrNull
+                ?: (rec?.get("length") as? JsonPrimitive)?.longOrNull
+                ?: 0L
             val releaseMbid = o.str("releaseMbid")?.takeIf { UUID_RE.matches(it) }
             AurralTrackMeta(
                 track = RemoteTrack(
@@ -275,7 +281,7 @@ class AurralClient(
                     number = number,
                     disc = disc,
                 ),
-                trackMbid = o.str("mbid") ?: trackId,
+                trackMbid = trackMbid,
                 releaseMbid = releaseMbid,
                 artistMbid = artistMbid,
             )
@@ -586,19 +592,42 @@ class AurralClient(
         return RemoteArtist(id, name, resolveUrl(o.str("image")), "musicbrainz")
     }
 
+    private fun extractTrackEntries(element: JsonElement?): List<Pair<Int, JsonObject>> {
+        if (element == null) return emptyList()
+        if (element is JsonArray) return element.mapNotNull { (it as? JsonObject)?.let { o -> 1 to o } }
+        val obj = element as? JsonObject ?: return emptyList()
+        val direct = obj.list("tracks").ifEmpty { obj.list("items") }.ifEmpty { obj.list("recordings") }.ifEmpty { obj.list("data") }
+        if (direct.isNotEmpty()) return direct.mapNotNull { (it as? JsonObject)?.let { o -> 1 to o } }
+        val media = obj.list("media").ifEmpty { obj.list("discs") }
+        if (media.isNotEmpty()) {
+            return buildList {
+                media.forEachIndexed { idx, m ->
+                    val mo = m as? JsonObject ?: return@forEachIndexed
+                    val disc = mo.int("position") ?: mo.int("discNumber") ?: (idx + 1)
+                    mo.list("tracks").mapNotNull { it as? JsonObject }.forEach { add(disc to it) }
+                }
+            }
+        }
+        return emptyList()
+    }
+
     private fun JsonElement.toAurralSearchAlbum(): RemoteAlbum? {
         val o = this as? JsonObject ?: return null
         val id = o.str("id") ?: return null
         val title = o.str("title") ?: return null
-        val artistMbid = o.str("artistMbid")
+        val credit = firstCredit(o)
+        val artistMbid = o.str("artistMbid") ?: credit.second
         if (!artistMbid.isNullOrBlank()) artistMbidsByAlbum[id] = artistMbid
         return RemoteAlbum(
             id = id,
             title = title,
-            artist = o.str("artistName").orEmpty(),
+            artist = o.str("artistName") ?: o.str("artist") ?: credit.first.orEmpty(),
             imageUrl = resolveUrl(o.str("coverUrl")),
-            releaseDate = o.str("releaseDate").orEmpty(),
-            albumType = normalizeAlbumType(o.str("primaryType"), o.stringList("secondaryTypes")),
+            releaseDate = o.str("releaseDate") ?: o.str("first-release-date").orEmpty(),
+            albumType = normalizeAlbumType(
+                o.str("primaryType") ?: o.str("primary-type"),
+                o.stringList("secondaryTypes").ifEmpty { o.stringList("secondary-types") },
+            ),
             trackCount = o.int("trackCount") ?: 0,
             source = "musicbrainz",
         )
