@@ -128,14 +128,17 @@ internal class AutoRadio(
 
     init {
         scope.launch {
-            player.state.map { it.index to it.queue.size }.distinctUntilChanged().collect { extendIfNeeded() }
+            player.state.map { Triple(it.current?.id, it.index, it.queue.size) }.distinctUntilChanged().collect { extendIfNeeded() }
         }
     }
 
     private fun extendIfNeeded() {
         val s = player.state.value
         val song = s.current ?: return
-        if (seededFrom != null && seededFrom != song.id) seededFrom = null
+        if (seededFrom != null && seededFrom != song.id) {
+            fetch?.cancel()
+            seededFrom = null
+        }
         val remaining = s.queue.size - 1 - s.index
         if (!_enabled || s.repeat != RepeatMode.OFF || remaining > TRIGGER_REMAINING || song.id == seededFrom || fetch?.isActive == true) return
         launchLocalFetch(song, blocked = blockedIds(s.queue, s.index))

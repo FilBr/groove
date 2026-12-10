@@ -166,7 +166,7 @@ struct SearchView: View {
 
     private func play(_ top: TopResult) {
         switch top {
-        case .song(let song): model.play([song])
+        case .song(let song): model.playSingleSong(song)
         case .album(let album): model.playAlbum(album.id)
         case .artist(let artist):
             Task {

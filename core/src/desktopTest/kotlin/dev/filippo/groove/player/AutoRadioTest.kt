@@ -227,4 +227,44 @@ class AutoRadioTest {
             http.close()
         }
     }
+
+    @Test
+    fun switchingBetweenSingleSongQueuesCancelsStaleFetchAndSeedsNewSong() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakeEngine()
+        val http = HttpClient(MockEngine { req ->
+            val id = req.url.parameters["id"].orEmpty()
+            if (id == "seed-a") {
+                delay(400)
+                respond(subsonic(""""similarSongs":{"song":[]}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            } else if (req.url.encodedPath.endsWith("/getSimilarSongs")) {
+                val songs = (1..22).map { songJson("for-b-$it") }
+                respond(subsonic(""""similarSongs":{"song":[${songs.joinToString(",")}]}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            } else {
+                respond(subsonic(""""similarSongs2":{"song":[]}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        })
+        try {
+            val client = SubsonicClient(http, Credentials("https://navi.test", "u", "t", "s"))
+            val player = PlayerController(engine, { client }, scope)
+            val store = MemoryStore().apply { write(AutoRadio.KEY, "1") }
+            val radio = AutoRadio(store, player, { client }, scope, { emptySet() })
+            assertTrue(radio.enabled)
+
+            player.load(listOf(Song("seed-a", "Song A", "Artist A", artistId = "ar-a", duration = 180)), 0, play = true)
+            delay(50)
+            // Switch directly to another 1-song queue (same index=0, size=1) while seed-a is still in flight.
+            player.load(listOf(Song("seed-b", "Song B", "Artist B", artistId = "ar-b", duration = 180)), 0, play = true)
+
+            withTimeout(5_000) {
+                while (player.state.value.queue.size < 1 + AutoRadio.TARGET_BATCH) delay(25)
+            }
+            assertEquals("seed-b", player.state.value.current?.id)
+            assertEquals(1 + AutoRadio.TARGET_BATCH, player.state.value.queue.size)
+            assertTrue(player.state.value.queue.drop(1).all { it.id.startsWith("for-b-") })
+        } finally {
+            scope.cancel()
+            http.close()
+        }
+    }
 }

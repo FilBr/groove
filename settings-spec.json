@@ -341,9 +341,10 @@
       "controls": [
         {
           "id": "aurral",
-          "platforms": ["macos", "android", "windows"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "AurralRow|aurralSettings",
+          "iosPattern": "aurralSettings",
           "composePattern": "AurralSummaryRow|aurralSettings"
         },
         {
@@ -356,9 +357,10 @@
         },
         {
           "id": "acquireBackend",
-          "platforms": ["macos", "android", "windows"],
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": true,
           "macPattern": "saveAcquireBackend|AcquireBackend",
+          "iosPattern": "saveAcquireBackend|AcquireBackend",
           "composePattern": "saveAcquireBackend|AcquireBackend"
         },
         {

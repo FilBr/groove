@@ -348,7 +348,7 @@ struct IOSDiscoverView: View {
                 } else if loading {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 240)
                 } else {
-                    ContentUnavailableView("Discover Unavailable", systemImage: "sparkles", description: Text("Connect SoulSync in Settings to browse discovery mixes."))
+                    ContentUnavailableView("Discover Unavailable", systemImage: "sparkles", description: Text("Connect Aurral or SoulSync in Settings to browse discovery mixes."))
                 }
             }
             .grooveHorizontalPagePadding()

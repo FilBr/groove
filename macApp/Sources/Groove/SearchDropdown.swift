@@ -171,7 +171,7 @@ struct SearchDropdown: View {
             }
             entries += r.song.prefix(3).map { s in
                 .init(id: "song-\(s.id)", title: s.title, detail: ["Song", s.artist].compactMap { $0 }.joined(separator: " · "), coverArt: s.coverArt, serverId: model.serverId(of: s.id)) {
-                    history.addSong(song: s); done(); model.play([s])
+                    history.addSong(song: s); done(); model.playSingleSong(s)
                 }
             }
             entries += r.album.prefix(3).map { a in
@@ -199,7 +199,7 @@ struct SearchDropdown: View {
     private func pick(_ item: RecentSearch) {
         done()
         switch item.kind {
-        case .song: if let song = item.song { model.play([song]) }
+        case .song: if let song = item.song { model.playSingleSong(song) }
         case .album: open(.album(item.id))
         case .artist: open(.artist(item.id))
         case .playlist: open(.playlist(item.id))

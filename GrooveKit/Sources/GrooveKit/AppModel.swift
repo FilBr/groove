@@ -332,7 +332,7 @@ public final class AppModel {
                 let active = d.active.mapValues { Int($0.floatValue * 20) * 5 }
                 if active != downloadActive { downloadActive = active }
             },
-            watch(core.soulSync) { [unowned self] (c: AcquireClient?) in
+            watch(core.soulSync) { [unowned self] (c: (any AcquireClient)?) in
                 soulSync = c
                 acquire = nil
                 acquireStamp = .distantPast
@@ -470,6 +470,13 @@ public final class AppModel {
         case "song": play([songs[index]])
         case "radio": startSongRadio(songs[index])
         default: play(songs, at: index)
+        }
+    }
+    public func playSingleSong(_ song: Song) {
+        if UserDefaults.standard.string(forKey: UIKey.doubleClick) == "radio" {
+            startSongRadio(song)
+        } else {
+            play([song])
         }
     }
     public func playAlbum(_ id: String, shuffle: Bool = false) {

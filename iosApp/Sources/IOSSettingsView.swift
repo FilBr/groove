@@ -807,25 +807,69 @@ private struct IOSNetworkSettings: View {
 
 private struct IOSServicesSettings: View {
     @Environment(AppModel.self) private var model
+    @State private var aurralUrl = ""
+    @State private var aurralKey = ""
+    @State private var aurralLocalUrl = ""
     @State private var soulSyncUrl = ""
     @State private var soulSyncKey = ""
+    @State private var soulSyncLocalUrl = ""
     @State private var spotifyId = ""
     @State private var spotifySecret = ""
     @State private var youtubeKey = ""
 
     var body: some View {
         @Bindable var model = model
+        let hasAurral = model.connections { $0.aurralSettings.configured }
+        let hasSoulSync = model.connections { $0.soulSyncSettings.configured }
         Form {
-            Section("SoulSync & Discovery") {
+            Section("Aurral") {
+                TextField("Aurral URL", text: $aurralUrl)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                SecureField("API key", text: $aurralKey)
+                TextField("Local address (optional)", text: $aurralLocalUrl)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                Button("Save Aurral") {
+                    model.core.saveAurral(url: aurralUrl.trimmingCharacters(in: .whitespacesAndNewlines), apiKey: aurralKey)
+                    model.core.saveAurralLocal(url: aurralLocalUrl.trimmingCharacters(in: .whitespacesAndNewlines))
+                    model.connectionsChanged()
+                    model.showToast("Saved Aurral")
+                }
+            }
+
+            Section("SoulSync") {
                 TextField("SoulSync URL", text: $soulSyncUrl)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                 SecureField("API key", text: $soulSyncKey)
+                TextField("Local address (optional)", text: $soulSyncLocalUrl)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
                 Button("Save SoulSync") {
                     model.core.saveSoulSync(url: soulSyncUrl.trimmingCharacters(in: .whitespacesAndNewlines), apiKey: soulSyncKey)
+                    model.core.saveSoulSyncLocal(url: soulSyncLocalUrl.trimmingCharacters(in: .whitespacesAndNewlines))
                     model.connectionsChanged()
                     model.showToast("Saved SoulSync")
+                }
+            }
+
+            Section("Discovery") {
+                if hasAurral && hasSoulSync {
+                    Picker("Active backend", selection: Binding(
+                        get: { model.soulSync?.backend ?? model.connections { $0.preferredAcquireBackend } },
+                        set: {
+                            model.core.saveAcquireBackend(backend: $0)
+                            model.connectionsChanged()
+                        }
+                    )) {
+                        Text("Aurral").tag(AcquireBackend.aurral)
+                        Text("SoulSync").tag(AcquireBackend.soulsync)
+                    }
                 }
                 Toggle("Show missing music in library", isOn: $model.showMissing)
             }
@@ -852,9 +896,14 @@ private struct IOSServicesSettings: View {
             }
         }
         .onAppear {
+            let au = model.core.aurralSettings
+            aurralUrl = au.url
+            aurralKey = au.apiKey
+            aurralLocalUrl = au.localUrl
             let ss = model.core.soulSyncSettings
             soulSyncUrl = ss.url
             soulSyncKey = ss.apiKey
+            soulSyncLocalUrl = ss.localUrl
             spotifyId = model.core.spotifyClientId
             spotifySecret = model.core.spotifyClientSecret
             youtubeKey = model.core.youTubeApiKey

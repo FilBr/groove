@@ -46,6 +46,9 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 - [ ] **Check (iOS / CarPlay):** physical iPhone/iPad device run and Xcode CarPlay Simulator (physical car head unit requires Apple `com.apple.developer.carplay-audio` entitlement)
 - [x] **Cross-platform testing & CI:** `scripts/check-contracts.py` (5-platform version parity, `Info.plist`/`project.yml`/Android manifest validation, SwiftUI/Compose footgun guards), `GrooveKitTests` (`swift test`: `DefaultsStore` deadlock regression, `Palette`, `Appearance`, `GrooveCore` queue handover), headless Compose UI tests (`:ui:desktopTest` via `ImageComposeScene`: `QueuePane` swipe-remove/move, `LoginScreen`, `NowPlayingScreen`, 2/3-col `WideLayout`, all 7 `SettingsPageScreen`s, `DemoLibraryUiTest`), deterministic `--demo` / `-GrooveDemoMode YES` fixture mode (`DemoFixtures`) across Apple & Desktop, live iOS/iPadOS `GrooveUITests` (XCUITest on iPad Simulator), repeatable live Docker IT script (`scripts/it-live-servers.sh`), unified `scripts/test-all.sh`, and `.github/workflows/ci.yml`
 
+#### Aurral discovery & acquisition (`feat/aurral`)
+- [x] `AcquireClient` abstraction + `AurralClient` (`X-Api-Key`, MusicBrainz catalog/search, selective track & full-album requests, Discover shelves, offline cache, Settings UI & sync parity across all 5 platforms); fixed off-LAN local-URL setup timeout, multi-step `findAlbum` + wrapped-track parsing, and single-song `AutoRadio` queue switching race
+
 ### Mac resource usage (target: Feishin + mpv ≈ 14% CPU playing, ~0% paused)
 
 - [x] Lyric preview `TimelineView` re-laid out the whole window 4×/s → replaced with `lyricLine` that changes only when the line does (paused: 55% → 0.1% in release)
