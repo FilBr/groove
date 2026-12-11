@@ -1,5 +1,5 @@
 import AppKit
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 /// What a collection header can save for offline listening.
@@ -286,7 +286,7 @@ private struct DownloadTile: View {
     var body: some View {
         let progress = model.downloads.progress[collection.id]
         VStack(alignment: .leading, spacing: 0) {
-            CoverView(coverArt: collection.coverArt, size: 400, corner: 10)
+            CoverView(coverArt: collection.coverArt, size: 400, corner: 10, serverId: model.serverId(of: collection.id))
                 .background { if hovered { TileShadow(corner: 10, y: 5) } }
                 .overlay(alignment: .bottomTrailing) {
                     if hovered {

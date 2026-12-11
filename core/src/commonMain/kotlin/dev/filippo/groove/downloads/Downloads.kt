@@ -1,5 +1,7 @@
 package dev.filippo.groove.downloads
 
+import dev.filippo.groove.platform.md5Hex
+import dev.filippo.groove.provider.CanonicalId
 import dev.filippo.groove.subsonic.SearchResult
 import dev.filippo.groove.subsonic.Playlist
 import dev.filippo.groove.subsonic.ArtistDetail
@@ -36,6 +38,18 @@ import kotlinx.io.writeString
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.time.Clock
+
+/** Filesystem-safe, collision-free stem for canonical or bare item IDs. */
+internal fun safeFileStem(id: String): String {
+    val simple = id.isNotEmpty() && id.length <= 120 && !id.startsWith("cid_") &&
+        id.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+    return if (simple) id else "cid_${md5Hex(id)}"
+}
+
+internal fun trackFileName(songId: String, suffix: String?): String {
+    val ext = suffix?.filter { it.isLetterOrDigit() }?.ifEmpty { null } ?: "audio"
+    return "${safeFileStem(songId)}.$ext"
+}
 
 /** A file:// URI for an absolute path, with forward slashes and spaces and other specials percent-encoded. */
 internal fun fileUri(path: String): String {
@@ -123,7 +137,16 @@ class Downloads internal constructor(
     private val http: HttpClient,
     private val scope: CoroutineScope,
     private val client: () -> SubsonicClient?,
+    private val resolveDownload: ((String) -> Pair<String, Map<String, String>>?)?,
+    private val resolveCover: ((coverArt: String, serverId: String?, size: Int) -> Pair<String, Map<String, String>>?)?,
 ) {
+    internal constructor(
+        http: HttpClient,
+        scope: CoroutineScope,
+        client: () -> SubsonicClient?,
+    ) : this(http, scope, client, null, null)
+    private data class CoverRef(val coverArt: String, val serverId: String?)
+
     private val json = Json { ignoreUnknownKeys = true }
     private val lock = Mutex()
     private var dir: Path? = null
@@ -143,7 +166,7 @@ class Downloads internal constructor(
     private val _state = MutableStateFlow(DownloadsState())
     val state: StateFlow<DownloadsState> = _state.asStateFlow()
 
-    internal val cache = SongCache(http, scope, client, { it in index.files }) { ids, bytes ->
+    internal val cache = SongCache(http, scope, client, { it in index.files }, resolveDownload) { ids, bytes ->
         _state.update { it.copy(cached = ids, cacheBytes = bytes) }
     }
 
@@ -179,30 +202,59 @@ class Downloads internal constructor(
     }
 
     /** Saved copy of a cover or artist picture, or null to load it from the server. */
-    fun coverPath(coverArt: String?): String? {
+    fun coverPath(coverArt: String?): String? = coverPath(coverArt, null)
+
+    fun coverPath(coverArt: String?, serverId: String?): String? {
         val base = dir ?: return null
-        val name = coverArt?.let(::coverFile)?.takeIf { it in covers } ?: return null
+        val key = coverArt?.takeIf { it.isNotEmpty() }?.let { coverKey(it, serverId) } ?: return null
+        val name = coverFile(key).takeIf { it in covers } ?: return null
         return Path(base, "covers", name).toString()
     }
 
-    private fun coverFile(coverArt: String) = coverArt.map { if (it.isLetterOrDigit() || it in "._-") it else '_' }.joinToString("")
+    /** Writes pre-generated artwork bytes (used by `--demo` mode) into the local covers directory. */
+    fun seedCover(coverArt: String, serverId: String?, bytes: ByteArray) {
+        val base = dir ?: return
+        if (coverArt.isEmpty() || bytes.isEmpty()) return
+        val name = coverFile(coverKey(coverArt, serverId))
+        runCatching {
+            val coversDir = Path(base, "covers")
+            SystemFileSystem.createDirectories(coversDir)
+            val dest = Path(coversDir, name)
+            SystemFileSystem.sink(dest).buffered().use { it.write(bytes) }
+            covers = covers + name
+        }
+    }
+
+    private fun coverKey(coverArt: String, serverId: String?): String =
+        if (!serverId.isNullOrEmpty() && CanonicalId.parse(coverArt) == null) CanonicalId(serverId, coverArt).encode() else coverArt
+
+    private fun coverFile(coverKey: String): String {
+        val simple = coverKey.isNotEmpty() && coverKey.length <= 120 && !coverKey.startsWith("cid_") &&
+            coverKey.all { it.isLetterOrDigit() || it in "._-" }
+        return if (simple) coverKey else "cid_${md5Hex(coverKey)}"
+    }
 
     /** Covers of saved collections and their songs' albums, plus album artists' pictures. */
-    private fun wantedCovers(): Set<String> =
-        (index.collections.mapNotNull { it.coverArt } + index.songs.values.mapNotNull { it.coverArt } + artists().mapNotNull { it.coverArt }).toSet()
+    private fun wantedCovers(): Set<CoverRef> = buildSet {
+        index.collections.forEach { c -> c.coverArt?.let { add(CoverRef(it, CanonicalId.parse(c.id)?.serverId)) } }
+        index.songs.values.forEach { s -> s.coverArt?.let { add(CoverRef(it, CanonicalId.parse(s.id)?.serverId)) } }
+        artists().forEach { a -> a.coverArt?.let { add(CoverRef(it, CanonicalId.parse(a.id)?.serverId)) } }
+    }
 
     /** Fetches missing covers one at a time so they show offline. */
     private fun syncCovers() {
         if (coverJob?.isActive == true || !allowed.value) return
         val base = dir ?: return
         coverJob = scope.launch(Dispatchers.Default) {
-            val c = client() ?: return@launch
             runCatching { SystemFileSystem.createDirectories(Path(base, "covers")) }
-            for (id in wantedCovers()) {
-                val name = coverFile(id)
+            for (ref in wantedCovers()) {
+                val name = coverFile(coverKey(ref.coverArt, ref.serverId))
                 if (name in covers || !allowed.value) continue
+                val target = resolveCover?.invoke(ref.coverArt, ref.serverId, 600)
+                    ?: client()?.let { c -> c.coverUrl(ref.coverArt, 600)?.let { it to c.credentials.headers } }
+                    ?: continue
                 runCatching {
-                    http.prepareGet(c.coverUrl(id, 600)!!) { c.credentials.headers.forEach { (k, v) -> header(k, v) } }.execute { response ->
+                    http.prepareGet(target.first) { target.second.forEach { (k, v) -> header(k, v) } }.execute { response ->
                         val type = response.headers["Content-Type"].orEmpty()
                         if (!response.status.isSuccess() || !type.startsWith("image")) return@execute
                         val bytes = response.bodyAsChannel().readBuffer()
@@ -256,12 +308,16 @@ class Downloads internal constructor(
 
     /** Album artists of [albums], by name; pictures use Navidrome's artist cover id. */
     fun artists(): List<Artist> = albums().filter { it.artistId != null }.groupBy { it.artistId!! }
-        .map { (id, albums) -> Artist(id, albums.first().artist ?: "Unknown artist", albums.size, "ar-$id") }
+        .map { (id, albums) ->
+            val remoteId = CanonicalId.parse(id)?.remoteId ?: id
+            Artist(id, albums.first().artist ?: "Unknown artist", albums.size, "ar-$remoteId")
+        }
         .sortedBy { it.name.lowercase() }
 
     fun artist(id: String): ArtistDetail? {
         val albums = albums().filter { it.artistId == id }.ifEmpty { return null }
-        return ArtistDetail(id, albums.first().artist ?: "Unknown artist", "ar-$id", albums.size, albums)
+        val remoteId = CanonicalId.parse(id)?.remoteId ?: id
+        return ArtistDetail(id, albums.first().artist ?: "Unknown artist", "ar-$remoteId", albums.size, albums)
     }
 
     /** Saved playlists, newest first. */
@@ -393,14 +449,16 @@ class Downloads internal constructor(
         val base = dir ?: return
         // Skips songs whose collection was removed while they waited.
         if (!wantedNow(songId) || songId in index.files) return
-        val c = client() ?: error("Not signed in")
+        val target = resolveDownload?.invoke(songId)
+            ?: client()?.let { it.downloadUrl(songId) to it.credentials.headers }
+            ?: error("Not signed in")
         val song = index.songs[songId]
-        val name = songId.filter { it.isLetterOrDigit() || it == '-' || it == '_' } + "." + (song?.suffix?.takeIf { it.isNotBlank() } ?: "audio")
+        val name = trackFileName(songId, song?.suffix)
         val part = Path(base, "tracks", "$name.part")
         withContext(Dispatchers.Default) {
             try {
-                http.prepareGet(c.downloadUrl(songId)) {
-                    c.credentials.headers.forEach { (k, v) -> header(k, v) }
+                http.prepareGet(target.first) {
+                    target.second.forEach { (k, v) -> header(k, v) }
                 }.execute { response ->
                     if (!response.status.isSuccess()) error("HTTP ${response.status.value}")
                     val body = response.bodyAsChannel()
@@ -449,7 +507,7 @@ class Downloads internal constructor(
         }
         stale.keys.forEach { sizes.remove(it) }
         index = index.copy(files = index.files - stale.keys, songs = index.songs.filterKeys { it in wanted })
-        val keep = wantedCovers().map(::coverFile).toSet()
+        val keep = wantedCovers().map { coverFile(coverKey(it.coverArt, it.serverId)) }.toSet()
         val unused = covers.filter { it !in keep }
         withContext(Dispatchers.Default) { unused.forEach { runCatching { SystemFileSystem.delete(Path(base, "covers", it), mustExist = false) } } }
         covers = covers - unused.toSet()

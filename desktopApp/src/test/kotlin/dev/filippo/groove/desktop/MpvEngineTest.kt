@@ -5,7 +5,11 @@ import dev.filippo.groove.player.EngineListener
 import dev.filippo.groove.player.EngineState
 import dev.filippo.groove.player.RepeatMode
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -13,18 +17,41 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** Needs libmpv and ffmpeg installed; plays silent output (`ao=null`). */
+/** Needs libmpv installed; generates pure-Kotlin WAV sine tones and plays to silent output (`ao=null`). */
 class MpvEngineTest {
     private lateinit var engine: MpvEngine
     private val states = CopyOnWriteArrayList<EngineState>()
     private val dir = File(System.getProperty("java.io.tmpdir"), "groove-mpv-test").apply { mkdirs() }
 
     private fun tone(name: String, seconds: Int, hz: Int): EngineItem {
-        val f = File(dir, "$name.flac")
-        if (!f.exists()) {
-            ProcessBuilder("ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=$hz:duration=$seconds", f.path).inheritIO().start().waitFor()
-        }
+        val f = File(dir, "$name.wav")
+        if (!f.exists()) writeWavTone(f, seconds, hz)
         return EngineItem(name, f.path, name, null, null, null, seconds * 1000L)
+    }
+
+    private fun writeWavTone(file: File, seconds: Int, hz: Int) {
+        val sampleRate = 8000
+        val sampleCount = sampleRate * seconds
+        val dataBytes = sampleCount * 2
+        val buf = ByteBuffer.allocate(44 + dataBytes).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put("RIFF".toByteArray())
+        buf.putInt(36 + dataBytes)
+        buf.put("WAVE".toByteArray())
+        buf.put("fmt ".toByteArray())
+        buf.putInt(16)
+        buf.putShort(1) // PCM
+        buf.putShort(1) // mono
+        buf.putInt(sampleRate)
+        buf.putInt(sampleRate * 2)
+        buf.putShort(2)
+        buf.putShort(16)
+        buf.put("data".toByteArray())
+        buf.putInt(dataBytes)
+        val step = 2.0 * PI * hz / sampleRate
+        for (i in 0 until sampleCount) {
+            buf.putShort((sin(i * step) * 8000.0).toInt().toShort())
+        }
+        file.writeBytes(buf.array())
     }
 
     private val last get() = states.lastOrNull() ?: EngineState()
@@ -94,5 +121,42 @@ class MpvEngineTest {
         waitFor(what = "added a") { it.index == 3 }
         waitFor(what = "end") { !it.playing && it.positionMs == it.durationMs }
         assertFalse(last.playing)
+    }
+
+    @Test
+    fun sendsPerItemHttpHeadersAcrossMixedQueue() {
+        val fileA = File(tone("hdr-a", 1, 440).url)
+        val fileB = File(tone("hdr-b", 1, 550).url)
+        val seen = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/a") { ex ->
+            seen["a"] = ex.requestHeaders.getFirst("X-Server").orEmpty() + "|" + ex.requestHeaders.getFirst("X-Extra").orEmpty()
+            val bytes = fileA.readBytes()
+            ex.responseHeaders.add("Content-Type", "audio/flac")
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        server.createContext("/b") { ex ->
+            seen["b"] = ex.requestHeaders.getFirst("X-Server").orEmpty() + "|" + ex.requestHeaders.getFirst("X-Extra").orEmpty()
+            val bytes = fileB.readBytes()
+            ex.responseHeaders.add("Content-Type", "audio/flac")
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val items = listOf(
+                EngineItem("s1:a", "$base/a", "A", null, null, null, 1000L, headers = mapOf("X-Server" to "one", "X-Extra" to "alpha,beta")),
+                EngineItem("s2:b", "$base/b", "B", null, null, null, 1000L, headers = mapOf("X-Server" to "two")),
+            )
+            engine.setQueue(items, 0, 0, true)
+            waitFor(what = "advance to b") { it.index == 1 }
+            waitFor(what = "end") { it.index == 1 && !it.playing && it.positionMs == it.durationMs }
+            assertEquals("one|alpha,beta", seen["a"])
+            assertEquals("two|", seen["b"])
+        } finally {
+            server.stop(0)
+        }
     }
 }

@@ -98,15 +98,18 @@ data class DownloadEntry(
     val albumName: String?,
     val progress: Double,
     val error: String?,
+    val albumId: String? = null,
 )
 
 /**
  * SoulSync client. Search, discography and wishlist calls use the same endpoints as SoulSync's web app,
  * which accept an admin API key; downloads come from the documented v1 API.
  */
-class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSettings, private val cache: ResponseCache? = null) {
+class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSettings, private val cache: ResponseCache? = null) : AcquireClient {
+    override val backend: AcquireBackend = AcquireBackend.SOULSYNC
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     internal val base = settings.url.trim().trimEnd('/')
+    override val baseUrl: String get() = base
     private val albums = mutableMapOf<String, JsonObject>()
     private val discographies = mutableMapOf<String, List<RemoteAlbum>>()
     private val searches = mutableMapOf<String, RemoteSearch>()
@@ -114,7 +117,7 @@ class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSetting
     internal val addLock = Mutex()
 
     /** SoulSync's Discover page sections. */
-    val discovery = SoulSyncDiscovery(this)
+    override val discovery = SoulSyncDiscovery(this)
 
     private fun HttpRequestBuilder.auth() {
         header("Authorization", "Bearer ${settings.apiKey.trim()}")
@@ -170,14 +173,14 @@ class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSetting
 
     /** Checks the URL and key; returns the server version when it reports one. */
     @Throws(Exception::class)
-    suspend fun check(): String {
+    override suspend fun check(): String {
         val status = getJson("/api/v1/system/status") as? JsonObject
         getJson("/api/wishlist/count")
         return (status?.get("data") as? JsonObject)?.str("version").orEmpty()
     }
 
     @Throws(Exception::class)
-    suspend fun search(query: String): RemoteSearch {
+    override suspend fun search(query: String): RemoteSearch {
         val key = query.trim().lowercase()
         searches[key]?.let { return it }
         val data = postJson("/api/enhanced-search", buildJsonObject { put("query", query.trim()) }) as JsonObject
@@ -193,7 +196,7 @@ class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSetting
 
     /** The metadata-source artist for a library artist name, if SoulSync finds a close match. */
     @Throws(Exception::class)
-    suspend fun findArtist(name: String): RemoteArtist? {
+    override suspend fun findArtist(name: String): RemoteArtist? {
         val key = Names.normalize(name)
         if (artistIds.containsKey(key)) return artistIds[key]
         val found = search(name).artists.firstOrNull { Names.normalize(it.name) == key }
@@ -203,7 +206,7 @@ class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSetting
 
     /** Albums, EPs and singles, newest first. */
     @Throws(Exception::class)
-    suspend fun discography(artistId: String, artistName: String): List<RemoteAlbum> {
+    override suspend fun discography(artistId: String, artistName: String): List<RemoteAlbum> {
         discographies[artistId]?.let { return it }
         val data = getJson("/api/artist/${artistId.encodeURLPathPart()}/discography", mapOf("artist_name" to artistName)) as JsonObject
         val source = data.str("source").orEmpty()
@@ -216,10 +219,10 @@ class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSetting
 
     /** The tracklist, cached so adding to the wishlist sends SoulSync back its own album data. */
     @Throws(Exception::class)
-    suspend fun album(album: RemoteAlbum): RemoteAlbumDetail = parseAlbum(rawAlbum(album.id, album.title, album.artist), album)
+    override suspend fun album(album: RemoteAlbum): RemoteAlbumDetail = parseAlbum(rawAlbum(album.id, album.title, album.artist), album)
 
     @Throws(Exception::class)
-    suspend fun albumById(id: String, title: String, artist: String): RemoteAlbumDetail =
+    override suspend fun albumById(id: String, title: String, artist: String): RemoteAlbumDetail =
         parseAlbum(rawAlbum(id, title, artist), null)
 
     private suspend fun rawAlbum(id: String, title: String, artist: String): JsonObject {
@@ -245,15 +248,22 @@ class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSetting
 
     /** Wishlists the given tracks of an album (all of them when [trackIds] is empty) and starts processing. */
     @Throws(Exception::class)
-    suspend fun request(album: RemoteAlbum, trackIds: List<String>): Int = addLock.withLock {
+    override suspend fun request(album: RemoteAlbum, trackIds: List<String>): Int = addLock.withLock {
         val added = add(album, trackIds.toSet())
         process()
         added
     }
 
+    /** Wishlists a single track by looking up its album first. */
+    @Throws(Exception::class)
+    override suspend fun requestTrack(track: RemoteTrack): Int {
+        val detail = albumById(track.albumId, track.albumTitle, track.artist)
+        return request(detail.album, listOf(track.id))
+    }
+
     /** Wishlists every track of several albums, then starts processing once. */
     @Throws(Exception::class)
-    suspend fun requestAlbums(albums: List<RemoteAlbum>): Int = addLock.withLock {
+    override suspend fun requestAlbums(albums: List<RemoteAlbum>): Int = addLock.withLock {
         var added = 0
         var failure: Exception? = null
         for (album in albums) {
@@ -301,7 +311,7 @@ class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSetting
     }
 
     @Throws(Exception::class)
-    suspend fun wishlist(): List<WishlistEntry> {
+    override suspend fun wishlist(): List<WishlistEntry> {
         val data = getJson("/api/wishlist/tracks") as JsonObject
         return data.list("tracks").mapNotNull { element ->
             val t = element as? JsonObject ?: return@mapNotNull null
@@ -321,7 +331,7 @@ class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSetting
     }
 
     @Throws(Exception::class)
-    suspend fun downloads(): List<DownloadEntry> {
+    override suspend fun downloads(): List<DownloadEntry> {
         val data = (getJson("/api/v1/downloads", mapOf("limit" to "500")) as JsonObject)["data"] as? JsonObject
         return data?.list("downloads").orEmpty().mapNotNull { element ->
             val d = element as? JsonObject ?: return@mapNotNull null
@@ -338,12 +348,12 @@ class SoulSyncClient(private val http: HttpClient, val settings: SoulSyncSetting
     }
 
     @Throws(Exception::class)
-    suspend fun removeTrack(wishlistId: String) {
+    override suspend fun removeTrack(wishlistId: String) {
         postJson("/api/wishlist/remove-track", buildJsonObject { put("spotify_track_id", wishlistId) })
     }
 
     @Throws(Exception::class)
-    suspend fun removeAlbum(album: RemoteAlbum) {
+    override suspend fun removeAlbum(album: RemoteAlbum) {
         postJson(
             "/api/wishlist/remove-album",
             buildJsonObject { put("album_id", album.id); put("album_name", album.title); put("artist_name", album.artist) },
@@ -459,7 +469,9 @@ class SoulSyncState(val wishlist: List<WishlistEntry>, val downloads: List<Downl
         val wishes = wishlist.filter {
             it.albumId == album.id || (Names.same(it.albumName, album.title) && Names.sameArtist(it.artistName, album.artist))
         }
-        val related = downloads.filter { Names.same(it.albumName, album.title) && Names.sameArtist(it.artistName, album.artist) }
+        val related = downloads.filter {
+            it.albumId == album.id || (Names.same(it.albumName, album.title) && Names.sameArtist(it.artistName, album.artist))
+        }
         val active = related.filter { kind(it.status) in ACTIVE }
         val progress = if (active.isEmpty()) 0 else active.sumOf { it.progress.toInt().coerceIn(0, 100) } / active.size
         return AlbumAcquire(wishes.size, active.size, related.count { kind(it.status) == AcquireState.DOWNLOADED }, progress)
@@ -484,10 +496,10 @@ class SoulSyncState(val wishlist: List<WishlistEntry>, val downloads: List<Downl
         val ACTIVE = setOf(AcquireState.DOWNLOADING, AcquireState.IMPORTING, AcquireState.SEARCHING)
 
         fun kind(status: String?): AcquireState? = when (status?.lowercase()) {
-            null -> null
+            null, "cancelled", "canceled" -> null
             "downloading", "transferring", "in_progress", "running" -> AcquireState.DOWNLOADING
             "post_processing", "postprocessing", "processing", "importing", "tagging" -> AcquireState.IMPORTING
-            "pending", "queued", "searching", "found", "discovering", "discovered" -> AcquireState.SEARCHING
+            "pending", "queued", "searching", "found", "discovering", "discovered", "blocked" -> AcquireState.SEARCHING
             "completed", "complete", "finished", "done" -> AcquireState.DOWNLOADED
             else -> AcquireState.FAILED
         }

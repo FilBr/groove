@@ -67,6 +67,7 @@ private fun LibraryGrid(layout: LibraryLayout, content: LazyGridScope.() -> Unit
                         FilterChip("Sort: ${app.prefs.albumSort.label}", false) { sortOpen = true }
                     }
                 }
+                if (!app.showDownloaded) SourceFilterRow(Modifier.padding(top = 10.dp))
             }
         },
         content = content,
@@ -128,6 +129,22 @@ private fun AlbumsGrid() {
         val albums = rememberDownloaded { albums() }
         return LibraryGrid(layout = layout) {
             if (albums.isEmpty()) noDownloads("albums")
+            items(albums, key = { it.id }) { if (asList) AlbumListRow(it) else AlbumTile(it) }
+        }
+    }
+    val servers by app.core.servers.collectAsState()
+    val sourceFilter by app.core.sourceFilter.collectAsState()
+    val libRev by app.core.library.revision.collectAsState()
+    val unified = remember(servers, sourceFilter, libRev) { app.core.useUnifiedLibrary() }
+    if (unified) {
+        val sortId = app.prefs.albumSort.id
+        val albums = remember(sortId, sourceFilter, libRev) {
+            app.core.libraryAlbums(sortId, sourceFilter, limit = 5_000, offset = 0)
+        }
+        return LibraryGrid(layout = layout) {
+            if (albums.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                EmptyState("No albums yet", "Sync your music sources in Settings to browse the unified library.")
+            }
             items(albums, key = { it.id }) { if (asList) AlbumListRow(it) else AlbumTile(it) }
         }
     }
@@ -214,6 +231,19 @@ private fun ArtistsGrid() {
             items(artists, key = { it.id }) { if (asList) ArtistListRow(it) else ArtistTile(it) }
         }
     }
+    val servers by app.core.servers.collectAsState()
+    val sourceFilter by app.core.sourceFilter.collectAsState()
+    val libRev by app.core.library.revision.collectAsState()
+    val unified = remember(servers, sourceFilter, libRev) { app.core.useUnifiedLibrary() }
+    if (unified) {
+        val artists = remember(sourceFilter, libRev) { app.core.libraryArtists(sourceFilter) }
+        return LibraryGrid(layout = layout) {
+            if (artists.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                EmptyState("No artists yet", "Sync your music sources in Settings to browse the unified library.")
+            }
+            items(artists, key = { it.id }) { if (asList) ArtistListRow(it) else ArtistTile(it) }
+        }
+    }
     val artists by load(client, app.libraryVersion, cached = { client.cachedArtists() }) { client.artists() }
     LibraryGrid(layout = layout) {
         when (val a = artists) {
@@ -235,6 +265,19 @@ private fun PlaylistsGrid() {
         val playlists = rememberDownloaded { playlists() }
         return LibraryGrid(layout = layout) {
             if (playlists.isEmpty()) noDownloads("playlists")
+            items(playlists, key = { it.id }) { if (asList) PlaylistListRow(it) else PlaylistTile(it) }
+        }
+    }
+    val servers by app.core.servers.collectAsState()
+    val sourceFilter by app.core.sourceFilter.collectAsState()
+    val libRev by app.core.library.revision.collectAsState()
+    val unified = remember(servers, sourceFilter, libRev) { app.core.useUnifiedLibrary() }
+    if (unified) {
+        val playlists = remember(sourceFilter, libRev) { app.core.libraryPlaylists(sourceFilter) }
+        return LibraryGrid(layout = layout) {
+            if (playlists.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                EmptyState("No playlists yet", "Synced playlists from your music sources show up here.")
+            }
             items(playlists, key = { it.id }) { if (asList) PlaylistListRow(it) else PlaylistTile(it) }
         }
     }

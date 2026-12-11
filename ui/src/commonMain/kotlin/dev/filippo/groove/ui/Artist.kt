@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,13 @@ private enum class ReleaseKind(val label: String) {
 fun ArtistScreen(id: String) {
     val app = LocalApp.current
     val client = LocalClient.current
+    val libRev by app.core.library.revision.collectAsState()
+    val sourceFilter by app.core.sourceFilter.collectAsState()
+    val unified = remember(id, libRev, sourceFilter) { app.core.cachedUnifiedArtist(id) }
+    if (unified != null && !app.offline) {
+        ArtistPage(unified)
+        return
+    }
     val artist by load(client, id, app.libraryVersion, cached = {
         // Offline, only the downloaded albums can play.
         if (app.offline) app.core.downloads.artist(id) ?: client.cachedArtist(id) else client.cachedArtist(id) ?: app.core.downloads.artist(id)
@@ -69,13 +77,20 @@ private fun ArtistPage(artist: ArtistDetail) {
     val app = LocalApp.current
     val client = LocalClient.current
     val scope = rememberCoroutineScope()
-    val palette = rememberCoverPalette(artist.coverArt ?: artist.album.firstOrNull()?.coverArt)
+    val coverArt = artist.coverArt ?: artist.album.firstOrNull()?.coverArt
+    val coverSid = app.core.serverIdOf(artist.coverArt) ?: app.core.serverIdOf(artist.id) ?: artist.album.firstOrNull()?.let { app.core.serverIdOf(it.id) }
+    val palette = rememberCoverPalette(coverArt, coverSid)
     PagePalette(app, palette)
     val p = palette ?: Palette.Fallback
+    val isLiveId = app.core.serverIdOf(artist.id) == null && !artist.id.startsWith("mbid:") && !artist.id.startsWith("name:") && !artist.id.startsWith("id:")
     val popular by load(client, artist.name) { client.topSongs(artist.name, 10) }
-    val info by load(client, artist.id, cached = { client.cachedArtistInfo(artist.id) }) { client.artistInfo(artist.id) }
+    val info by load(client, artist.id, isLiveId, cached = { if (isLiveId) client.cachedArtistInfo(artist.id) else null }) {
+        if (isLiveId) client.artistInfo(artist.id) else null
+    }
     var kind by remember(artist.id) { mutableStateOf(ReleaseKind.All) }
-    val appearsOn = (load(client, artist.id) { client.appearsOn(artist.id, artist.name, artist.album.map { it.id }.toSet()) }.value as? Load.Ok)?.value.orEmpty()
+    val appearsOn = (load(client, artist.id, isLiveId) {
+        if (isLiveId) client.appearsOn(artist.id, artist.name, artist.album.map { it.id }.toSet()) else emptyList()
+    }.value as? Load.Ok)?.value.orEmpty()
     val kinds = remember(artist.album, appearsOn) {
         ReleaseKind.entries.filter { k -> k == ReleaseKind.All || (if (k == ReleaseKind.AppearsOn) appearsOn.isNotEmpty() else artist.album.any { ReleaseKind.of(it) == k }) }
     }
@@ -83,7 +98,13 @@ private fun ArtistPage(artist: ArtistDetail) {
     val pad = LocalPagePadding.current
 
     fun playAll(shuffle: Boolean) = scope.launch {
-        val songs = artist.album.flatMap { a -> client.cachedAlbum(a.id)?.song ?: runCatching { client.album(a.id).song }.getOrDefault(emptyList()) }
+        val songs = artist.album.flatMap { a ->
+            if (app.core.serverIdOf(a.id) != null) {
+                app.core.library.albumDetail(a.id)?.song ?: runCatching { app.core.loadAlbum(a.id)?.song.orEmpty() }.getOrDefault(emptyList())
+            } else {
+                client.cachedAlbum(a.id)?.song ?: runCatching { client.album(a.id).song }.getOrDefault(emptyList())
+            }
+        }
         if (songs.isNotEmpty()) app.core.playSongs(songs, shuffle = shuffle)
     }
 
@@ -91,10 +112,11 @@ private fun ArtistPage(artist: ArtistDetail) {
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = Metrics.page).padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Cover(
-                    artist.coverArt ?: artist.album.firstOrNull()?.coverArt,
+                    coverArt,
                     Modifier.width(200.dp).shadow(30.dp, CircleShape, ambientColor = p.accent, spotColor = p.accent),
                     size = 600, corner = 999.dp,
                     url = (info as? Load.Ok)?.value?.largeImageUrl?.takeIf { artist.coverArt == null },
+                    serverId = coverSid,
                 )
                 Kicker("Artist", Modifier.padding(top = 22.dp), color = p.accent)
                 Text(artist.name, Modifier.padding(top = 8.dp), style = display(38.sp, FontWeight.Black), textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)

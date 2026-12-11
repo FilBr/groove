@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Groove
+GenericName=Music Player
+Comment=Desktop music player for Navidrome and Subsonic servers
+Exec=groove %U
+Icon=dev.filippo.groove
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;audio;player;navidrome;subsonic;streaming;
+StartupNotify=true
+StartupWMClass=dev-filippo-groove-desktop-MainKt

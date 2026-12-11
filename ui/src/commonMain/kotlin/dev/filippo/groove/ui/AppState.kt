@@ -54,6 +54,8 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
 
     /** Asks for the permission needed to read the Wi-Fi name (Android); null where it isn't available. */
     var requestWifiName: (() -> Unit)? = null
+    /** Launches a QR scanner (Android) and delivers the scanned payload; null where unavailable. */
+    var onScanQr: ((onResult: (String) -> Unit) -> Unit)? = null
     /** Loudness of a song in evenly spaced slices, 0..1, for the waveform seek bar; null where it isn't available. */
     var waveform: (suspend (Song) -> FloatArray?)? = null
     val prefs = Prefs(core).also { activePrefs = it }
@@ -209,7 +211,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
 
     fun addToPlaylist(playlistId: String, name: String, songs: List<Song>) {
         core.scope.launch {
-            runCatching { core.client.value?.addToPlaylist(playlistId, songs.map { it.id }) }
+            runCatching { core.addToPlaylist(playlistId, songs) }
                 .onSuccess { showMessage("Added ${tracks(songs.size)} to $name"); libraryVersion++ }
                 .onFailure { showMessage(it.message ?: "Couldn't add to $name") }
         }
@@ -217,7 +219,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
 
     fun makePlaylist(name: String, songs: List<Song>) {
         core.scope.launch {
-            runCatching { core.client.value?.makePlaylist(name, songs.map { it.id }) }
+            runCatching { core.makePlaylist(name, songs) }
                 .onSuccess { showMessage("Created $name with ${tracks(songs.size)}"); libraryVersion++ }
                 .onFailure { showMessage(it.message ?: "Couldn't create $name") }
         }
@@ -225,7 +227,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
 
     fun removeFromPlaylist(playlistId: String, name: String, index: Int) {
         core.scope.launch {
-            runCatching { core.client.value?.removeFromPlaylist(playlistId, listOf(index)) }
+            runCatching { core.removeFromPlaylist(playlistId, listOf(index)) }
                 .onSuccess { showMessage("Removed from $name"); libraryVersion++ }
                 .onFailure { showMessage(it.message ?: "Couldn't remove from $name") }
         }
@@ -233,7 +235,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
 
     fun setPlaylistSongs(playlistId: String, name: String, songs: List<Song>) {
         core.scope.launch {
-            runCatching { core.client.value?.setPlaylistSongs(playlistId, songs.map { it.id }) }
+            runCatching { core.setPlaylistSongs(playlistId, songs) }
                 .onSuccess { showMessage("Saved the order of $name"); libraryVersion++ }
                 .onFailure { showMessage(it.message ?: "Couldn't reorder $name") }
         }
@@ -417,7 +419,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     fun setRating(id: String, server: Int?, value: Int) {
         val new = if (rating(id, server) == value) 0 else value
         ratings[id] = new
-        core.scope.launch { runCatching { core.client.value?.setRating(id, new) } }
+        core.scope.launch { runCatching { core.setRating(id, new) } }
     }
 
     fun isStarred(song: Song): Boolean = stars[song.id] ?: (song.starred != null)
@@ -425,13 +427,35 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     fun toggleStar(song: Song) {
         val new = !isStarred(song)
         stars[song.id] = new
-        core.scope.launch { runCatching { core.client.value?.setStarred(song.id, new) } }
+        core.scope.launch { runCatching { core.setStarred(song.id, new) } }
+    }
+
+    /** Plays a song tapped in a list according to Settings → Playback → Tapping/Double-clicking a song. */
+    fun activateSong(songs: List<Song>, index: Int) {
+        val song = songs.getOrNull(index) ?: return
+        when (prefs.tapPlaysOnlySong) {
+            SongActivateAction.List -> core.playSongs(songs, index)
+            SongActivateAction.Song -> core.playSongs(listOf(song), 0)
+            SongActivateAction.Radio -> {
+                core.startSongRadio(song)
+                showMessage("Starting radio from ${song.title}")
+            }
+        }
+    }
+
+    /** Plays a single standalone song (e.g. from Search) respecting Song Radio mode. */
+    fun activateSingleSong(song: Song) {
+        if (prefs.tapPlaysOnlySong == SongActivateAction.Radio) {
+            core.startSongRadio(song)
+            showMessage("Starting radio from ${song.title}")
+        } else {
+            core.playSongs(listOf(song), 0)
+        }
     }
 
     fun playAlbum(id: String) {
         core.scope.launch {
-            val client = core.client.value ?: return@launch
-            runCatching { client.album(id).song }.onSuccess { if (it.isNotEmpty()) core.playSongs(it) }
+            runCatching { core.loadAlbum(id)?.song.orEmpty() }.onSuccess { if (it.isNotEmpty()) core.playSongs(it) }
         }
     }
 
@@ -483,6 +507,9 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     fun status(track: RemoteTrack): TrackAcquire? = acquire?.track(track)
     fun status(album: RemoteAlbum): AlbumAcquire? = acquire?.album(album)
 
+    val discoverName: String get() = soulSync?.backend?.displayName ?: "Discovery"
+    val discoverQueue: String get() = soulSync?.backend?.queueLabel ?: "wishlist"
+
     private fun run(keys: List<String>, block: suspend () -> String) {
         if (keys.any { it in requesting }) return
         requesting.addAll(keys)
@@ -492,31 +519,32 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
                 refreshSoulSync(force = true)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                showMessage(e.message ?: "SoulSync request failed")
+                showMessage(e.message ?: "$discoverName request failed")
             } finally {
                 requesting.removeAll(keys)
             }
         }
     }
 
-    private fun added(n: Int, what: String) = if (n == 0) "Already in your library or wishlist" else "Added $what to the SoulSync wishlist"
+    private fun added(n: Int, what: String) =
+        if (n == 0) "Already in your library or $discoverQueue"
+        else "Added $what to the $discoverName $discoverQueue"
 
-    /** Wishlists an album's tracks (all of them when [trackIds] is empty). */
+    /** Requests an album's tracks (all of them when [trackIds] is empty). */
     fun request(album: RemoteAlbum, trackIds: List<String> = emptyList()) {
         val ss = soulSync ?: return
         run(listOf(if (trackIds.size == 1) trackIds[0] else album.id)) { ss.request(album, trackIds).let { added(it, tracks(it)) } }
     }
 
-    /** Wishlists a single track, looking up its album first. */
+    /** Requests a single track. */
     fun request(track: RemoteTrack) {
         val ss = soulSync ?: return
         run(listOf(track.id)) {
-            val detail = ss.albumById(track.albumId, track.albumTitle, track.artist)
-            added(ss.request(detail.album, listOf(track.id)), "“${track.title}”")
+            added(ss.requestTrack(track), "“${track.title}”")
         }
     }
 
-    /** Wishlists SoulSync recommendations; [key] marks the whole set as busy. */
+    /** Requests recommendations; [key] marks the whole set as busy. */
     fun requestDiscover(list: List<DiscoverTrack>, key: String? = null) {
         val ss = soulSync ?: return
         if (list.isEmpty()) return
@@ -531,19 +559,19 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
         if (albums.isEmpty()) return
         run(albums.map { it.id }) {
             val n = ss.requestAlbums(albums)
-            "Added ${tracks(n)} from ${if (albums.size == 1) albums[0].title else "${albums.size} albums"} to the SoulSync wishlist"
+            "Added ${tracks(n)} from ${if (albums.size == 1) albums[0].title else "${albums.size} albums"} to the $discoverName $discoverQueue"
         }
     }
 
     fun unwish(status: TrackAcquire, title: String) {
         val ss = soulSync ?: return
         val id = status.wishlistId ?: return
-        run(listOf(id)) { ss.removeTrack(id); "Removed “$title” from the wishlist" }
+        run(listOf(id)) { ss.removeTrack(id); "Removed “$title” from the $discoverQueue" }
     }
 
     fun unwish(album: RemoteAlbum) {
         val ss = soulSync ?: return
-        run(listOf(album.id)) { ss.removeAlbum(album); "Removed ${album.title} from the wishlist" }
+        run(listOf(album.id)) { ss.removeAlbum(album); "Removed ${album.title} from the $discoverQueue" }
     }
 
     fun logout() {

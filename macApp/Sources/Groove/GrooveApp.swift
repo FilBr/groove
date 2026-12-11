@@ -1,11 +1,11 @@
 import AppKit
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 @main
 struct GrooveApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var model = AppModel()
+    @State private var model = AppModel(wifi: WifiName())
 
     init() {
         setvbuf(stdout, nil, _IOLBF, 0)
@@ -22,6 +22,7 @@ struct GrooveApp: App {
                 .tint(model.palette.accentColor)
                 .preferredColorScheme(.dark)
                 .onAppear {
+                    model.installMacLifecycle()
                     installSpaceKey()
                     delegate.saveSession = { [model] in try? await model.core.saveSession() }
                     DispatchQueue.main.async { WindowButtons.inset() }
@@ -31,7 +32,7 @@ struct GrooveApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(before: .sidebar) {
-                Button("Refresh") { model.refreshLibrary() }.keyboardShortcut("r")
+                Button("Refresh") { model.refreshLibrary(clearImages: true) }.keyboardShortcut("r")
                     .disabled(model.client == nil)
                 Divider()
             }

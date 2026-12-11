@@ -1,4 +1,4 @@
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 /// Rows of the search dropdown and the one picked with the arrow keys, shared with the search field.
@@ -9,6 +9,7 @@ final class SearchSuggestions {
         let title: String
         let detail: String
         var coverArt: String? = nil
+        var serverId: String? = nil
         var round = false
         var icon: String? = nil
         /// Set on recent searches, which can be removed.
@@ -83,7 +84,7 @@ struct SearchDropdown: View {
         .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
         .onAppear { recents = model.core.searchHistory.list(); rebuild() }
         .onChange(of: trimmed) { rebuild() }
-        .task(id: trimmed) {
+        .task(id: "\(trimmed)|\(model.useUnifiedLibrary)|\(model.libraryRevision)|\(model.sourceFilterKey)") {
             if trimmed.isEmpty {
                 try? await model.core.searchHistory.refresh()
                 reload()
@@ -92,7 +93,13 @@ struct SearchDropdown: View {
             let q = trimmed
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
-            let fresh = model.offline ? model.core.downloads.search(query: q) : try? await client.search(query: q)
+            let fresh: SearchResult? = if model.offline {
+                model.core.downloads.search(query: q)
+            } else if model.useUnifiedLibrary {
+                model.core.librarySearch(query: q, filter: model.sourceFilter, limit: 20)
+            } else {
+                try? await client.search(query: q)
+            }
             guard !Task.isCancelled, let fresh else { return }
             result = fresh
             rebuild()
@@ -108,7 +115,7 @@ struct SearchDropdown: View {
                     .frame(width: 36, height: 36)
                     .foregroundStyle(.secondary)
             } else {
-                CoverView(coverArt: entry.coverArt, size: 120, corner: entry.round ? 999 : 5)
+                CoverView(coverArt: entry.coverArt, size: 120, corner: entry.round ? 999 : 5, serverId: entry.serverId)
                     .frame(width: 36, height: 36)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -150,7 +157,7 @@ struct SearchDropdown: View {
                 SearchSuggestions.Entry(
                     id: "recent-\(item.kind.name)-\(item.id)", title: item.title,
                     detail: [item.kind.label, item.subtitle].compactMap { $0 }.joined(separator: " · "),
-                    coverArt: item.coverArt, round: item.kind == .artist, recent: item
+                    coverArt: item.coverArt, serverId: model.serverId(of: item.id), round: item.kind == .artist, recent: item
                 ) { history.add(item: item); pick(item) }
             }
             return
@@ -158,24 +165,30 @@ struct SearchDropdown: View {
         var entries: [SearchSuggestions.Entry] = []
         if let r = result {
             entries += r.artist.prefix(2).map { a in
-                .init(id: "artist-\(a.id)", title: a.name, detail: "Artist", coverArt: a.coverArt, round: true) {
+                .init(id: "artist-\(a.id)", title: a.name, detail: "Artist", coverArt: a.coverArt, serverId: model.serverId(of: a.id), round: true) {
                     history.addArtist(artist: a); done(); open(.artist(a.id))
                 }
             }
             entries += r.song.prefix(3).map { s in
-                .init(id: "song-\(s.id)", title: s.title, detail: ["Song", s.artist].compactMap { $0 }.joined(separator: " · "), coverArt: s.coverArt) {
-                    history.addSong(song: s); done(); model.play([s])
+                .init(id: "song-\(s.id)", title: s.title, detail: ["Song", s.artist].compactMap { $0 }.joined(separator: " · "), coverArt: s.coverArt, serverId: model.serverId(of: s.id)) {
+                    history.addSong(song: s); done(); model.playSingleSong(s)
                 }
             }
             entries += r.album.prefix(3).map { a in
-                .init(id: "album-\(a.id)", title: a.name, detail: ["Album", a.artist].compactMap { $0 }.joined(separator: " · "), coverArt: a.coverArt) {
+                .init(id: "album-\(a.id)", title: a.name, detail: ["Album", a.artist].compactMap { $0 }.joined(separator: " · "), coverArt: a.coverArt, serverId: model.serverId(of: a.id)) {
                     history.addAlbum(album: a); done(); open(.album(a.id))
                 }
             }
         }
-        let lists = (model.offline ? model.core.downloads.playlists() : playlists).filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        let lists: [Playlist] = if model.offline {
+            model.core.downloads.playlists().filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        } else if model.useUnifiedLibrary {
+            model.core.librarySearchPlaylists(query: trimmed, filter: model.sourceFilter, limit: 10)
+        } else {
+            playlists.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        }
         entries += lists.prefix(2).map { p in
-            .init(id: "playlist-\(p.id)", title: p.name, detail: "Playlist", coverArt: p.coverArt) {
+            .init(id: "playlist-\(p.id)", title: p.name, detail: "Playlist", coverArt: p.coverArt, serverId: model.serverId(of: p.id)) {
                 history.addPlaylist(playlist: p); done(); open(.playlist(p.id))
             }
         }
@@ -186,7 +199,7 @@ struct SearchDropdown: View {
     private func pick(_ item: RecentSearch) {
         done()
         switch item.kind {
-        case .song: if let song = item.song { model.play([song]) }
+        case .song: if let song = item.song { model.playSingleSong(song) }
         case .album: open(.album(item.id))
         case .artist: open(.artist(item.id))
         case .playlist: open(.playlist(item.id))

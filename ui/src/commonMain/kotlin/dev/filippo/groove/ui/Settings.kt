@@ -1,5 +1,6 @@
 package dev.filippo.groove.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,13 +28,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Keyboard
@@ -42,11 +47,17 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Sync
+import dev.filippo.groove.discover.AcquireBackend
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -59,6 +70,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
@@ -70,8 +83,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import dev.filippo.groove.cast.LeavingHome
+import dev.filippo.groove.library.SyncStatus
+import dev.filippo.groove.provider.PlexPin
+import dev.filippo.groove.provider.PlexResource
+import dev.filippo.groove.provider.ProviderType
+import dev.filippo.groove.provider.ServerAuth
+import dev.filippo.groove.sync.PairingQr
+import dev.filippo.groove.sync.QrCode
+import dev.filippo.groove.sync.SettingsSync
+import dev.filippo.groove.provider.ServerConfig
+import dev.filippo.groove.provider.ServerManager
 import dev.filippo.groove.subsonic.Credentials
 import dev.filippo.groove.subsonic.redact
+import kotlinx.coroutines.Job
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -124,10 +149,10 @@ fun SettingsScreen() {
             "Home Assistant".takeIf { core.cast.homeAssistant.configured },
         ).joinToString(" · ").ifEmpty { "Not set up" }
         SettingsSection.Services -> listOfNotNull(
-            "SoulSync".takeIf { soulSync != null },
+            soulSync?.backend?.displayName,
             "Spotify".takeIf { core.spotifyConfigured },
             "YouTube Music".takeIf { core.youTubeConfigured },
-        ).let { if (it.isEmpty()) "SoulSync, Spotify, YouTube Music" else it.joinToString(" · ") }
+        ).let { if (it.isEmpty()) "Aurral, SoulSync, Spotify, YouTube Music" else it.joinToString(" · ") }
         SettingsSection.Devices -> hub.deviceName + if (sync.paired) " · syncing" else ""
     }
 
@@ -330,7 +355,7 @@ private fun SettingsSectionHeader(section: SettingsSection, modifier: Modifier =
 
 private fun LazyListScope.settingsSectionItems(section: SettingsSection, horizontalPadding: Dp) {
     val groups: List<@Composable () -> Unit> = when (section) {
-        SettingsSection.Account -> listOf({ AccountGroup() }, { AboutGroup() })
+        SettingsSection.Account -> listOf({ AccountGroup() }, { MusicSourcesGroup() }, { AboutGroup() })
         SettingsSection.Playback -> listOf({ PlayingSongsGroup() }, { if (!LocalWide.current) SwipeGroup() }, { TrackVersionsGroup() })
         SettingsSection.Storage -> listOf({ DownloadsGroup() }, { SongCacheGroup() })
         SettingsSection.Appearance -> listOf({ StyleAndLayoutGroup() }, { LookAndPlayerGroup() }, { HomeAndLibraryGroup() }, { LibraryLayoutsGroup() })
@@ -403,6 +428,480 @@ private fun AccountGroup() {
         "Sign out",
         onDismiss = { confirmSignOut = false },
     ) { app.logout() }
+}
+
+@Composable
+private fun MusicSourcesGroup() {
+    val app = LocalApp.current
+    val core = app.core
+    val servers by core.servers.collectAsState()
+    val syncStatus by core.syncStatus.collectAsState()
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf<ServerConfig?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    val anySyncing = syncStatus.values.any { it is SyncStatus.Syncing }
+
+    SettingsGroup(
+        title = "Music sources",
+        footer = "Connect additional OpenSubsonic servers to browse and search them together in one library.",
+        trailing = if (servers.size > 1) {
+            {
+                RowIconButton(
+                    icon = Icons.Default.Sync,
+                    contentDescription = "Sync all",
+                    enabled = !app.offline && !anySyncing,
+                ) { scope.launch { runCatching { core.syncLibraries() } } }
+            }
+        } else null,
+    ) {
+        servers.forEachIndexed { i, server ->
+            if (i > 0) RowDivider()
+            ServerSourceRow(
+                server = server,
+                status = syncStatus[server.id],
+                offline = app.offline,
+                onToggle = { core.setServerEnabled(server.id, it) },
+                onSync = { scope.launch { runCatching { core.syncLibraries(server.id) } } },
+                onEdit = { editing = server },
+                onRemove = if (server.id != ServerManager.PRIMARY_SERVER_ID) {
+                    { core.removeServer(server.id); app.showMessage("Removed ${server.name}") }
+                } else null,
+            )
+        }
+        if (servers.isNotEmpty()) RowDivider()
+        ActionRow("Add source", "OpenSubsonic, Jellyfin, Emby, Plex, Lyrion (LMS), WebDAV, or a local folder.", Icons.Default.Add) { adding = true }
+        if (servers.size > 1) {
+            RowDivider()
+            ActionRow(
+                label = if (anySyncing) "Syncing libraries…" else "Sync all",
+                icon = Icons.Default.Sync,
+                enabled = (!app.offline || servers.any { it.enabled && it.type == ProviderType.LOCAL }) && !anySyncing,
+            ) { scope.launch { runCatching { core.syncLibraries() } } }
+        }
+    }
+
+    if (adding) ServerEditorDialog(existing = null) { adding = false }
+    editing?.let { target -> ServerEditorDialog(existing = target) { editing = null } }
+}
+
+@Composable
+private fun ServerSourceRow(
+    server: ServerConfig,
+    status: SyncStatus?,
+    offline: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onSync: () -> Unit,
+    onEdit: () -> Unit,
+    onRemove: (() -> Unit)?,
+) {
+    val core = LocalApp.current.core
+    var confirmRemove by remember { mutableStateOf(false) }
+    val syncing = status is SyncStatus.Syncing
+    val (tone, statusLabel) = when (status) {
+        is SyncStatus.Syncing -> Tone.Neutral to if (status.total > 0) "Syncing ${status.fetched}/${status.total}…" else "Syncing…"
+        is SyncStatus.Synced -> Tone.Ok to "Synced"
+        is SyncStatus.Failed -> Tone.Error to status.message
+        SyncStatus.Idle, null -> Tone.Neutral to if (server.enabled) "Ready" else "Disabled"
+    }
+    val rowIcon = if (server.type == ProviderType.LOCAL) Icons.Default.Folder else Icons.Default.Dns
+    val subtitle = if (server.type == ProviderType.LOCAL) server.url else host(server.url)
+    RowShell(null) {
+        Icon(rowIcon, null, Modifier.size(20.dp), tint = Ink.secondary)
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(server.name, style = body(15.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(core.providerLabel(server.type), style = body(11.sp, FontWeight.Medium, Ink.tertiary), maxLines = 1)
+            }
+            Text(subtitle, Modifier.padding(top = 1.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            StatusLine(tone, statusLabel, Modifier.padding(top = 3.dp))
+        }
+        RowIconButton(
+            Icons.Default.Sync,
+            "Sync ${server.name}",
+            enabled = server.enabled && (!offline || server.type == ProviderType.LOCAL) && !syncing,
+            onClick = onSync,
+        )
+        RowIconButton(Icons.Default.Edit, "Edit ${server.name}", onClick = onEdit)
+        if (onRemove != null) {
+            RowIconButton(Icons.Default.Delete, "Remove ${server.name}", tint = ErrorRed) { confirmRemove = true }
+        }
+        Switch(
+            checked = server.enabled,
+            onCheckedChange = onToggle,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Color.White, checkedThumbColor = Color.Black,
+                uncheckedTrackColor = Ink.fill, uncheckedBorderColor = Ink.stroke, uncheckedThumbColor = Ink.secondary,
+            ),
+        )
+    }
+    if (confirmRemove && onRemove != null) {
+        ConfirmDialog(
+            "Remove ${server.name}?",
+            "Its synced library index will be removed from this device.",
+            "Remove",
+            onDismiss = { confirmRemove = false },
+            onConfirm = onRemove,
+        )
+    }
+}
+
+private val SUPPORTED_SERVER_TYPES = listOf(
+    ProviderType.OPENSUBSONIC,
+    ProviderType.JELLYFIN,
+    ProviderType.EMBY,
+    ProviderType.PLEX,
+    ProviderType.LMS,
+    ProviderType.WEBDAV,
+    ProviderType.LOCAL,
+)
+
+@Composable
+private fun ServerEditorDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
+    val app = LocalApp.current
+    val core = app.core
+    val uri = LocalUriHandler.current
+    var providerType by remember(existing?.id) { mutableStateOf(existing?.type ?: ProviderType.OPENSUBSONIC) }
+    var useApiKey by remember { mutableStateOf(false) }
+    var plexManual by remember(existing?.id) { mutableStateOf(existing != null) }
+    var plexPin by remember { mutableStateOf<PlexPin?>(null) }
+    var plexResources by remember { mutableStateOf<List<PlexResource>>(emptyList()) }
+    var plexPollJob by remember { mutableStateOf<Job?>(null) }
+    val name = rememberTextFieldState(existing?.name.orEmpty())
+    val url = rememberTextFieldState(existing?.url.orEmpty())
+    val localUrl = rememberTextFieldState(existing?.localUrl.orEmpty())
+    val username = rememberTextFieldState(existing?.username.orEmpty())
+    val secret = rememberTextFieldState()
+    val apiKey = rememberTextFieldState()
+    val headers = rememberTextFieldState(existing?.let { core.formatHeaders(it.headers) }.orEmpty())
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    val isJellyfinFamily = providerType == ProviderType.JELLYFIN || providerType == ProviderType.EMBY
+    val isPlex = providerType == ProviderType.PLEX
+    val isLocal = providerType == ProviderType.LOCAL
+    val subtitle = when (providerType) {
+        ProviderType.OPENSUBSONIC -> "OpenSubsonic / Navidrome server"
+        ProviderType.JELLYFIN -> "Jellyfin media server"
+        ProviderType.EMBY -> "Emby media server"
+        ProviderType.PLEX -> "Plex Media Server"
+        ProviderType.LMS -> "Lyrion Music Server (LMS)"
+        ProviderType.WEBDAV -> "WebDAV folder"
+        ProviderType.LOCAL -> "Local audio folder on this device"
+    }
+
+    fun cancelPlexSignIn() {
+        plexPollJob?.cancel()
+        plexPollJob = null
+        plexPin = null
+    }
+
+    DisposableEffect(Unit) { onDispose { plexPollJob?.cancel() } }
+
+    Dialog(onDismissRequest = { if (!busy) { cancelPlexSignIn(); onDismiss() } }) {
+        Column(
+            Modifier.widthIn(max = 460.dp).fillMaxWidth().dialogCard().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(if (existing == null) "Add source" else "Edit source", style = display(24.sp, FontWeight.Black))
+            if (existing == null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SUPPORTED_SERVER_TYPES.forEach { type ->
+                        FilterChip(core.providerLabel(type), providerType == type) {
+                            if (!busy) {
+                                cancelPlexSignIn()
+                                providerType = type
+                                error = null
+                            }
+                        }
+                    }
+                }
+            }
+            Text(subtitle, style = body(13.sp, color = Ink.secondary))
+
+            if (isPlex && existing == null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip("Plex Sign-in", selected = !plexManual) {
+                        error = null
+                        plexManual = false
+                    }
+                    FilterChip("Manual token", selected = plexManual) {
+                        cancelPlexSignIn()
+                        error = null
+                        plexManual = true
+                    }
+                }
+            }
+
+            if (isPlex && !plexManual && existing == null) {
+                when {
+                    plexResources.isNotEmpty() -> {
+                        Text("Choose a Plex server to connect:", style = body(13.sp, color = Ink.secondary))
+                        plexResources.forEach { resource ->
+                            val (remoteUrl, localCandidate) = core.plexUrls(resource.connections)
+                            val detail = listOfNotNull(
+                                remoteUrl.takeIf { it.isNotBlank() }?.let(::host),
+                                localCandidate.takeIf { it.isNotBlank() }?.let { "LAN: ${host(it)}" },
+                            ).joinToString(" · ")
+                            ActionRow(
+                                label = resource.name,
+                                detail = detail.ifEmpty { "No reachable URLs reported" },
+                                icon = Icons.Default.Dns,
+                                enabled = !busy && remoteUrl.isNotBlank(),
+                            ) {
+                                busy = true
+                                error = null
+                                scope.launch {
+                                    runCatching {
+                                        core.connectPlexServer(
+                                            name = resource.name,
+                                            url = remoteUrl,
+                                            localUrl = localCandidate,
+                                            token = resource.accessToken,
+                                            clientId = core.deviceId,
+                                        )
+                                    }.onSuccess { saved ->
+                                        core.scope.launch { runCatching { core.syncLibraries(saved.id) } }
+                                        app.showMessage("Added ${saved.name}")
+                                        onDismiss()
+                                    }.onFailure { error = redact(it.message) ?: "Couldn't connect to ${resource.name}" }
+                                    busy = false
+                                }
+                            }
+                        }
+                    }
+                    plexPin != null -> {
+                        val activePin = plexPin!!
+                        Text(
+                            "Authorize Groove in your browser using code ${activePin.code}.",
+                            style = body(13.sp, color = Ink.secondary),
+                        )
+                        StatusLine(Tone.Neutral, "Waiting for Plex authorization…")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlineButton("Open plex.tv", Icons.AutoMirrored.Filled.OpenInNew, enabled = !busy) {
+                                runCatching { uri.openUri(activePin.authUrl) }
+                            }
+                            OutlineButton("Cancel sign-in", null, enabled = !busy) { cancelPlexSignIn() }
+                        }
+                    }
+                    else -> {
+                        Text(
+                            "Sign in with plex.tv to automatically discover your Plex Media Servers and LAN addresses.",
+                            style = body(13.sp, color = Ink.secondary),
+                        )
+                        AccentButton("Sign in with Plex", Icons.AutoMirrored.Filled.OpenInNew, enabled = !busy, busy = busy) {
+                            busy = true
+                            error = null
+                            scope.launch {
+                                runCatching { core.startPlexPin() }
+                                    .onSuccess { pin ->
+                                        plexPin = pin
+                                        runCatching { uri.openUri(pin.authUrl) }
+                                        plexPollJob?.cancel()
+                                        plexPollJob = scope.launch {
+                                            repeat(150) {
+                                                delay(2_000)
+                                                val token = runCatching { core.pollPlexPin(pin) }.getOrElse { err ->
+                                                    error = redact(err.message) ?: "Plex sign-in failed"
+                                                    plexPin = null
+                                                    return@launch
+                                                }
+                                                if (token != null) {
+                                                    busy = true
+                                                    runCatching { core.plexResources(token) }
+                                                        .onSuccess { found ->
+                                                            plexPin = null
+                                                            if (found.isEmpty()) {
+                                                                error = "No Plex Media Servers found on this account."
+                                                            } else {
+                                                                plexResources = found
+                                                            }
+                                                        }
+                                                        .onFailure { err ->
+                                                            plexPin = null
+                                                            error = redact(err.message) ?: "Couldn't load Plex servers"
+                                                        }
+                                                    busy = false
+                                                    return@launch
+                                                }
+                                            }
+                                            plexPin = null
+                                            error = "Plex sign-in timed out. Try again."
+                                        }
+                                    }
+                                    .onFailure { error = redact(it.message) ?: "Couldn't start Plex sign-in" }
+                                busy = false
+                            }
+                        }
+                    }
+                }
+                if (busy) StatusLine(Tone.Neutral, "Connecting…")
+                else error?.let { StatusLine(Tone.Error, it) }
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    OutlineButton("Cancel", null, enabled = !busy) { cancelPlexSignIn(); onDismiss() }
+                }
+            } else {
+                val namePlaceholder = when (providerType) {
+                    ProviderType.JELLYFIN -> "Home Jellyfin"
+                    ProviderType.EMBY -> "Home Emby"
+                    ProviderType.PLEX -> "Home Plex"
+                    ProviderType.LMS -> "Home Lyrion"
+                    ProviderType.WEBDAV -> "Nextcloud Music"
+                    ProviderType.LOCAL -> "Local Music"
+                    ProviderType.OPENSUBSONIC -> "Home Navidrome"
+                }
+                val urlLabel = when (providerType) {
+                    ProviderType.LOCAL -> "Folder path"
+                    ProviderType.WEBDAV -> "WebDAV URL"
+                    else -> "Server URL"
+                }
+                val urlPlaceholder = when (providerType) {
+                    ProviderType.PLEX -> "https://plex.example.com:32400"
+                    ProviderType.LMS -> "http://192.168.1.10:9000"
+                    ProviderType.WEBDAV -> "https://cloud.example.com/dav/Music"
+                    ProviderType.LOCAL -> "/path/to/Music"
+                    else -> "https://music.example.com"
+                }
+                val localPlaceholder = when {
+                    isJellyfinFamily -> "http://192.168.1.10:8096"
+                    isPlex -> "http://192.168.1.10:32400"
+                    providerType == ProviderType.LMS -> "http://192.168.1.10:9000"
+                    else -> "http://192.168.1.10:4533"
+                }
+                GlassField("Name (optional)", name, placeholder = namePlaceholder)
+                GlassField(
+                    urlLabel,
+                    url,
+                    placeholder = urlPlaceholder,
+                    keyboard = if (isLocal) KeyboardType.Text else KeyboardType.Uri,
+                )
+                val isOpenSubsonic = providerType == ProviderType.OPENSUBSONIC
+                if (!isLocal) {
+                    GlassField("Local URL (optional)", localUrl, placeholder = localPlaceholder, keyboard = KeyboardType.Uri)
+                    if (isJellyfinFamily || isOpenSubsonic) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip("Password", !useApiKey) { if (!busy) { useApiKey = false; error = null } }
+                            FilterChip("API key", useApiKey) { if (!busy) { useApiKey = true; error = null } }
+                        }
+                        if (useApiKey) {
+                            GlassField(
+                                label = "API key",
+                                state = apiKey,
+                                placeholder = if (existing != null) "Leave blank to keep current" else if (isOpenSubsonic) "Navidrome API key (${Credentials.API_KEY_PREFIX}…)" else "Server API key",
+                                secret = true,
+                            )
+                            if (isJellyfinFamily) {
+                                GlassField("Username (optional)", username, placeholder = "Matches a specific user if multiple exist")
+                            }
+                        } else {
+                            GlassField("Username", username, placeholder = "Account username")
+                            GlassField("Password", secret, placeholder = if (existing != null) "Leave blank to keep current" else "Account password", secret = true)
+                        }
+                    } else {
+                        if (!isPlex) {
+                            val userPlaceholder = if (providerType == ProviderType.WEBDAV) "Basic auth user (blank for bearer token)" else "Optional"
+                            GlassField("Username (optional)", username, placeholder = userPlaceholder)
+                        }
+                        val secretLabel = when (providerType) {
+                            ProviderType.PLEX -> "X-Plex-Token"
+                            ProviderType.WEBDAV -> "Password or bearer token (optional)"
+                            else -> "Password (optional)"
+                        }
+                        val secretPlaceholder = when {
+                            existing != null -> "Leave blank to keep current"
+                            isPlex -> "Plex authentication token"
+                            else -> "Optional"
+                        }
+                        GlassField(label = secretLabel, state = secret, placeholder = secretPlaceholder, secret = true)
+                    }
+                    GlassField("Custom headers (optional)", headers, placeholder = "Header: value (one per line)", singleLine = false)
+                }
+                if (busy) StatusLine(Tone.Neutral, if (isLocal) "Checking folder…" else "Testing connection…")
+                else error?.let { StatusLine(Tone.Error, it) }
+                val canSave = !busy && url.text.isNotBlank() && when {
+                    existing != null -> true
+                    isLocal || providerType == ProviderType.LMS || providerType == ProviderType.WEBDAV -> true
+                    (isJellyfinFamily || isOpenSubsonic) && useApiKey -> apiKey.text.isNotBlank()
+                    isJellyfinFamily || isOpenSubsonic -> username.text.isNotBlank() && secret.text.isNotBlank()
+                    else -> secret.text.isNotBlank()
+                }
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    OutlineButton("Cancel", null, enabled = !busy, onClick = onDismiss)
+                    AccentButton(if (existing == null) "Add source" else "Save", Icons.Default.Check, enabled = canSave, busy = busy) {
+                        busy = true
+                        error = null
+                        scope.launch {
+                            val fullUrl = core.normalizeServerUrl(providerType, url.text.toString())
+                            val rawLocal = localUrl.text.toString().trim()
+                            val fullLocal = if (isLocal || rawLocal.isBlank()) "" else (if ("://" in rawLocal) rawLocal else "http://$rawLocal").trimEnd('/')
+                            val user = if (isLocal) "" else username.text.toString().trim()
+                            val pass = if (isLocal) "" else secret.text.toString()
+                            val key = apiKey.text.toString().trim()
+                            val displayName = name.text.toString().trim().ifEmpty { core.serverDisplayName(fullUrl, providerType) }
+                            val parsedHeaders = if (isLocal) emptyMap() else core.parseHeaders(headers.text.toString())
+                            if (isPlex && existing == null && parsedHeaders.isEmpty()) {
+                                runCatching {
+                                    core.connectPlexServer(displayName, fullUrl, fullLocal, pass, core.deviceId)
+                                }.onSuccess { saved ->
+                                    core.scope.launch { runCatching { core.syncLibraries(saved.id) } }
+                                    app.showMessage("Added ${saved.name}")
+                                    onDismiss()
+                                }.onFailure { error = redact(it.message) ?: "Couldn't connect to Plex server" }
+                            } else if (isJellyfinFamily) {
+                                runCatching {
+                                    if (existing != null && (if (useApiKey) key.isBlank() else pass.isBlank())) {
+                                        val config = ServerConfig(existing.id, displayName, existing.type, fullUrl, fullLocal, existing.enabled, user, parsedHeaders)
+                                        core.testServer(config, core.serverManager.auth(existing.id))
+                                        core.updateServer(config, null)
+                                        config
+                                    } else {
+                                        val (baseConfig, auth) = core.authenticateJellyfin(providerType, fullUrl, user, if (useApiKey) "" else pass, if (useApiKey) key else "", parsedHeaders)
+                                        val config = baseConfig.copy(id = existing?.id ?: baseConfig.id, name = displayName, localUrl = fullLocal, enabled = existing?.enabled ?: true)
+                                        if (existing == null) core.addServer(config, auth) else core.updateServer(config, auth)
+                                        config
+                                    }
+                                }.onSuccess { saved ->
+                                    core.scope.launch { runCatching { core.syncLibraries(saved.id) } }
+                                    app.showMessage(if (existing == null) "Added ${saved.name}" else "Updated ${saved.name}")
+                                    onDismiss()
+                                }.onFailure { error = redact(it.message) ?: "Couldn't connect to server" }
+                            } else {
+                                val serverId = existing?.id ?: core.newServerId()
+                                val effectiveUser = if (isOpenSubsonic && useApiKey) "" else user
+                                val effectiveSecret = if (isOpenSubsonic && useApiKey) key else pass
+                                val config = ServerConfig(serverId, displayName, providerType, fullUrl, fullLocal, existing?.enabled ?: true, effectiveUser, parsedHeaders)
+                                val auth = when {
+                                    !isLocal && effectiveSecret.isBlank() && existing != null -> core.serverManager.auth(existing.id)
+                                    isPlex -> {
+                                        val prevClientId = (existing?.let { core.serverManager.auth(it.id) } as? ServerAuth.AccessToken)
+                                            ?.clientId?.takeIf { it.isNotBlank() } ?: core.deviceId
+                                        core.plexAuth(effectiveSecret, prevClientId)
+                                    }
+                                    else -> core.serverAuth(providerType, fullUrl, effectiveUser, effectiveSecret)
+                                }
+                                runCatching { core.testServer(config, auth) }
+                                    .onSuccess {
+                                        if (existing == null) core.addServer(config, auth)
+                                        else core.updateServer(config, if (!isLocal && effectiveSecret.isBlank()) null else auth)
+                                        core.scope.launch { runCatching { core.syncLibraries(config.id) } }
+                                        app.showMessage(if (existing == null) "Added $displayName" else "Updated $displayName")
+                                        onDismiss()
+                                    }
+                                    .onFailure { error = redact(it.message) ?: "Couldn't connect to source" }
+                            }
+                            busy = false
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -617,12 +1116,25 @@ private fun HomeAssistantSection() {
 @Composable
 private fun ServicesGroup() {
     val app = LocalApp.current
-    val configured = app.core.soulSyncSettings.configured
+    val core = app.core
+    val syncRev by core.syncRevision.collectAsState()
+    val hasAurral = remember(syncRev, app.soulSync) { core.aurralSettings.configured }
+    val hasSoulSync = remember(syncRev, app.soulSync) { core.soulSyncSettings.configured }
+    val configured = hasAurral || hasSoulSync
     SettingsGroup(
         "Optional services",
         "All optional. Tap edit on any service to configure keys or view setup steps.",
     ) {
+        AurralSummaryRow()
+        RowDivider()
         SoulSyncSummaryRow()
+        if (hasAurral && hasSoulSync) {
+            RowDivider()
+            val selected = app.soulSync?.backend ?: core.preferredAcquireBackend
+            ChoiceRow("Discovery service", AcquireBackend.entries, selected, { it.displayName }) {
+                core.saveAcquireBackend(it)
+            }
+        }
         if (configured) {
             RowDivider()
             ToggleRow("Show missing music", "On artist pages, Discover and Home.", app.showMissing, enabled = app.soulSync != null) {
@@ -737,14 +1249,37 @@ internal fun ShareSettingsGroup(full: Boolean) {
         when {
             activeCode != null -> {
                 GroupContent {
-                    Kicker("One-time pairing code")
-                    Text(activeCode.chunked(3).joinToString(" "), style = display(36.sp, FontWeight.Black))
-                    CodeCountdown(state.codeExpiresMs)
-                    Text(
-                        "Enter this code on the new device under “$SETUP_CODE_LABEL”, or in Settings → Devices → Sync from another device. Both devices need to be on the same network.",
-                        style = body(13.sp, color = Ink.secondary),
-                    )
-                    OutlineButton("Cancel", Icons.Default.Close) { core.sync.stopPairing() }
+                    val payload = state.qrPayload ?: PairingQr(activeCode).encode()
+                    val codeDetails: @Composable () -> Unit = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Kicker("Pairing code")
+                            Text(activeCode.chunked(3).joinToString(" "), style = display(36.sp, FontWeight.Black))
+                            CodeCountdown(state.codeExpiresMs)
+                            Text(
+                                "Scan this QR code with Groove on mobile, or enter the 6-digit code under “$SETUP_CODE_LABEL” or Settings → Devices. Both devices need to be on the same network.",
+                                style = body(13.sp, color = Ink.secondary),
+                            )
+                            OutlineButton("Stop pairing", Icons.Default.Close) { core.sync.stopPairing() }
+                        }
+                    }
+                    if (LocalWide.current) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            PairingQrView(payload, Modifier.size(164.dp))
+                            Box(Modifier.weight(1f)) { codeDetails() }
+                        }
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            PairingQrView(payload, Modifier.size(188.dp))
+                            codeDetails()
+                        }
+                    }
                 }
             }
             state.paired -> {
@@ -811,30 +1346,108 @@ private fun JoinCodeDialog(onDismiss: () -> Unit) {
     }
 }
 
+/** Renders a crisp QR code with a 4-module white quiet zone. */
 @Composable
-private fun CodeCountdown(expiresMs: Long) {
-    fun left() = ((expiresMs - kotlin.time.Clock.System.now().toEpochMilliseconds()) / 1000).coerceAtLeast(0)
-    var seconds by remember(expiresMs) { mutableStateOf(left()) }
-    LaunchedEffect(expiresMs) {
-        while (seconds > 0) {
-            delay(1000 - kotlin.time.Clock.System.now().toEpochMilliseconds() % 1000)
-            seconds = left()
+internal fun PairingQrView(payload: String, modifier: Modifier = Modifier) {
+    val matrix = remember(payload) { QrCode.encode(payload) }
+    Box(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White),
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val quiet = 4
+            val total = matrix.size + quiet * 2
+            val side = minOf(size.width, size.height)
+            val cell = side / total
+            val ox = (size.width - side) / 2f
+            val oy = (size.height - side) / 2f
+            for (y in 0 until matrix.size) {
+                val y0 = oy + ((y + quiet) * cell).roundToInt()
+                val y1 = oy + ((y + quiet + 1) * cell).roundToInt()
+                val h = (y1 - y0).coerceAtLeast(1f)
+                for (x in 0 until matrix.size) {
+                    if (!matrix.module(x, y)) continue
+                    val x0 = ox + ((x + quiet) * cell).roundToInt()
+                    val x1 = ox + ((x + quiet + 1) * cell).roundToInt()
+                    drawRect(
+                        color = Color.Black,
+                        topLeft = Offset(x0, y0),
+                        size = Size((x1 - x0).coerceAtLeast(1f), h),
+                    )
+                }
+            }
         }
     }
-    Text(
-        "Expires in ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}",
-        style = body(13.sp, FontWeight.Medium, if (seconds < 30) ErrorRed else Ink.secondary),
-    )
 }
 
-/** Code field for joining another device's sync; used in JoinCodeDialog and LoginScreen. */
+@Composable
+private fun CodeCountdown(expiresMs: Long) {
+    fun remainingMs() = (expiresMs - kotlin.time.Clock.System.now().toEpochMilliseconds()).coerceAtLeast(0L)
+    var leftMs by remember(expiresMs) { mutableStateOf(remainingMs()) }
+    LaunchedEffect(expiresMs) {
+        while (leftMs > 0L) {
+            delay(250L)
+            leftMs = remainingMs()
+        }
+    }
+    val seconds = (leftMs + 999L) / 1000L
+    val fraction = (leftMs.toFloat() / SettingsSync.OTP_WINDOW_MS.toFloat()).coerceIn(0f, 1f)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "Refreshes in ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}",
+            style = body(13.sp, FontWeight.Medium, Ink.secondary),
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(CircleShape)
+                .background(Ink.secondary.copy(alpha = 0.2f)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(fraction)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(AppColors.secondary),
+            )
+        }
+    }
+}
+
+/** Code field and optional QR scanner for joining another device's sync. */
 @Composable
 internal fun JoinWithCode(cancel: Boolean = true, onDone: () -> Unit) {
-    val core = LocalApp.current.core
+    val app = LocalApp.current
+    val core = app.core
+    val scanQr = app.onScanQr
     val code = rememberTextFieldState()
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    fun submit(raw: String) {
+        busy = true
+        status = null
+        scope.launch {
+            try {
+                core.setUpFromDevice(raw)
+                onDone()
+            } catch (e: Exception) {
+                println("GrooveSync join failed: ${redact(e.message)}")
+                status = e.message ?: "Couldn't sync (${e::class.simpleName})"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    if (scanQr != null) {
+        OutlineButton("Scan QR code", Icons.Default.QrCodeScanner, enabled = !busy) {
+            scanQr { scanned -> submit(scanned) }
+        }
+    }
     GlassField("6-digit code", code, placeholder = "123 456", keyboard = KeyboardType.Number)
     status?.let { StatusLine(Tone.Error, it) }
     FlowRow(
@@ -849,19 +1462,7 @@ internal fun JoinWithCode(cancel: Boolean = true, onDone: () -> Unit) {
             enabled = code.text.count { it.isDigit() } == 6 && !busy,
             busy = busy,
         ) {
-            busy = true
-            status = null
-            scope.launch {
-                try {
-                    core.setUpFromDevice(code.text.toString())
-                    onDone()
-                } catch (e: Exception) {
-                    println("GrooveSync join failed: ${redact(e.message)}")
-                    status = e.message ?: "Couldn't sync (${e::class.simpleName})"
-                } finally {
-                    busy = false
-                }
-            }
+            submit(code.text.toString())
         }
     }
 }

@@ -1,4 +1,5 @@
-import GrooveCore
+import AppKit
+import GrooveKit
 import SwiftUI
 
 /// Every Settings page in order, matching settings-spec.json across macOS, Android and Windows.
@@ -141,8 +142,6 @@ private struct AccountRow: View {
     }
 }
 
-func serverHost(_ url: String) -> String { URL(string: url)?.host ?? url }
-
 // MARK: - 1. Account (includes About Groove)
 
 private struct AccountSettings: View {
@@ -190,6 +189,8 @@ private struct AccountSettings: View {
                 }
             }
 
+            MusicSourcesSection()
+
             Section {
                 LabeledContent("Version", value: "\(version) (\(build))")
                 if let c = model.client?.credentials {
@@ -236,6 +237,684 @@ private struct AccountSettings: View {
     }
 }
 
+private struct MusicSourcesSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var adding = false
+    @State private var editing: ServerConfig?
+
+    private var anySyncing: Bool {
+        model.syncStatus.values.contains { $0 is SyncStatusSyncing }
+    }
+
+    var body: some View {
+        Section {
+            ForEach(model.servers, id: \.id) { server in
+                ServerSourceRow(
+                    server: server,
+                    status: model.syncStatus[server.id],
+                    onEdit: { editing = server }
+                )
+            }
+            HStack(spacing: 10) {
+                Button { adding = true } label: {
+                    Label("Add server…", systemImage: "plus")
+                }
+                if model.servers.count > 1 {
+                    Spacer(minLength: 8)
+                    Button {
+                        Task { try? await model.core.syncLibraries(serverId: nil) }
+                    } label: {
+                        Label(anySyncing ? "Syncing…" : "Sync all", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .disabled(model.offline || anySyncing)
+                }
+            }
+        } header: {
+            FormSectionHeader(
+                title: "Music sources",
+                actionTitle: model.servers.count > 1 ? "Sync all" : nil,
+                systemImage: model.servers.count > 1 ? "arrow.triangle.2.circlepath" : nil,
+                busy: anySyncing,
+                action: model.servers.count > 1 && !model.offline ? {
+                    Task { try? await model.core.syncLibraries(serverId: nil) }
+                } : nil
+            )
+        } footer: {
+            Footer("Connect OpenSubsonic, Jellyfin, Emby, Plex, Lyrion (LMS), WebDAV, or local folders to browse and search them together in one library.")
+        }
+        .sheet(isPresented: $adding) { ServerEditorSheet(existing: nil) }
+        .sheet(item: Binding(
+            get: { editing.map(IdentifiableServer.init) },
+            set: { editing = $0?.server }
+        )) { wrapped in
+            ServerEditorSheet(existing: wrapped.server)
+        }
+    }
+}
+
+private struct IdentifiableServer: Identifiable {
+    let server: ServerConfig
+    var id: String { server.id }
+}
+
+private struct ServerSourceRow: View {
+    @Environment(AppModel.self) private var model
+    let server: ServerConfig
+    let status: (any SyncStatus)?
+    let onEdit: () -> Void
+    @State private var confirmRemove = false
+
+    private var isSyncing: Bool { status is SyncStatusSyncing }
+
+    private var connectionStatus: ConnectionStatus {
+        switch status {
+        case is SyncStatusSyncing:
+            return .checking
+        case is SyncStatusSynced:
+            return .connected("Synced")
+        case let f as SyncStatusFailed:
+            return .failed(f.message)
+        default:
+            return .notSetUp
+        }
+    }
+
+    private var statusText: String {
+        switch status {
+        case let s as SyncStatusSyncing:
+            return s.total > 0 ? "Syncing \(s.fetched)/\(s.total)…" : "Syncing…"
+        case is SyncStatusSynced:
+            return "Synced"
+        case let f as SyncStatusFailed:
+            return f.message
+        default:
+            return server.enabled ? "Ready" : "Disabled"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: server.type == .local ? "folder" : "server.rack")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(server.name).lineLimit(1)
+                    Text(model.core.providerLabel(type: server.type))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(.white.opacity(0.08)))
+                }
+                Text(server.type == .local ? server.url : serverHost(server.url))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                StatusLine(status: connectionStatus, notSetUpText: statusText)
+            }
+            Spacer(minLength: 8)
+            IconButton(
+                title: "Sync \(server.name)",
+                systemImage: "arrow.triangle.2.circlepath",
+                enabled: server.enabled && (!model.offline || server.type == .local) && !isSyncing
+            ) {
+                Task { try? await model.core.syncLibraries(serverId: server.id) }
+            }
+            IconButton(title: "Edit \(server.name)", systemImage: "pencil", action: onEdit)
+            if server.id != ServerManager.companion.PRIMARY_SERVER_ID {
+                IconButton(title: "Remove \(server.name)", systemImage: "trash", role: .destructive) {
+                    confirmRemove = true
+                }
+            }
+            Toggle("", isOn: Binding(
+                get: { server.enabled },
+                set: { model.core.setServerEnabled(id: server.id, enabled: $0) }
+            ))
+            .labelsHidden()
+            .controlSize(.small)
+        }
+        .confirmationDialog("Remove \(server.name)?", isPresented: $confirmRemove) {
+            Button("Remove", role: .destructive) {
+                model.core.removeServer(id: server.id)
+                model.showToast("Removed \(server.name)")
+            }
+        } message: {
+            Text("Its synced library index will be removed from this Mac.")
+        }
+    }
+}
+
+private struct ServerEditorSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let existing: ServerConfig?
+
+    @State private var providerType: ProviderType = .opensubsonic
+    @State private var useApiKey = false
+    @State private var plexManual = false
+    @State private var plexPin: PlexPin?
+    @State private var plexResources: [PlexResource] = []
+    @State private var plexPollTask: Task<Void, Never>?
+    @State private var name = ""
+    @State private var url = ""
+    @State private var localUrl = ""
+    @State private var username = ""
+    @State private var secret = ""
+    @State private var apiKey = ""
+    @State private var headers = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    private static let supportedTypes: [ProviderType] = [.opensubsonic, .jellyfin, .emby, .plex, .lms, .webdav, .local]
+
+    private var isOpenSubsonic: Bool { providerType == .opensubsonic }
+    private var isJellyfinFamily: Bool { providerType == .jellyfin || providerType == .emby }
+    private var isPlex: Bool { providerType == .plex }
+    private var isLocal: Bool { providerType == .local }
+    private var showPlexPinFlow: Bool { isPlex && !plexManual && existing == nil }
+
+    private var subtitle: String {
+        switch providerType {
+        case .jellyfin: "Jellyfin media server"
+        case .emby: "Emby media server"
+        case .plex: "Plex Media Server"
+        case .lms: "Lyrion Music Server (LMS)"
+        case .webdav: "WebDAV folder"
+        case .local: "Local audio folder on this Mac"
+        default: "OpenSubsonic / Navidrome server"
+        }
+    }
+
+    private var namePrompt: String {
+        switch providerType {
+        case .jellyfin: "Home Jellyfin"
+        case .emby: "Home Emby"
+        case .plex: "Home Plex"
+        case .lms: "Home Lyrion"
+        case .webdav: "Nextcloud Music"
+        case .local: "Local Music"
+        default: "Home Navidrome"
+        }
+    }
+
+    private var urlLabel: String {
+        switch providerType {
+        case .local: "Folder path"
+        case .webdav: "WebDAV URL"
+        default: "Server URL"
+        }
+    }
+
+    private var urlPrompt: String {
+        switch providerType {
+        case .plex: "https://plex.example.com:32400"
+        case .lms: "http://192.168.1.10:9000"
+        case .webdav: "https://cloud.example.com/dav/Music"
+        case .local: "/Users/you/Music"
+        default: "https://music.example.com"
+        }
+    }
+
+    private var canSave: Bool {
+        guard !busy, !url.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        if existing != nil { return true }
+        if isLocal || providerType == .lms || providerType == .webdav { return true }
+        if isJellyfinFamily || isOpenSubsonic {
+            return useApiKey
+                ? !apiKey.trimmingCharacters(in: .whitespaces).isEmpty
+                : !username.trimmingCharacters(in: .whitespaces).isEmpty && !secret.isEmpty
+        }
+        return !secret.isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(existing == nil ? "Add source" : "Edit source").font(.headline)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            if existing == nil {
+                Picker("Source type", selection: $providerType) {
+                    ForEach(Self.supportedTypes, id: \.self) { type in
+                        Text(model.core.providerLabel(type: type)).tag(type)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(busy)
+                .onChange(of: providerType) { _, _ in
+                    cancelPlexSignIn()
+                    error = nil
+                }
+            }
+
+            if isPlex && existing == nil {
+                Picker("Sign-in method", selection: $plexManual) {
+                    Text("Plex Sign-in").tag(false)
+                    Text("Manual token").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .onChange(of: plexManual) { _, manual in
+                    if manual { cancelPlexSignIn() }
+                    error = nil
+                }
+            }
+
+            if showPlexPinFlow {
+                plexPinBody
+            } else {
+                manualFieldsBody
+            }
+
+            if busy {
+                StatusLine(status: .checking)
+            } else if let error {
+                StatusLine(status: .failed(error))
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    cancelPlexSignIn()
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .disabled(busy)
+                if !showPlexPinFlow {
+                    Button(existing == nil ? "Add source" : "Save") { save() }
+                        .keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!canSave)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .onAppear {
+            guard let existing else { return }
+            providerType = existing.type
+            plexManual = true
+            name = existing.name
+            url = existing.url
+            localUrl = existing.localUrl
+            username = existing.username
+            headers = model.core.formatHeaders(headers: existing.headers)
+        }
+        .onDisappear { cancelPlexSignIn() }
+    }
+
+    @ViewBuilder
+    private var plexPinBody: some View {
+        if !plexResources.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Choose a Plex server to connect:")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                ForEach(plexResources, id: \.clientIdentifier) { resource in
+                    let urls = model.core.plexUrls(connections: resource.connections)
+                    let remoteUrl = (urls.first as String?) ?? ""
+                    let localCandidate = (urls.second as String?) ?? ""
+                    Button {
+                        connectPlexResource(resource, remoteUrl: remoteUrl, localUrl: localCandidate)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "server.rack")
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(resource.name).lineLimit(1)
+                                Text(plexResourceSubtitle(remote: remoteUrl, local: localCandidate))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(.white.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy || remoteUrl.isEmpty)
+                }
+            }
+        } else if let activePin = plexPin {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Authorize Groove in your browser using code \(activePin.code).")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                StatusLine(status: .checking, notSetUpText: "Waiting for Plex authorization…")
+                HStack(spacing: 10) {
+                    Button("Open plex.tv") {
+                        if let link = URL(string: activePin.authUrl) { NSWorkspace.shared.open(link) }
+                    }
+                    .disabled(busy)
+                    Button("Cancel sign-in") { cancelPlexSignIn() }
+                        .disabled(busy)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Sign in with plex.tv to discover your Plex Media Servers and LAN addresses automatically.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button("Sign in with Plex") { startPlexSignIn() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(busy)
+            }
+        }
+    }
+
+    private var manualFieldsBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sheetField("Name (optional)", text: $name, prompt: namePrompt)
+            if isLocal {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(urlLabel).font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        TextField(urlPrompt, text: $url)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Choose…") { pickFolder() }
+                    }
+                }
+            } else {
+                sheetField(urlLabel, text: $url, prompt: urlPrompt)
+                sheetField(
+                    "Local URL (optional)",
+                    text: $localUrl,
+                    prompt: isJellyfinFamily ? "http://192.168.1.10:8096" : (isPlex ? "http://192.168.1.10:32400" : (providerType == .lms ? "http://192.168.1.10:9000" : "http://192.168.1.10:4533"))
+                )
+                if isJellyfinFamily || isOpenSubsonic {
+                    Picker("Authentication", selection: $useApiKey) {
+                        Text("Password").tag(false)
+                        Text("API key").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .disabled(busy)
+                    .onChange(of: useApiKey) { _, _ in error = nil }
+                    if useApiKey {
+                        sheetField(
+                            "API key",
+                            text: $apiKey,
+                            prompt: existing != nil ? "Leave blank to keep current" : (isOpenSubsonic ? "Navidrome API key (\(Credentials.companion.API_KEY_PREFIX)…)" : "Server API key"),
+                            secure: true
+                        )
+                        if isJellyfinFamily {
+                            sheetField("Username (optional)", text: $username, prompt: "Matches a specific user if multiple exist")
+                        }
+                    } else {
+                        sheetField("Username", text: $username, prompt: "Account username")
+                        sheetField("Password", text: $secret, prompt: existing != nil ? "Leave blank to keep current" : "Account password", secure: true)
+                    }
+                } else {
+                    if !isPlex {
+                        sheetField(
+                            "Username (optional)",
+                            text: $username,
+                            prompt: providerType == .webdav ? "Basic auth user (blank for bearer token)" : "Optional"
+                        )
+                    }
+                    let secretLabel: String = switch providerType {
+                    case .plex: "X-Plex-Token"
+                    case .webdav: "Password or bearer token (optional)"
+                    default: "Password (optional)"
+                    }
+                    let secretPrompt: String = if existing != nil {
+                        "Leave blank to keep current"
+                    } else if isPlex {
+                        "Plex authentication token"
+                    } else {
+                        "Optional"
+                    }
+                    sheetField(secretLabel, text: $secret, prompt: secretPrompt, secure: true)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Custom headers (optional)").font(.caption).foregroundStyle(.secondary)
+                    TextEditor(text: $headers)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(height: 54)
+                        .scrollContentBackground(.hidden)
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(0.14)))
+                }
+            }
+        }
+    }
+
+    private func plexResourceSubtitle(remote: String, local: String) -> String {
+        var parts: [String] = []
+        if !remote.isEmpty { parts.append(serverHost(remote)) }
+        if !local.isEmpty { parts.append("LAN: \(serverHost(local))") }
+        return parts.isEmpty ? "No reachable URLs reported" : parts.joined(separator: " · ")
+    }
+
+    private func cancelPlexSignIn() {
+        plexPollTask?.cancel()
+        plexPollTask = nil
+        plexPin = nil
+    }
+
+    private func startPlexSignIn() {
+        busy = true
+        error = nil
+        Task {
+            do {
+                let pin = try await model.core.startPlexPin()
+                plexPin = pin
+                if let link = URL(string: pin.authUrl) { NSWorkspace.shared.open(link) }
+                plexPollTask?.cancel()
+                plexPollTask = Task {
+                    for _ in 0..<150 {
+                        try? await Task.sleep(for: .seconds(2))
+                        if Task.isCancelled { return }
+                        do {
+                            if let token = try await model.core.pollPlexPin(pin: pin) {
+                                busy = true
+                                let found = try await model.core.plexResources(token: token)
+                                plexPin = nil
+                                if found.isEmpty {
+                                    error = "No Plex Media Servers found on this account."
+                                } else {
+                                    plexResources = found
+                                }
+                                busy = false
+                                return
+                            }
+                        } catch {
+                            if !Task.isCancelled {
+                                self.error = error.localizedDescription
+                                plexPin = nil
+                                busy = false
+                            }
+                            return
+                        }
+                    }
+                    plexPin = nil
+                    error = "Plex sign-in timed out. Try again."
+                }
+            } catch {
+                self.error = error.localizedDescription
+            }
+            busy = false
+        }
+    }
+
+    private func connectPlexResource(_ resource: PlexResource, remoteUrl: String, localUrl: String) {
+        busy = true
+        error = nil
+        Task {
+            do {
+                let saved = try await model.core.connectPlexServer(
+                    name: resource.name,
+                    url: remoteUrl,
+                    localUrl: localUrl,
+                    token: resource.accessToken,
+                    clientId: model.core.deviceId
+                )
+                Task { try? await model.core.syncLibraries(serverId: saved.id) }
+                model.showToast("Added \(saved.name)")
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            busy = false
+        }
+    }
+
+    private func pickFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        if !url.isEmpty { panel.directoryURL = URL(fileURLWithPath: url) }
+        if panel.runModal() == .OK, let selected = panel.url {
+            url = selected.path
+        }
+    }
+
+    private func sheetField(_ label: String, text: Binding<String>, prompt: String, secure: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Group {
+                if secure {
+                    SecureField(prompt, text: text)
+                } else {
+                    TextField(prompt, text: text)
+                }
+            }
+            .textFieldStyle(.roundedBorder)
+        }
+    }
+
+    private func save() {
+        busy = true
+        error = nil
+        let isLocal = providerType == .local
+        let fullUrl = model.core.normalizeServerUrl(type: providerType, rawUrl: url)
+        let rawLocal = localUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullLocal = (isLocal || rawLocal.isEmpty)
+            ? ""
+            : (rawLocal.contains("://") ? rawLocal : "http://\(rawLocal)").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let user = isLocal ? "" : username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pass = isLocal ? "" : secret
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = trimmedName.isEmpty
+            ? model.core.serverDisplayName(url: fullUrl, type: providerType)
+            : trimmedName
+        let parsedHeaders = isLocal ? [:] : model.core.parseHeaders(raw: headers)
+        let selectedType = existing?.type ?? providerType
+        let jellyfinFamily = selectedType == .jellyfin || selectedType == .emby
+
+        Task {
+            do {
+                let savedConfig: ServerConfig
+                if isPlex && existing == nil && parsedHeaders.isEmpty {
+                    savedConfig = try await model.core.connectPlexServer(
+                        name: displayName,
+                        url: fullUrl,
+                        localUrl: fullLocal,
+                        token: pass,
+                        clientId: model.core.deviceId
+                    )
+                } else if jellyfinFamily {
+                    let keepingAuth = existing != nil && (useApiKey ? key.isEmpty : pass.isEmpty)
+                    if keepingAuth, let existing {
+                        let config = ServerConfig(
+                            id: existing.id,
+                            name: displayName,
+                            type: existing.type,
+                            url: fullUrl,
+                            localUrl: fullLocal,
+                            enabled: existing.enabled,
+                            username: user,
+                            headers: parsedHeaders
+                        )
+                        let currentAuth = model.core.serverManager.auth(id: existing.id)
+                        _ = try await model.core.testServer(config: config, auth: currentAuth)
+                        model.core.updateServer(config: config, auth: nil)
+                        savedConfig = config
+                    } else {
+                        let result = try await model.core.authenticateJellyfin(
+                            type: selectedType,
+                            serverUrl: fullUrl,
+                            username: user,
+                            password: useApiKey ? "" : pass,
+                            apiKey: useApiKey ? key : "",
+                            headers: parsedHeaders
+                        )
+                        guard let base = result.first, let auth = result.second else {
+                            throw NSError(domain: "Groove", code: 1, userInfo: [NSLocalizedDescriptionKey: "Authentication failed"])
+                        }
+                        let config = ServerConfig(
+                            id: existing?.id ?? base.id,
+                            name: displayName,
+                            type: base.type,
+                            url: base.url,
+                            localUrl: fullLocal,
+                            enabled: existing?.enabled ?? true,
+                            username: base.username,
+                            headers: parsedHeaders
+                        )
+                        if existing == nil {
+                            model.core.addServer(config: config, auth: auth)
+                        } else {
+                            model.core.updateServer(config: config, auth: auth)
+                        }
+                        savedConfig = config
+                    }
+                } else {
+                    let serverId = existing?.id ?? UUID().uuidString.lowercased()
+                    let effectiveUser = (selectedType == .opensubsonic && useApiKey) ? "" : user
+                    let effectiveSecret = (selectedType == .opensubsonic && useApiKey) ? key : pass
+                    let config = ServerConfig(
+                        id: serverId,
+                        name: displayName,
+                        type: selectedType,
+                        url: fullUrl,
+                        localUrl: fullLocal,
+                        enabled: existing?.enabled ?? true,
+                        username: effectiveUser,
+                        headers: parsedHeaders
+                    )
+                    let auth: any ServerAuth
+                    if !isLocal, effectiveSecret.isEmpty, let existing {
+                        auth = model.core.serverManager.auth(id: existing.id)
+                    } else if isPlex {
+                        let prevClient = (existing.flatMap { model.core.serverManager.auth(id: $0.id) as? ServerAuthAccessToken })?.clientId
+                        let clientId = (prevClient?.isEmpty == false ? prevClient! : model.core.deviceId)
+                        auth = model.core.plexAuth(token: effectiveSecret, clientId: clientId)
+                    } else {
+                        auth = model.core.serverAuth(type: selectedType, url: fullUrl, username: effectiveUser, secret: effectiveSecret)
+                    }
+                    _ = try await model.core.testServer(config: config, auth: auth)
+                    if existing == nil {
+                        model.core.addServer(config: config, auth: auth)
+                    } else {
+                        model.core.updateServer(config: config, auth: (!isLocal && effectiveSecret.isEmpty) ? nil : auth)
+                    }
+                    savedConfig = config
+                }
+                Task { try? await model.core.syncLibraries(serverId: savedConfig.id) }
+                model.showToast(existing == nil ? "Added \(savedConfig.name)" : "Updated \(savedConfig.name)")
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            busy = false
+        }
+    }
+}
+
 // MARK: - 2. Playback
 
 private struct PlaybackSettings: View {
@@ -251,6 +930,7 @@ private struct PlaybackSettings: View {
                 Picker("Double-clicking a song", selection: $doubleClick) {
                     Text("Plays the list from that song").tag(String?.none)
                     Text("Plays only that song").tag(String?.some("song"))
+                    Text("Starts song radio").tag(String?.some("radio"))
                 }
                 Toggle(isOn: $model.autoplay) {
                     Text("Autoplay similar songs")
@@ -433,7 +1113,7 @@ private struct AppearanceSettings: View {
             } header: {
                 Text("Home sections")
             } footer: {
-                Footer("Drag a row to reorder Home sections, or pick a style per section here or directly on Home. Made for You and New Releases require SoulSync.")
+                Footer("Drag a row to reorder Home sections, or pick a style per section here or directly on Home. Made for You and New Releases require Aurral or SoulSync.")
             }
 
             Section {
@@ -648,11 +1328,27 @@ private struct ServicesSettings: View {
 
     var body: some View {
         @Bindable var model = model
-        let soulSyncConfigured = model.connections { $0.soulSyncSettings.configured }
+        let hasAurral = model.connections { $0.aurralSettings.configured }
+        let hasSoulSync = model.connections { $0.soulSyncSettings.configured }
+        let discoverConfigured = hasAurral || hasSoulSync
         Form {
             Section {
+                AurralRow()
                 SoulSyncRow()
-                if soulSyncConfigured {
+                if hasAurral && hasSoulSync {
+                    Picker("Discovery service", selection: Binding(
+                        get: { model.soulSync?.backend ?? model.connections { $0.preferredAcquireBackend } },
+                        set: {
+                            model.core.saveAcquireBackend(backend: $0)
+                            model.connectionsChanged()
+                        }
+                    )) {
+                        ForEach(AcquireBackend.entries, id: \.name) { backend in
+                            Text(backend.displayName).tag(backend)
+                        }
+                    }
+                }
+                if discoverConfigured {
                     Toggle(isOn: $model.showMissing) {
                         Text("Show missing music")
                         Text("Shows releases you don't own yet on artist, album and Discover pages.")

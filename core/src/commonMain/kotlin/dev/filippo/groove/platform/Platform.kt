@@ -13,10 +13,21 @@ interface KeyValueStore {
 object SecretKeys {
     val all: Set<String> = setOf(
         "token", "salt", "apiKey", "headers", "lastHeaders", "haToken", "hubToken",
-        "soulsyncKey", "spotifyClientSecret", "youtubeApiKey", "sync.group",
+        "soulsyncKey", "aurralKey", "spotifyClientSecret", "youtubeApiKey", "sync.group",
     )
 
-    fun isSecret(key: String): Boolean = key in all
+    fun isSecret(key: String): Boolean = key in all || isServerSecretKey(key)
+
+    private fun isServerSecretKey(key: String): Boolean {
+        if (!key.startsWith("server.")) return false
+        val rest = key.removePrefix("server.")
+        val id = when {
+            rest.endsWith(".auth") -> rest.removeSuffix(".auth")
+            rest.endsWith(".headers") -> rest.removeSuffix(".headers")
+            else -> return false
+        }
+        return id.isNotEmpty()
+    }
 }
 
 /** Disk store for raw API responses, so library screens can show the last known data instantly. */

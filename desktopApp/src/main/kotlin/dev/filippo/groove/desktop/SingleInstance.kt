@@ -10,11 +10,15 @@ import kotlin.concurrent.thread
 
 /** Keeps Groove to one running copy; a second launch asks the first to show its window (or quit, for the installer), then exits. */
 object SingleInstance {
-    private val dir = File(System.getProperty("user.home"), ".groove")
     private var lock: FileLock? = null
 
     /** False when another copy is running (and has been asked to come forward). */
-    fun claim(quit: Boolean, onShow: () -> Unit, onQuit: () -> Unit): Boolean {
+    fun claim(
+        quit: Boolean,
+        onShow: () -> Unit,
+        onQuit: () -> Unit,
+        dir: File = DesktopPaths.current.runtimeDir,
+    ): Boolean {
         dir.mkdirs()
         val portFile = File(dir, "instance.port")
         val channel = RandomAccessFile(File(dir, "instance.lock"), "rw").channel

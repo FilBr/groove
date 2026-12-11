@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.filippo.groove</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Groove</name>
+  <summary>Desktop music player for Navidrome and Subsonic servers</summary>
+  <developer id="dev.filippo">
+    <name>Filippo</name>
+  </developer>
+  <description>
+    <p>
+      Groove is a native desktop client for Navidrome and OpenSubsonic music servers with gapless
+      libmpv playback, offline downloads, ReplayGain, synchronized lyrics, multi-device Continuity,
+      MPRIS2 media controls, and system tray integration.
+    </p>
+  </description>
+  <launchable type="desktop-id">dev.filippo.groove.desktop</launchable>
+  <url type="homepage">https://github.com/FilBr/groove</url>
+  <url type="bugtracker">https://github.com/FilBr/groove/issues</url>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Player</category>
+  </categories>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.3.0" date="2026-12-04" />
+  </releases>
+</component>

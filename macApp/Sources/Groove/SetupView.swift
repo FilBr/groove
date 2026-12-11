@@ -1,4 +1,4 @@
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 /// Where setup is: one of the core's steps, then the summary.
@@ -210,7 +210,7 @@ private struct HomeStep: View {
             Footer("Your server's address on the home network, e.g. http://192.168.1.10:4533.")
         }
         .onAppear {
-            model.wifi.requestAccess()
+            model.wifiProvider?.requestAccess()
             model.readWifi()
         }
     }
@@ -250,6 +250,7 @@ private struct SpeakersStep: View {
 private struct ServicesStep: View {
     var body: some View {
         Section {
+            AurralRow(showSubtitle: true)
             SoulSyncRow(showSubtitle: true)
             SpotifyRow(showSubtitle: true)
             YouTubeRow(showSubtitle: true)
@@ -273,7 +274,7 @@ private struct DevicesStep: View {
         }
         Section {
             if let code = model.sync?.code {
-                PairingCodeView(code: code, expiresMs: model.sync?.codeExpiresMs ?? 0) {
+                PairingCodeView(code: code, expiresMs: model.sync?.codeExpiresMs ?? 0, qrPayload: model.sync?.qrPayload) {
                     model.core.sync.stopPairing()
                 }
             } else {

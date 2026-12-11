@@ -28,6 +28,7 @@ internal class QueueMemory(
     private val player: PlayerController,
     private val client: () -> SubsonicClient?,
     private val scope: CoroutineScope,
+    private val isLocalOnlySong: (String) -> Boolean = { false },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private var active = false
@@ -95,14 +96,13 @@ internal class QueueMemory(
     /** Saves the paused queue at [positionMs] for another device to continue, then stops saving until playback resumes here. */
     suspend fun handOver(positionMs: Long) {
         val s = player.state.value.copy(positionMs = positionMs)
-        val current = s.current ?: return
+        s.current ?: return
         val c = client() ?: return
         saveLocal(s, now())
+        val (ids, targetId, targetPos) = remoteWindow(s) ?: return
         pushLock.withLock {
-            val start = (s.index - 100).coerceAtLeast(0)
-            val ids = s.queue.subList(start, minOf(s.queue.size, start + 300)).map { it.id }
-            c.savePlayQueue(ids, current.id, positionMs)
-            store.write(PUSHED, "${current.id}@$positionMs")
+            c.savePlayQueue(ids, targetId, targetPos)
+            store.write(PUSHED, "$targetId@$targetPos")
             if (ids != pushedIds) {
                 pushedIds = ids
                 _queueRev.value = now()
@@ -183,15 +183,31 @@ internal class QueueMemory(
             }
         }
         playingAtLastPush = s.playing
-        // Keeps the request URL short for very long queues.
-        val start = (s.index - 100).coerceAtLeast(0)
-        val ids = s.queue.subList(start, minOf(s.queue.size, start + 300)).map { it.id }
-        c.savePlayQueue(ids, currentId, s.positionMs)
-        store.write(PUSHED, "$currentId@${s.positionMs}")
+        // Keeps the request URL short for very long queues and drops device-local tracks.
+        val (ids, targetId, targetPos) = remoteWindow(s) ?: return@withLock
+        c.savePlayQueue(ids, targetId, targetPos)
+        store.write(PUSHED, "$targetId@$targetPos")
         if (ids != pushedIds) {
             pushedIds = ids
             _queueRev.value = now()
         }
+    }
+
+    private fun remoteWindow(s: PlaybackState): Triple<List<String>, String, Long>? {
+        val current = s.current ?: return null
+        val remoteSongs = s.queue.filterNot { isLocalOnlySong(it.id) }
+        if (remoteSongs.isEmpty()) return null
+        val currentIsLocal = isLocalOnlySong(current.id)
+        val targetSong = if (!currentIsLocal) {
+            current
+        } else {
+            s.queue.drop((s.index + 1).coerceAtLeast(0)).firstOrNull { !isLocalOnlySong(it.id) } ?: remoteSongs.first()
+        }
+        val targetIndex = remoteSongs.indexOfFirst { it.id == targetSong.id }.coerceAtLeast(0)
+        val start = (targetIndex - 100).coerceAtLeast(0)
+        val ids = remoteSongs.subList(start, minOf(remoteSongs.size, start + 300)).map { it.id }
+        val targetPos = if (currentIsLocal) 0L else s.positionMs
+        return Triple(ids, targetSong.id, targetPos)
     }
 
     /** Whether [remote] is the last copy this device saved. */

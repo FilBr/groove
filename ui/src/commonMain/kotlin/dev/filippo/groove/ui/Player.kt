@@ -17,6 +17,9 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,13 +47,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AllInclusive
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PhoneIphone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Repeat
@@ -59,6 +66,7 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material.icons.filled.TabletMac
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -130,7 +138,7 @@ fun rememberPosition(now: NowPlaying, tickMs: Long = 500): Long {
 fun rememberNowPalette(): Palette? {
     val app = LocalApp.current
     val now by app.core.nowPlaying.collectAsState()
-    return rememberCoverPalette(now.current?.coverArt)
+    return rememberCoverPalette(now.current?.coverArt, app.core.serverIdOf(now.current?.id))
 }
 
 /** Floating glass bar above the tabs: cover, title, play/pause, next, and a thin progress line. */
@@ -158,7 +166,7 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Cover(song.coverArt, Modifier.size(44.dp), size = 120, corner = 8.dp)
+            Cover(song.coverArt, Modifier.size(44.dp), size = 120, corner = 8.dp, serverId = app.core.serverIdOf(song.id))
             Column(Modifier.weight(1f)) {
                 Text(song.title, style = body(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val elsewhere = playingOn()
@@ -263,7 +271,7 @@ private fun PlayerPages(song: Song, p: Palette, modifier: Modifier) {
                                     if (dx < -120) app.core.next() else if (dx > 120) app.core.previous()
                                 }) { _, d -> dx += d }
                             },
-                        size = 900, corner = 16.dp,
+                        size = 900, corner = 16.dp, serverId = app.core.serverIdOf(song.id),
                     )
                 }
                 PlayerPage.Lyrics -> LyricsPane(Modifier.fillMaxSize())
@@ -273,19 +281,59 @@ private fun PlayerPages(song: Song, p: Palette, modifier: Modifier) {
     }
 }
 
-@Composable
-private fun PlayerTitle(song: Song, compact: Boolean = false) {
-    val app = LocalApp.current
-    Text(song.title, style = display(if (compact) 22.sp else 26.sp, FontWeight.Black), maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-    Text(
-        song.artist.orEmpty(),
-        Modifier.padding(top = 4.dp).tap(enabled = song.artistId != null || song.artists.isNotEmpty()) { app.openArtist(song, inLibrary = true) },
-        style = body(if (compact) 14.sp else 16.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
-    )
+internal fun audioQualityLabel(song: Song): String? {
+    val format = song.suffix?.uppercase()?.trim()?.takeIf { it.isNotEmpty() }
+    val depth = song.bitDepth?.takeIf { it > 0 }
+    val rate = song.samplingRate?.takeIf { it > 0 }
+    val bitrate = song.bitRate?.takeIf { it > 0 }
+    val parts = buildList {
+        if (format != null) add(format)
+        if (depth != null && rate != null) {
+            val khz = rate / 1000.0
+            val khzText = if (khz % 1.0 == 0.0) "${khz.toInt()}" else ((khz * 10).toInt() / 10.0).toString()
+            add("$depth-bit/${khzText}kHz")
+        } else if (bitrate != null) {
+            add("$bitrate kbps")
+        }
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
 @Composable
-private fun PlayerTransport(now: NowPlaying, p: Palette, modifier: Modifier = Modifier) {
+private fun PlayerTitle(song: Song, compact: Boolean = false) {
+    val app = LocalApp.current
+    val p = rememberNowPalette() ?: Palette.Fallback
+    val starred = app.isStarred(song)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(song.title, style = display(if (compact) 22.sp else 26.sp, FontWeight.Black), maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    song.artist.orEmpty(),
+                    Modifier.weight(1f, fill = false).tap(enabled = song.artistId != null || song.artists.isNotEmpty()) { app.openArtist(song, inLibrary = true) },
+                    style = body(if (compact) 14.sp else 16.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                audioQualityLabel(song)?.let { quality ->
+                    Text(
+                        quality,
+                        Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.11f)).padding(horizontal = 7.dp, vertical = 2.dp),
+                        style = body(10.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.72f)),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Icon(
+            if (starred) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+            if (starred) "Remove favourite" else "Favourite",
+            Modifier.size(36.dp).clip(CircleShape).tap { app.toggleStar(song) }.padding(6.dp),
+            tint = if (starred) p.accent else Color.White.copy(alpha = 0.85f),
+        )
+    }
+}
+
+@Composable
+internal fun PlayerTransport(now: NowPlaying, p: Palette, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         ShuffleButton(now, p.accent)
@@ -329,7 +377,7 @@ private fun RepeatButton(now: NowPlaying, accent: Color) {
 }
 
 @Composable
-private fun SeekBar(now: NowPlaying, modifier: Modifier = Modifier, waveform: FloatArray? = null) {
+internal fun SeekBar(now: NowPlaying, modifier: Modifier = Modifier, waveform: FloatArray? = null) {
     val app = LocalApp.current
     val position = rememberPosition(now, 250)
     var drag by remember { mutableStateOf<Float?>(null) }
@@ -371,7 +419,7 @@ private fun SeekBar(now: NowPlaying, modifier: Modifier = Modifier, waveform: Fl
 
 /** The song's loudness for the waveform seek bar, once analysed; null while loading, when off or unavailable. */
 @Composable
-private fun rememberWaveform(song: Song): FloatArray? {
+internal fun rememberWaveform(song: Song): FloatArray? {
     val app = LocalApp.current
     val source = app.waveform
     val on = app.waveformSeekBar
@@ -414,7 +462,7 @@ private fun WaveformBars(wave: FloatArray, fraction: Float, dragging: Boolean) {
 private fun LyricsPeek(song: Song, now: NowPlaying, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val client = LocalClient.current
-    val lyrics by load(client, song.id, cached = { client.cachedLyrics(song) }) { client.lyrics(song) }
+    val lyrics by load(client, song.id, cached = { if (app.core.serverIdOf(song.id) == null) client.cachedLyrics(song) else null }) { app.core.lyrics(song) }
     val lines = (lyrics as? Load.Ok)?.value?.let { l -> l.lines.filter { it.value.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { l.synced to it } }
     AnimatedVisibility(lines != null && app.playerPage == PlayerPage.Cover, modifier, enter = fadeIn(tween(250, 100)), exit = ExitTransition.None) {
         val (synced, list) = lines ?: return@AnimatedVisibility
@@ -440,8 +488,9 @@ private fun LyricsPeek(song: Song, now: NowPlaying, modifier: Modifier = Modifie
 /** The bar's lyrics preview: the current line and the next, centred, never cut off; tap to open the lyrics. */
 @Composable
 internal fun BarLyrics(song: Song, now: NowPlaying, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+    val app = LocalApp.current
     val client = LocalClient.current
-    val lyrics by load(client, song.id, cached = { client.cachedLyrics(song) }) { client.lyrics(song) }
+    val lyrics by load(client, song.id, cached = { if (app.core.serverIdOf(song.id) == null) client.cachedLyrics(song) else null }) { app.core.lyrics(song) }
     val l = lyrics
     val list = (l as? Load.Ok)?.value?.lines?.filter { it.value.isNotBlank() }.orEmpty()
     val status = when {
@@ -496,7 +545,7 @@ fun LyricsPane(modifier: Modifier = Modifier) {
     val client = LocalClient.current
     val now by app.core.nowPlaying.collectAsState()
     val song = now.current ?: return
-    val lyrics by load(client, song.id, cached = { client.cachedLyrics(song) }) { client.lyrics(song) }
+    val lyrics by load(client, song.id, cached = { if (app.core.serverIdOf(song.id) == null) client.cachedLyrics(song) else null }) { app.core.lyrics(song) }
     val position = rememberPosition(now, 300)
     when (val l = lyrics) {
         Load.Loading -> Box(modifier, contentAlignment = Alignment.Center) { Spinner() }
@@ -536,27 +585,35 @@ fun LyricsPane(modifier: Modifier = Modifier) {
     }
 }
 
+private data class QueueEntry(val queueIndex: Int, val song: Song)
+
 @Composable
 fun QueuePane(modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val now by app.core.nowPlaying.collectAsState()
     val p = rememberNowPalette() ?: Palette.Fallback
     val list = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, now.index))
+    val wide = LocalWide.current
     Column(modifier) {
-        SectionHeader("Up next", size = 22.sp, trailing = { Text(plural(now.queue.size - now.index - 1, "song"), style = body(12.sp, color = Ink.secondary)) })
-        // Queue positions in the order shown; dragging reorders this, letting go applies the move.
-        var order by remember(now.queue) { mutableStateOf(now.queue.indices.toList()) }
+        SectionHeader("Up next", size = 22.sp, trailing = { Text(plural((now.queue.size - now.index - 1).coerceAtLeast(0), "song"), style = body(12.sp, color = Ink.secondary)) })
+        // Snapshot (index, song) pairs so LazyColumn's derivedStateOf never indexes a shrunken now.queue with stale indices.
+        var order by remember(now.queue, now.index) { mutableStateOf(now.queue.mapIndexed(::QueueEntry)) }
         var dragged by remember { mutableStateOf<Int?>(null) }
         var offset by remember { mutableFloatStateOf(0f) }
         var rowHeight by remember { mutableIntStateOf(1) }
         val haptics = LocalHapticFeedback.current
         LazyColumn(Modifier.padding(top = 10.dp).weight(1f), state = list) {
-            itemsIndexed(order, key = { _, qi -> "$qi-${now.queue[qi].id}" }) { _, qi ->
-                val song = now.queue[qi]
-                val upcoming = qi > now.index
+            itemsIndexed(order, key = { _, entry -> "${entry.queueIndex}-${entry.song.id}" }) { _, entry ->
+                val qi = entry.queueIndex
+                val song = entry.song
+                val reorderable = qi >= now.index
+                val removable = qi != now.index
                 val active = dragged == qi
+                val rowInteraction = remember { MutableInteractionSource() }
+                val rowHovered by rowInteraction.collectIsHoveredAsState()
                 Box(
                     Modifier
+                        .hoverable(rowInteraction)
                         .onSizeChanged { rowHeight = it.height }
                         .zIndex(if (active) 1f else 0f)
                         .then(if (active) Modifier.graphicsLayer { translationY = offset } else Modifier.animateItem())
@@ -564,37 +621,54 @@ fun QueuePane(modifier: Modifier = Modifier) {
                 ) {
                     TrackRow(
                         song, qi, RowStyle.Artwork, p.accent, { app.core.skipTo(qi) },
+                        onRemove = if (!removable) null else ({ app.core.removeFromQueue(qi) }),
                         swipeRight = null,
-                        swipeLeft = if (qi == now.index) null else SwipeAction("Remove from queue", Icons.Default.RemoveCircleOutline, Color(0xFFB3261E)) { app.core.removeFromQueue(qi) },
-                        trailing = if (!upcoming) null else ({
-                            Icon(
-                                Icons.Default.DragHandle, "Drag to reorder",
-                                Modifier.size(40.dp).pointerInput(qi) {
-                                    detectDragGestures(
-                                        onDragStart = { dragged = qi; offset = 0f; haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
-                                        onDragEnd = {
-                                            val to = order.indexOf(qi)
-                                            dragged = null
-                                            offset = 0f
-                                            if (to != qi && to >= 0) app.core.moveInQueue(qi, to)
-                                        },
-                                        onDragCancel = { dragged = null; offset = 0f; order = now.queue.indices.toList() },
-                                    ) { change, amount ->
-                                        change.consume()
-                                        offset += amount.y
-                                        val at = order.indexOf(qi)
-                                        // Swaps with a neighbour once dragged past half of it; never above the playing song.
-                                        if (offset > rowHeight / 2f && at < order.lastIndex) {
-                                            order = order.toMutableList().apply { add(at + 1, removeAt(at)) }
-                                            offset -= rowHeight
-                                        } else if (offset < -rowHeight / 2f && at - 1 > now.index) {
-                                            order = order.toMutableList().apply { add(at - 1, removeAt(at)) }
-                                            offset += rowHeight
-                                        }
+                        swipeLeft = if (!removable) null else SwipeAction("Remove from queue", Icons.Default.RemoveCircleOutline, Color(0xFFB3261E)) { app.core.removeFromQueue(qi) },
+                        trailing = if (!reorderable && !(wide && removable)) null else ({
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                if (wide && removable && rowHovered) {
+                                    Box(
+                                        Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.1f))
+                                            .tap { app.core.removeFromQueue(qi) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Default.Close, "Remove from queue", Modifier.size(14.dp), tint = Color.White.copy(alpha = 0.85f))
                                     }
-                                }.padding(8.dp),
-                                tint = if (active) p.accent else Ink.secondary,
-                            )
+                                }
+                                if (reorderable) {
+                                    Icon(
+                                        Icons.Default.DragHandle, "Drag to reorder",
+                                        Modifier.size(40.dp).pointerInput(qi) {
+                                            detectDragGestures(
+                                                onDragStart = { dragged = qi; offset = 0f; haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                                                onDragEnd = {
+                                                    val to = order.indexOfFirst { it.queueIndex == qi }
+                                                    dragged = null
+                                                    offset = 0f
+                                                    if (to != qi && to >= 0) app.core.moveInQueue(qi, to)
+                                                },
+                                                onDragCancel = { dragged = null; offset = 0f; order = now.queue.mapIndexed(::QueueEntry) },
+                                            ) { change, amount ->
+                                                change.consume()
+                                                offset += amount.y
+                                                val at = order.indexOfFirst { it.queueIndex == qi }
+                                                // Swaps with a neighbour once dragged past half of it.
+                                                if (offset > rowHeight / 2f && at in 0 until order.lastIndex) {
+                                                    order = order.toMutableList().apply { add(at + 1, removeAt(at)) }
+                                                    offset -= rowHeight
+                                                } else if (offset < -rowHeight / 2f && at > 0) {
+                                                    order = order.toMutableList().apply { add(at - 1, removeAt(at)) }
+                                                    offset += rowHeight
+                                                }
+                                            }
+                                        }.padding(8.dp),
+                                        tint = if (active) p.accent else Ink.secondary,
+                                    )
+                                }
+                            }
                         }),
                     )
                 }
@@ -667,15 +741,29 @@ fun DeviceList(onDismiss: () -> Unit) {
         devices.sortedByDescending { it.id == app.core.deviceId }.forEach { d ->
             val self = d.id == app.core.deviceId
             val isActive = casting == null && (d.id == active || (active == null && self))
-            val kind = when (d.platform) { "android" -> "Android"; "macos" -> "Mac"; "windows" -> "Windows"; else -> "Computer" }
+            val kind = when (d.platform) {
+                "android" -> "Android"
+                "ios" -> "iPhone"
+                "ipados" -> "iPad"
+                "macos" -> "Mac"
+                "windows" -> "Windows"
+                "linux" -> "Linux"
+                else -> "Computer"
+            }
             val status = when {
                 self && isActive && localPlaying -> "Playing"
                 self -> d.name
                 isActive -> "Playing · " + (app.core.nowPlaying.value.remote?.state?.speaker?.let { "on $it" } ?: kind)
                 else -> kind
             }
+            val icon = when (d.platform) {
+                "android" -> Icons.Default.PhoneAndroid
+                "ios" -> Icons.Default.PhoneIphone
+                "ipados" -> Icons.Default.TabletMac
+                else -> Icons.Default.Computer
+            }
             DeviceRow(
-                if (d.platform == "android") Icons.Default.PhoneAndroid else Icons.Default.Computer,
+                icon,
                 if (self) "This device" else d.name, status, isActive, playing = isActive && (!self || localPlaying),
             ) { onDismiss(); app.core.playOn(d.id) }
         }

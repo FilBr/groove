@@ -154,7 +154,7 @@ internal fun PlayingSongsGroup() {
     val core = app.core
     val prefs = app.prefs
     val wide = LocalWide.current
-    var autoplay by remember { mutableStateOf(core.autoplay) }
+    var autoplay by remember(core.autoplay) { mutableStateOf(core.autoplay) }
     val scrobbling by core.scrobbling.collectAsState()
     val metered by core.networkMetered.collectAsState()
     val mobileQuality by core.mobileQuality.collectAsState()
@@ -162,9 +162,9 @@ internal fun PlayingSongsGroup() {
     SettingsGroup("Playing songs") {
         ChoiceRow(
             if (wide) "Double-clicking a song" else "Tapping a song",
-            listOf(false, true),
+            SongActivateAction.entries,
             prefs.tapPlaysOnlySong,
-            { if (it) "Plays only that song" else "Plays the list from there" },
+            { it.label },
         ) { prefs.tapPlaysOnlySong = it }
         RowDivider()
         ToggleRow("Autoplay similar songs", "Uses AudioMuse-AI when the queue ends.", autoplay) {
@@ -438,7 +438,7 @@ internal fun HomeAndLibraryGroup() {
     var editingSection by remember { mutableStateOf<HomeSection?>(null) }
     SettingsGroup(
         "Home sections",
-        "Hold and drag a row to reorder Home sections, or tap its style pill to customize it. Made for You and New Releases require SoulSync.",
+        "Hold and drag a row to reorder Home sections, or tap its style pill to customize it. Made for You and New Releases require Aurral or SoulSync.",
     ) {
         OrderList(
             HomeSection.entries,

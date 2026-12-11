@@ -4,13 +4,15 @@ import PackageDescription
 let package = Package(
     name: "Groove",
     platforms: [.macOS(.v15)],
+    dependencies: [
+        .package(path: "../GrooveKit"),
+    ],
     targets: [
-        .binaryTarget(name: "GrooveCore", path: "../core/build/XCFrameworks/release/GrooveCore.xcframework"),
         .executableTarget(
             name: "Groove",
-            dependencies: ["GrooveCore"],
+            dependencies: [.product(name: "GrooveKit", package: "GrooveKit")],
             path: "Sources/Groove",
-            linkerSettings: [.linkedLibrary("c++"), .linkedFramework("Network"), .linkedFramework("Security")]
+            linkerSettings: [.linkedLibrary("c++"), .linkedFramework("AVKit"), .linkedFramework("Network"), .linkedFramework("Security")]
         ),
     ],
     swiftLanguageModes: [.v5]

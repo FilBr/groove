@@ -89,5 +89,77 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --latest=false \
-            --title "Audio-only libmpv ${MPV#v}" --notes "libmpv $MPV, FFmpeg $FFMPEG (audio decoders only), libplacebo $LIBPLACEBO; bundled in the Windows installer. Built by the libmpv workflow."
+            --title "Audio-only libmpv ${MPV#v}" --notes "libmpv $MPV, FFmpeg $FFMPEG (audio decoders only), libplacebo $LIBPLACEBO; bundled in Windows and Linux installers. Built by the libmpv workflow."
           gh release upload "$TAG" out/libmpv-2.dll --clobber
+
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential git meson ninja-build pkg-config nasm yasm python3 python3-jinja2 \
+            libass-dev libgnutls28-dev libasound2-dev libpulse-dev libpipewire-0.3-dev ffmpeg
+
+      - name: FFmpeg (audio decoders, audio containers, HTTPS via GnuTLS)
+        run: |
+          git clone --depth 1 --branch "$FFMPEG" https://github.com/FFmpeg/FFmpeg.git ffmpeg
+          cd ffmpeg
+          ./configure --prefix="$PWD/../opt-audio" --enable-static --disable-shared --enable-pic \
+            --disable-programs --disable-doc --disable-everything --disable-autodetect --disable-avdevice \
+            --enable-pthreads --enable-gnutls \
+            --enable-protocol=file,http,https,tcp,tls,crypto,data \
+            --enable-demuxer=flac,mp3,mov,ogg,matroska,wav,aiff,asf,ape,wv,dsf,aac,tta,w64,caf,mpc,mpc8,ac3,eac3 \
+            --enable-decoder='flac,mp3,mp3float,mp2,mp2float,aac,aac_fixed,aac_latm,alac,vorbis,opus,wmav1,wmav2,wmapro,wmalossless,ape,wavpack,tta,dsd_*,ac3,eac3,mpc7,mpc8,pcm_*' \
+            --enable-parser=flac,mpegaudio,aac,aac_latm,opus,vorbis,ac3 \
+            --enable-filter=aresample,aformat,anull,abuffer,abuffersink,volume,atempo,format,null,buffer,buffersink
+          make -j"$(nproc)" && make install
+
+      - name: libplacebo (no GPU backends)
+        run: |
+          git clone --depth 1 --branch "$LIBPLACEBO" --recurse-submodules https://code.videolan.org/videolan/libplacebo.git
+          cd libplacebo
+          meson setup build --prefix="$PWD/../opt-audio" --buildtype=release -Ddefault_library=static \
+            -Dc_args=-fPIC -Dcpp_args=-fPIC \
+            -Dvulkan=disabled -Dopengl=disabled -Dd3d11=disabled -Dglslang=disabled -Dshaderc=disabled \
+            -Dlcms=disabled -Ddovi=disabled -Dlibdovi=disabled -Dxxhash=disabled -Dunwind=disabled \
+            -Ddemos=false -Dtests=false
+          ninja -C build install
+
+      - name: libmpv (x86_64)
+        run: |
+          git clone --depth 1 --branch "$MPV" https://github.com/mpv-player/mpv.git
+          cd mpv
+          export PKG_CONFIG_PATH="$PWD/../opt-audio/lib/pkgconfig:$PWD/../opt-audio/lib/x86_64-linux-gnu/pkgconfig"
+          meson setup build --buildtype=release -Dauto_features=disabled -Dprefer_static=true \
+            -Dlibmpv=true -Dcplayer=false -Ddefault_library=shared \
+            -Dalsa=enabled -Dpulse=enabled -Dpipewire=enabled \
+            -Dgl=disabled -Dgbm=disabled -Dlua=disabled -Dgpl=false -Dbuild-date=false
+          ninja -C build
+          mkdir -p ../out
+          cp -L build/libmpv.so.2 ../out/libmpv.so.2
+          strip --strip-unneeded ../out/libmpv.so.2
+          ls -lh ../out/libmpv.so.2
+
+      - name: Verify shared library dependencies
+        run: |
+          ldd out/libmpv.so.2 | tee deps-linux.txt
+          ! grep -iE "lib(avcodec|avformat|avutil|avfilter|swresample|swscale|placebo)" deps-linux.txt
+
+      - name: Smoke test
+        run: |
+          mkdir -p t
+          for spec in "flac:flac" "mp3:libmp3lame" "m4a:aac" "alac.m4a:alac" "ogg:libvorbis" "opus:libopus" "wav:pcm_s16le"; do
+            ffmpeg -loglevel error -y -f lavfi -i sine=frequency=440:duration=2 -c:a "${spec#*:}" "t/test.${spec%%:*}"
+          done
+          python3 .github/scripts/mpv_smoke.py out/libmpv.so.2 t/* https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --latest=false \
+            --title "Audio-only libmpv ${MPV#v}" --notes "libmpv $MPV, FFmpeg $FFMPEG (audio decoders only), libplacebo $LIBPLACEBO; bundled in Windows and Linux installers. Built by the libmpv workflow."
+          gh release upload "$TAG" out/libmpv.so.2 --clobber

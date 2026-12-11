@@ -9,6 +9,7 @@ data class EngineItem(
     val coverArt: String?,
     val durationMs: Long,
     val suffix: String? = null,
+    val headers: Map<String, String> = emptyMap(),
 )
 
 data class EngineState(

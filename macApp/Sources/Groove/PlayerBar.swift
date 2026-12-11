@@ -1,4 +1,5 @@
-import GrooveCore
+import AVKit
+import GrooveKit
 import SwiftUI
 
 /// Full-width bar at the bottom of the window, tinted with the current cover's colours.
@@ -42,6 +43,9 @@ struct PlayerBar: View {
                 BarToggle(icon: "list.bullet", help: "Up Next", isOn: $showQueue)
                 DevicePicker()
                 VolumeControl()
+                if model.current != nil {
+                    BarToggle(icon: "arrow.up.left.and.arrow.down.right", help: "Now Playing", isOn: $showLyrics)
+                }
             }
             .frame(minWidth: 200, maxWidth: .infinity, alignment: .trailing)
         }
@@ -75,7 +79,7 @@ private struct NowPlayingInfo: View {
             HStack(spacing: 12) {
                 Button { openAlbum(song) } label: {
                     HStack(spacing: 12) {
-                        CoverView(coverArt: song.coverArt, size: 120, corner: 6)
+                        CoverView(coverArt: song.coverArt, size: 120, corner: 6, serverId: model.serverId(of: song.id))
                             .frame(width: 44)
                             .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
                         VStack(alignment: .leading, spacing: 2) {
@@ -336,7 +340,7 @@ private struct ProgressBar: View {
     }
 }
 
-private struct BarToggle: View {
+struct BarToggle: View {
     @Environment(AppModel.self) private var model
     let icon: String
     let help: String
@@ -357,7 +361,7 @@ private struct BarToggle: View {
 }
 
 /// Speaker icon; hovering or clicking reveals a vertical slider floating above the bar.
-private struct VolumeControl: View {
+struct VolumeControl: View {
     @Environment(AppModel.self) private var model
     @State private var open = false
     @State private var hoverIcon = false
@@ -447,48 +451,141 @@ private struct VolumePanel: View {
 
 struct DevicePicker: View {
     @Environment(AppModel.self) private var model
+    @State private var open = false
 
     var body: some View {
-        Menu {
-            Section("Play On") {
-                Toggle(isOn: Binding(get: { model.playingHere }, set: { _ in model.playHere() })) {
-                    Label("This Mac", systemImage: "laptopcomputer")
-                }
-                ForEach(model.devices.filter { $0.id != model.deviceId }, id: \.id) { device in
-                    Toggle(isOn: Binding(get: { device.id == model.activeDeviceId && model.castTarget == nil }, set: { _ in model.playOn(device) })) {
-                        Label(device.name, systemImage: icon(device.platform))
-                    }
-                }
-            }
-            Section("Speakers") {
-                if model.castTargets.isEmpty {
-                    Text(model.castSearching ? "Looking for speakers…" : "No speakers found")
-                }
-                ForEach(model.castTargets, id: \.id) { target in
-                    Toggle(isOn: Binding(get: { target.id == model.castTarget?.id }, set: { on in on ? model.castTo(target) : model.playHere() })) {
-                        Label(target.name, systemImage: target.kind == CastTarget.companion.KIND_DLNA ? "tv" : "hifispeaker")
-                    }
-                }
-            }
+        Button {
+            model.findSpeakersIfStale()
+            open.toggle()
         } label: {
             Image(systemName: model.castTarget != nil ? "hifispeaker.fill" : "airplayaudio")
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(model.isRemote || model.castTarget != nil ? model.palette.accentColor : .secondary)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
         }
-        .menuStyle(.button)
         .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
         .onHover { if $0 { model.findSpeakersIfStale() } }
         .help(model.castTarget.map { "Playing on \($0.name)" } ?? "Play on another device or speaker")
+        .popover(isPresented: $open, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 14) {
+                popoverSection("Play On") {
+                    popoverRow("This Mac", symbol: "laptopcomputer", selected: model.playingHere) {
+                        model.playHere()
+                        open = false
+                    }
+                    ForEach(model.devices.filter { $0.id != model.deviceId }, id: \.id) { device in
+                        popoverRow(device.name, symbol: icon(device.platform), selected: device.id == model.activeDeviceId && model.castTarget == nil) {
+                            model.playOn(device)
+                            open = false
+                        }
+                    }
+                }
+
+                popoverSection("Speakers") {
+                    if model.castTargets.isEmpty {
+                        Text(model.castSearching ? "Looking for speakers…" : "No speakers found")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                    } else {
+                        ForEach(model.castTargets, id: \.id) { target in
+                            let active = target.id == model.castTarget?.id
+                            popoverRow(
+                                target.name,
+                                symbol: target.kind == CastTarget.companion.KIND_DLNA ? "tv" : "hifispeaker",
+                                selected: active
+                            ) {
+                                if active { model.playHere() } else { model.castTo(target) }
+                                open = false
+                            }
+                        }
+                    }
+                }
+
+                popoverSection("AirPlay & Bluetooth Audio") {
+                    HStack(spacing: 8) {
+                        Text("Audio output")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white.opacity(0.9))
+                        Spacer()
+                        MacAirPlayPicker(player: model.engine.avPlayer)
+                            .frame(width: 28, height: 24)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+            .padding(14)
+            .frame(width: 260)
+            .preferredColorScheme(.dark)
+        }
+    }
+
+    private func popoverSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title.uppercased())
+                .font(.system(size: 10, weight: .bold))
+                .tracking(0.8)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+            content()
+        }
+    }
+
+    private func popoverRow(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13))
+                    .foregroundStyle(selected ? model.palette.accentColor : .white.opacity(0.8))
+                    .frame(width: 18)
+                Text(title)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? model.palette.accentColor : .white)
+                    .lineLimit(1)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(model.palette.accentColor)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(selected ? .white.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func icon(_ platform: String) -> String {
         switch platform {
         case "android": "smartphone"
+        case "ios": "iphone"
+        case "ipados": "ipad"
         case "macos": "laptopcomputer"
         default: "desktopcomputer"
         }
+    }
+}
+
+private struct MacAirPlayPicker: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.player = player
+        picker.isRoutePickerButtonBordered = false
+        picker.setRoutePickerButtonColor(.white, for: .normal)
+        picker.setRoutePickerButtonColor(.systemOrange, for: .active)
+        return picker
+    }
+
+    func updateNSView(_ picker: AVRoutePickerView, context: Context) {
+        if picker.player !== player { picker.player = player }
     }
 }
 
@@ -501,7 +598,9 @@ private struct ArtistChoice: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                CoverView(coverArt: "ar-\(artist.id)", size: 120, corner: 999).frame(width: 30, height: 30)
+                let artistSid = model.serverId(of: artist.id)
+                let remoteId = model.core.resolve(id: artist.id)?.remoteId ?? artist.id
+                CoverView(coverArt: "ar-\(remoteId)", size: 120, corner: 999, serverId: artistSid).frame(width: 30, height: 30)
                 Text(artist.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Spacer(minLength: 0)
             }

@@ -23,6 +23,8 @@ import java.util.concurrent.TimeUnit
  */
 class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
     private val mpv = Mpv.load()
+    // mpv 0.38 (client API 2.3) inserted an index argument before loadfile options; Ubuntu 24.04 ships 0.37 (API 2.2).
+    private val loadfileTakesIndex: Boolean = mpv.mpv_client_api_version().toLong() >= API_LOADFILE_INDEX
     private val handle: Pointer = mpv.mpv_create() ?: error("mpv_create failed")
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "mpv").apply { isDaemon = true } }
     private val scope = CoroutineScope(SupervisorJob() + thread.asCoroutineDispatcher())
@@ -33,6 +35,7 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
     private var nextEntry = -1L
     private var nextIndex = -1
     private var nextUrl: String? = null
+    private var nextHeaders: Map<String, String> = emptyMap()
     private var loaded = false
     private var ended = false
     private var paused = true
@@ -134,6 +137,21 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
         if (i >= 0) command("playlist-remove", "$i")
     }
 
+    private fun mpvQuote(value: String): String = "%${value.encodeToByteArray().size}%$value"
+
+    private fun escapeListItem(value: String): String = value.replace("\\", "\\\\").replace(",", "\\,")
+
+    private fun loadOptions(item: EngineItem, positionMs: Long = 0): String = buildList {
+        if (positionMs > 0) add("start=${positionMs / 1000.0}")
+        if (item.headers.isNotEmpty()) {
+            val fields = item.headers.entries.joinToString(",") { (k, v) -> escapeListItem("$k: $v") }
+            add("http-header-fields=${mpvQuote(fields)}")
+        }
+    }.joinToString(",")
+
+    private fun loadFile(url: String, mode: String, options: String) =
+        command(*loadfileArgs(url, mode, options, loadfileTakesIndex))
+
     private fun start(index: Int, positionMs: Long, play: Boolean) {
         val item = items.getOrNull(index) ?: return
         _state.value = EngineState(index = index, positionMs = positionMs, durationMs = item.durationMs, playing = false, buffering = true)
@@ -141,10 +159,10 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
         ended = false
         nextEntry = -1
         nextUrl = null
+        nextHeaders = emptyMap()
         mpv.mpv_set_property_string(handle, "pause", if (play) "no" else "yes")
         paused = !play
-        val options = if (positionMs > 0) "start=${positionMs / 1000.0}" else ""
-        command("loadfile", item.url, "replace", "-1", options)
+        loadFile(item.url, "replace", loadOptions(item, positionMs))
         currentEntry = entries().lastOrNull() ?: -1
         queueNext()
         publish()
@@ -160,14 +178,19 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
             repeat == RepeatMode.ALL && items.isNotEmpty() -> 0
             else -> -1
         }
-        val url = items.getOrNull(wanted)?.url
-        if (nextEntry >= 0 && url == nextUrl && wanted == nextIndex) return
+        val next = items.getOrNull(wanted)
+        val url = next?.url
+        val headers = next?.headers.orEmpty()
+        val currentHeaders = items.getOrNull(index)?.headers.orEmpty()
+        if (nextEntry >= 0 && url == nextUrl && headers == nextHeaders && wanted == nextIndex) return
         if (nextEntry >= 0) remove(nextEntry)
         nextEntry = -1
         nextIndex = wanted
         nextUrl = url
-        if (url == null) return
-        command("loadfile", url, "append", "-1", "")
+        nextHeaders = headers
+        // mpv prefetches appended entries with the active file's headers; defer cross-header switches until EOF.
+        if (next == null || url == null || headers != currentHeaders) return
+        loadFile(url, "append", loadOptions(next))
         nextEntry = entries().lastOrNull()?.takeIf { it != currentEntry } ?: -1
     }
 
@@ -177,6 +200,7 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
         currentEntry = entry
         nextEntry = -1
         nextUrl = null
+        nextHeaders = emptyMap()
         loaded = false
         _state.update { it.copy(index = nextIndex, positionMs = 0, durationMs = item?.durationMs ?: 0) }
         entries().filter { it != currentEntry }.forEach(::remove)
@@ -187,6 +211,10 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
     private fun finished(entry: Long, reason: Int) {
         if (entry != currentEntry || nextEntry >= 0) return
         if (reason != Mpv.END_EOF && reason != Mpv.END_ERROR) return
+        if (nextIndex >= 0 && nextIndex in items.indices) {
+            start(nextIndex, 0, play = !paused)
+            return
+        }
         ended = true
         _state.update { it.copy(positionMs = it.durationMs) }
         publish()
@@ -255,6 +283,16 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
             command("quit")
             events.join(2_000)
             mpv.mpv_terminate_destroy(handle)
+        }
+    }
+
+    internal companion object {
+        const val API_LOADFILE_INDEX = (2L shl 16) or 3L
+
+        fun loadfileArgs(url: String, mode: String, options: String, takesIndex: Boolean): Array<String> = when {
+            options.isEmpty() -> arrayOf("loadfile", url, mode)
+            takesIndex -> arrayOf("loadfile", url, mode, "-1", options)
+            else -> arrayOf("loadfile", url, mode, options)
         }
     }
 }

@@ -26,12 +26,12 @@ import java.io.File
 import kotlin.time.Duration.Companion.seconds
 
 fun main() {
-    val navidrome = System.getenv("NAVIDROME_URL")?.takeIf { it.isNotBlank() } ?: error("NAVIDROME_URL must be set")
     val port = System.getenv("PORT")?.toIntOrNull() ?: 8090
     val data = File(System.getenv("DATA_DIR")?.takeIf { it.isNotBlank() } ?: "/data")
     val http = HttpClient(OkHttp) { install(HttpTimeout) { requestTimeoutMillis = 10_000 } }
+    val verifier = CompositeVerifier.fromEnv(http)
     embeddedServer(Netty, port = port) {
-        sidecarModule(Sidecar(FileDocStore(data)), NavidromeVerifier(http, navidrome))
+        sidecarModule(Sidecar(FileDocStore(data)), verifier)
     }.start(wait = true)
 }
 
@@ -56,11 +56,23 @@ private fun Route.verified(verifier: Verifier, sidecar: Sidecar) {
     install(
         createRouteScopedPlugin("Verify") {
             onCall { call ->
+                val embyToken = call.request.header("X-Emby-Token")?.takeIf { it.isNotBlank() }
+                val plexToken = call.request.header("X-Plex-Token")?.takeIf { it.isNotBlank() }
+                val provider = call.request.header("X-Groove-Provider")?.takeIf { it.isNotBlank() }?.lowercase() ?: when {
+                    embyToken != null -> "jellyfin"
+                    plexToken != null -> "plex"
+                    else -> null
+                }
+                val accessToken = call.request.header("X-Groove-Access-Token")?.takeIf { it.isNotBlank() }
+                    ?: embyToken
+                    ?: plexToken
                 val auth = Auth(
-                    call.request.header("X-Groove-User"),
-                    call.request.header("X-Groove-Token"),
-                    call.request.header("X-Groove-Salt"),
-                    call.request.header("X-Groove-Key"),
+                    username = call.request.header("X-Groove-User"),
+                    token = call.request.header("X-Groove-Token"),
+                    salt = call.request.header("X-Groove-Salt"),
+                    apiKey = call.request.header("X-Groove-Key"),
+                    provider = provider,
+                    accessToken = accessToken,
                 )
                 val device = call.request.header("X-Groove-Device")?.takeIf { it.isNotBlank() && it.length <= 128 }
                 val user = if (device != null) verifier.username(auth) else null

@@ -6,6 +6,49 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do
 
 ## Now
 
+### 0.3.0 release (`release/0.3.0`)
+
+#### Linux desktop client (`feat/linux-client`)
+- [x] XDG Base Directory layout (`DesktopPaths`: config, data, cache, runtime, with legacy `~/.groove` fallback)
+- [x] Secret Service keyring storage (`org.freedesktop.secrets` via `dbus-java`) behind `SecretBackend` with fallback
+- [x] MPRIS2 D-Bus media controls (`org.mpris.MediaPlayer2.groove`) with multi-server cover caching
+- [x] Wayland/X11 system tray (`org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`) and close-to-tray
+- [x] Linux `libmpv` library search paths, ProGuard rules, `.desktop`/AppStream/Flatpak manifest, `.github/workflows/linux.yml` (`.deb` + AppImage), Linux audio-only `libmpv.so.2` build job, and `"linux"` parity in `settings-spec.json`
+- [x] Live Ubuntu 24.04 Docker D-Bus verification: `desktop-file-validate`, `appstreamcli --pedantic`, `libmpv.so.2`, and live `MprisService` passed; fixed `dbus-java` non-generic `Tuple` marshaling in `LinuxTray` and `LinuxKeyring` with `DbusMarshalingTest`, and fixed 4 `actionlint` shellcheck warnings in `libmpv.yml`
+- [x] Live Ubuntu 24.04 Docker `.deb` + ProGuard + D-Bus verification: fixed two release-only ProGuard keep gaps (`org.newsclub.**` for `junixsocket` D-Bus and `androidx.sqlite.**` for bundled SQLite JNI on Linux & Windows), built and `dpkg -i`-installed `groove_0.3.0_arm64.deb`, and verified `GrooveCore` SQLite, `LinuxTray` (`StatusNotifierItem` + `dbusmenu` 8-item layout), and `MprisService` live over session D-Bus against `/opt/groove` release JARs
+- [ ] **Check (Linux):** visual desktop session (GNOME/KDE) tray + login keyring and GitHub Actions `linux.yml` x86_64 `.deb`/AppImage artifacts
+
+#### Android Auto & shared Car browse tree (`feat/android-auto`)
+- [x] Shared offline-aware `CarLibrary` + typed `CarNodeId` in `core` (for both Android Auto and CarPlay)
+- [x] Credential-free `CoverContentProvider` (`content://dev.filippo.groove.covers/<id>`) with multi-server canonical cover routing
+- [x] `PlaybackService` upgraded to `MediaLibraryService` + `CarBrowser` (browse tree, Google Assistant voice search/play, `isRecent` auto-resume, Repeat/Shuffle/Star actions) and `automotive_app_desc.xml`
+- [x] **Check (Android Auto):** verified live on OnePlus 13 + DHU 2.1 — revamped 4-tab visual navigation (inline Home album grids, 1-tap Playlists, Library, Downloads, custom vector icons), fixed A–Z Artists/Albums cutoff (`MAX_PAGE_SIZE = 5000` + chunked pagination), browse-first Artist/Album/Playlist navigation with top Play/Shuffle rows, fixed Artist page scroll-jump, and optional 2-line synced Now Playing lyrics toggle (off by default; omitted in `-PplayStore=true` builds)
+
+#### Multi-server unified library (`feat/multi-server-core` + provider branches)
+- [x] Provider abstraction (`MusicProvider`, `ProviderCapabilities`, `CanonicalId`, `ServerConfig`/`ServerAuth`, `ServerManager` with legacy migration) + `OpenSubsonicProvider`
+- [x] Local unified SQLite + FTS5 library database (`androidx.sqlite:sqlite-bundled:2.7.1`, `LibraryDatabase`, `LibraryRepository` with cross-server artist merging & `SourceFilter`, `LibrarySync`)
+- [x] Multi-server routing across playback (`AVEngine`, `ExoEngine`, `MpvEngine` per-item headers), downloads, `SongCache`, `ScrobbleQueue`, `AutoRadio`, casting (DLNA + Music Assistant URIs), `SettingsSync`, and `hub` (`JellyfinVerifier`, `PlexVerifier`, `CompositeVerifier`)
+- [x] Music Sources management UI under Settings (all 7 provider types with Password / API key switcher across Compose, macOS, and iOS) and quick Source Filter chips in Compose and macOS
+- [x] Jellyfin and Emby provider (`feat/provider-jellyfin`): password and API key auth, non-admin 403 fallback, paginated/incremental sync, universal and offset-tick streaming, lyrics, favourites, scrobbling, similar songs, playlists
+- [x] Live real-server IT fixes (Navidrome `0.65.0`, Jellyfin `12.4.0`, Local folder, live `hub`): fixed `JellyfinVerifier` `Authorization: MediaBrowser Token="..."` header for Jellyfin 12.4.0, fixed `JellyfinProvider` `UserData` cursor invalidation on star/scrobble, and fixed two-pass MBID + normalized-name artist merging in `LibraryRepository`
+- [x] Plex provider (`feat/provider-plex`): plex.tv OAuth PIN sign-in, server discovery, local/remote URL selection, paginated sync, direct/transcoded/offset streaming, LRC lyrics, ratings, timeline scrobbling, Sonic Analysis similar tracks, playlists
+- [x] Local device files, WebDAV, and Lyrion Music Server providers (`feat/provider-local-webdav-lms`): pure-Kotlin FLAC/ID3v2 `AudioTagReader`, LMS JSON-RPC, WebDAV `PROPFIND` + Range tag reads, KMP `LocalFileScanner` (JVM/Android + `appleMain` macOS/iOS), local-only Continuity handoff protection
+
+#### Native SwiftUI iOS / iPadOS client, CarPlay & cross-platform polish (`feat/ios-carplay` + follow-ups)
+- [x] Expand `core` KMP targets (`iosArm64`, `iosSimulatorArm64`, `appleMain`) in `GrooveCore.xcframework`
+- [x] Extract shared Apple Swift package (`GrooveKit`) from `macApp` for macOS + iOS/iPadOS
+- [x] Native SwiftUI iOS & iPadOS app (`iosApp/` via XcodeGen `project.yml`) with full `Info.plist` keys, background audio, Now Playing, AirPlay, Keychain, and `settings-spec.json` `"ios"` parity
+- [x] Native iOS 26 Liquid Glass `TabView` (detached Search orb + `.tabViewBottomAccessory`) on iPhone and Liquid Glass floating bottom menu bar on iPadOS with full-height Up Next sidebar, compact Now Playing pill + sibling live Lyrics Preview capsule, macOS-matched queue list styling (frosted fallback on iOS 18); fixed `DefaultsStore` / `Appearance` AB-BA deadlock during device pairing, `GlassCard` shadow bleed on iOS, and replaced live iOS `MeshGradient` `.repeatForever` animation with Core Animation `AmbientUIView`
+- [x] OTP 60s rotating pairing codes (10s grace window, pairing stays open until stopped or paired) + pure-Kotlin ISO/IEC 18004 QR encoder/decoder (`QrCode`, `QrDecoder`), live QR display across all platforms, and native camera QR scanners on iOS/iPadOS (`AVCaptureSession`) and Android (`Camera2`)
+- [x] Full-window 2-column (Player + Full Lyrics) and 3-column (+ simultaneous Up Next Queue) Now Playing across iPadOS, macOS, and Compose wide layouts (Windows, Linux, Android tablets), audio quality badge + Favourite toggle across all platforms, macOS `DevicePicker` popover with `AVRoutePickerView` AirPlay, iPhone/iPad platform icons/labels across all clients, `Flow.jpg` + 2×2 `MixCollageView` on iOS/iPadOS, non-square cover art clipping fix, queue drag-reordering + removal across all platforms (touchscreen swipe-to-remove on iOS/iPadOS/Android, desktop hover `×` + right-click removal on macOS/Windows/Linux, and dragging ahead of or out of Now Playing hands over playback), and consistent 20-song `AutoRadio` top-up + `"Start Radio"` song radio across all clients
+- [x] Guardrail in `macApp/build.sh` refusing silent ad-hoc signing fallback when no `Apple Development` identity is found
+- [x] Apple CarPlay scene (`CPTemplateApplicationSceneDelegate` backed by `core.carLibrary`) and SiriKit `INPlayMediaIntent`
+- [ ] **Check (iOS / CarPlay):** physical iPhone/iPad device run and Xcode CarPlay Simulator (physical car head unit requires Apple `com.apple.developer.carplay-audio` entitlement)
+- [x] **Cross-platform testing & CI:** `scripts/check-contracts.py` (5-platform version parity, `Info.plist`/`project.yml`/Android manifest validation, SwiftUI/Compose footgun guards), `GrooveKitTests` (`swift test`: `DefaultsStore` deadlock regression, `Palette`, `Appearance`, `GrooveCore` queue handover), headless Compose UI tests (`:ui:desktopTest` via `ImageComposeScene`: `QueuePane` swipe-remove/move, `LoginScreen`, `NowPlayingScreen`, 2/3-col `WideLayout`, all 7 `SettingsPageScreen`s, `DemoLibraryUiTest`), deterministic `--demo` / `-GrooveDemoMode YES` fixture mode (`DemoFixtures`) across Apple & Desktop, live iOS/iPadOS `GrooveUITests` (XCUITest on iPad Simulator), repeatable live Docker IT script (`scripts/it-live-servers.sh`), unified `scripts/test-all.sh`, and `.github/workflows/ci.yml`
+
+#### Aurral discovery & acquisition (`feat/aurral`)
+- [x] `AcquireClient` abstraction + `AurralClient` (`X-Api-Key`, MusicBrainz catalog/search, selective track & full-album requests, Discover shelves, offline cache, Settings UI & sync parity across all 5 platforms); fixed off-LAN local-URL setup timeout, multi-step `findAlbum` + wrapped-track parsing, and single-song `AutoRadio` queue switching race
+
 ### Mac resource usage (target: Feishin + mpv ≈ 14% CPU playing, ~0% paused)
 
 - [x] Lyric preview `TimelineView` re-laid out the whole window 4×/s → replaced with `lyricLine` that changes only when the line does (paused: 55% → 0.1% in release)

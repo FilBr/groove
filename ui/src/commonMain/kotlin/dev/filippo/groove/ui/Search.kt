@@ -66,9 +66,27 @@ fun SearchScreen() {
         if (app.searchQuery.isNotBlank()) delay(300)
         debounced = app.searchQuery.trim()
     }
-    // Offline, search what's downloaded instead.
-    val result by load(client, debounced, app.libraryVersion, cached = { if (app.offline && debounced.isNotEmpty()) app.core.downloads.search(debounced) else null }) {
-        if (debounced.isEmpty()) null else client.search(debounced)
+    val servers by app.core.servers.collectAsState()
+    val sourceFilter by app.core.sourceFilter.collectAsState()
+    val libRev by app.core.library.revision.collectAsState()
+    val unified = remember(servers, sourceFilter, libRev) { app.core.useUnifiedLibrary() }
+    // Offline, search what's downloaded instead; multi-server searches the unified SQLite index.
+    val result by load(
+        client, debounced, app.libraryVersion, unified, sourceFilter, if (unified) libRev else 0L,
+        cached = {
+            when {
+                debounced.isEmpty() -> null
+                app.offline -> app.core.downloads.search(debounced)
+                unified -> app.core.librarySearch(debounced, sourceFilter)
+                else -> null
+            }
+        },
+    ) {
+        when {
+            debounced.isEmpty() -> null
+            unified && !app.offline -> app.core.librarySearch(debounced, sourceFilter)
+            else -> client.search(debounced)
+        }
     }
     val pad = LocalPagePadding.current
     val history = app.core.searchHistory
@@ -98,6 +116,7 @@ fun SearchScreen() {
                         Modifier.horizontalScroll(rememberScrollState()).padding(top = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) { SearchFilter.entries.forEach { f -> FilterChip(f.label, filter == f) { filter = f } } }
+                    if (!app.offline) SourceFilterRow(Modifier.padding(top = 10.dp))
                 }
             }
             val r = (result as? Load.Ok)?.value
@@ -160,7 +179,7 @@ private fun RecentSearches() {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Cover(item.coverArt, Modifier.size(44.dp), size = 120, corner = if (item.kind == RecentKind.ARTIST) 999.dp else 6.dp)
+                    Cover(item.coverArt, Modifier.size(44.dp), size = 120, corner = if (item.kind == RecentKind.ARTIST) 999.dp else 6.dp, serverId = app.core.serverIdOf(item.id))
                     Column(Modifier.weight(1f)) {
                         Text(item.title, style = body(15.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
@@ -178,7 +197,7 @@ private fun RecentSearches() {
 internal fun openRecent(app: AppState, item: RecentSearch) {
     app.core.searchHistory.add(item)
     when (item.kind) {
-        RecentKind.SONG -> item.song?.let { app.core.playSongs(listOf(it)) }
+        RecentKind.SONG -> item.song?.let { app.activateSingleSong(it) }
         RecentKind.ALBUM -> app.navigate(Screen.Album(item.id))
         RecentKind.ARTIST -> app.navigate(Screen.Artist(item.id))
         RecentKind.PLAYLIST -> app.navigate(Screen.Playlist(item.id))
@@ -203,7 +222,7 @@ private fun RemoteSearchResults(query: String, library: SearchResult, filter: St
     if ((!showSongs || tracks.isEmpty()) && (!showArtists || artists.isEmpty()) && (!showAlbums || albums.isEmpty())) return
     Column(verticalArrangement = Arrangement.spacedBy(28.dp)) {
         Column(Modifier.padding(horizontal = Metrics.page).padding(top = 8.dp)) {
-            Kicker("From SoulSync", size = 9.sp)
+            Kicker("From ${ss.backend.displayName}", size = 9.sp)
             Text("Not in your library", Modifier.padding(top = 4.dp), style = display(26.sp))
         }
         if (showSongs && tracks.isNotEmpty()) {

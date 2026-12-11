@@ -169,6 +169,12 @@ class Pref<T>(private val core: GrooveCore, private val key: String, val default
     fun reset() = set(default)
 }
 
+enum class SongActivateAction(val id: String, val label: String) {
+    List("list", "Plays the list from there"),
+    Song("song", "Plays only that song"),
+    Radio("radio", "Starts song radio"),
+}
+
 /** Display and gesture preferences for the Compose apps. */
 class Prefs(private val core: GrooveCore) {
     private fun <E : Enum<E>> choice(key: String, default: E, entries: List<E>, id: (E) -> String) =
@@ -206,7 +212,17 @@ class Prefs(private val core: GrooveCore) {
     )
     val albumSortPref = choice("albumSort", AlbumSort.Name, AlbumSort.entries) { it.id }
     val compactPref = flag("compact", false)
-    val tapPlaysOnlySongPref = flag("tapPlaysOnlySong", false)
+    val tapPlaysOnlySongPref = Pref(
+        core, "tapPlaysOnlySong", SongActivateAction.List,
+        parse = { raw ->
+            when (raw) {
+                "true", "1", "song" -> SongActivateAction.Song
+                "radio" -> SongActivateAction.Radio
+                else -> SongActivateAction.List
+            }
+        },
+        format = { it.id },
+    )
     val sidebarCompactPref = flag("sidebarCompact", false)
     val playlistsExpandedPref = flag("playlistsExpanded", true)
 

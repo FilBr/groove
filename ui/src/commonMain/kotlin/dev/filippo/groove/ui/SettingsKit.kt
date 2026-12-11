@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Podcasts
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
+import dev.filippo.groove.discover.AcquireBackend
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -575,19 +577,86 @@ internal fun HomeAssistantSummaryRow() {
 }
 
 @Composable
+internal fun AurralSummaryRow(pitchSubtitle: Boolean = false) {
+    val app = LocalApp.current
+    val core = app.core
+    var rev by remember { mutableStateOf(0) }
+    val syncRev by core.syncRevision.collectAsState()
+    val s = remember(rev, syncRev, app.soulSync) { core.aurralSettings }
+    val usingLocal by core.aurralUsingLocal.collectAsState()
+    var editing by remember { mutableStateOf(false) }
+    val isActive = app.soulSync?.backend == AcquireBackend.AURRAL
+    val bothConfigured = remember(rev, syncRev, app.soulSync) { core.soulSyncSettings.configured && s.configured }
+    val status = when {
+        !s.configured -> ConnectionStatus.NotSetUp
+        isActive && app.soulSyncUnavailable -> ConnectionStatus.Failed("Not reachable · ${host(s.url)}")
+        else -> {
+            val parts = buildList {
+                add(host(s.url))
+                if (s.localUrl.isNotBlank()) add(if (usingLocal) "using local" else "local set")
+                if (bothConfigured) add(if (isActive) "active" else "standby")
+            }
+            ConnectionStatus.Connected(parts.joinToString(" · "))
+        }
+    }
+
+    SummaryActionRow(
+        title = "Aurral",
+        icon = Icons.Default.Explore,
+        subtitle = if (pitchSubtitle) "Discover and download music you don't own yet" else null,
+        status = status,
+        configured = s.configured,
+        onEdit = { editing = true },
+        onRemove = {
+            core.saveAurral("", "")
+            core.saveAurralLocal("")
+            rev++
+        },
+    )
+    if (editing) {
+        ConnectionEditorDialog(
+            title = "Aurral",
+            subtitle = "Shows releases you don't own yet on artist, album and search pages and lets you download them.",
+            fields = listOf(
+                EditorFieldSpec("Address", "https://aurral.example.com", keyboard = KeyboardType.Uri, initial = s.url),
+                EditorFieldSpec("API key", "API key", secret = true, initial = s.apiKey),
+            ),
+            localField = EditorFieldSpec("Local address", "http://192.168.1.30:3001", keyboard = KeyboardType.Uri, initial = s.localUrl),
+            help = KeyHelp("Where to get an Aurral API key", AURRAL_STEPS),
+            actionLabel = "Connect",
+            onDismiss = { editing = false },
+        ) { primary, local ->
+            core.testAurral(primary[0], primary[1])
+            core.saveAurral(primary[0], primary[1])
+            // Save the optional local address without blocking setup when away from home; recheckDiscover probes it automatically.
+            core.saveAurralLocal(local)
+            rev++
+        }
+    }
+}
+
+@Composable
 internal fun SoulSyncSummaryRow(pitchSubtitle: Boolean = false) {
     val app = LocalApp.current
     val core = app.core
     var rev by remember { mutableStateOf(0) }
-    val s = remember(rev, app.soulSync) { core.soulSyncSettings }
+    val syncRev by core.syncRevision.collectAsState()
+    val s = remember(rev, syncRev, app.soulSync) { core.soulSyncSettings }
     val usingLocal by core.soulSyncUsingLocal.collectAsState()
     var editing by remember { mutableStateOf(false) }
+    val isActive = app.soulSync?.backend == AcquireBackend.SOULSYNC
+    val bothConfigured = remember(rev, syncRev, app.soulSync) { core.aurralSettings.configured && s.configured }
     val status = when {
         !s.configured -> ConnectionStatus.NotSetUp
-        app.soulSyncUnavailable -> ConnectionStatus.Failed("Not reachable · ${host(s.url)}")
-        s.localUrl.isBlank() -> ConnectionStatus.Connected(host(s.url))
-        usingLocal -> ConnectionStatus.Connected("${host(s.url)} · using local")
-        else -> ConnectionStatus.Connected("${host(s.url)} · local set")
+        isActive && app.soulSyncUnavailable -> ConnectionStatus.Failed("Not reachable · ${host(s.url)}")
+        else -> {
+            val parts = buildList {
+                add(host(s.url))
+                if (s.localUrl.isNotBlank()) add(if (usingLocal) "using local" else "local set")
+                if (bothConfigured) add(if (isActive) "active" else "standby")
+            }
+            ConnectionStatus.Connected(parts.joinToString(" · "))
+        }
     }
 
     SummaryActionRow(
@@ -618,7 +687,7 @@ internal fun SoulSyncSummaryRow(pitchSubtitle: Boolean = false) {
         ) { primary, local ->
             core.testSoulSync(primary[0], primary[1])
             core.saveSoulSync(primary[0], primary[1])
-            if (local.isNotBlank()) core.testSoulSyncLocal(local)
+            // Save the optional local address without blocking setup when away from home; recheckDiscover probes it automatically.
             core.saveSoulSyncLocal(local)
             rev++
         }
@@ -703,6 +772,8 @@ internal fun YouTubeSummaryRow(pitchSubtitle: Boolean = false) {
 private const val HA_STEPS = """1. Open Home Assistant and click your profile (bottom left).
 2. Open the Security tab and scroll to Long-lived access tokens.
 3. Create a token with any name, and copy it. Home Assistant shows it only once."""
+private const val AURRAL_STEPS = """1. Open Aurral and go to Settings → Profile (for your personal API key) or Settings → System (for the admin API key).
+2. Reveal and copy the API key."""
 private const val SOULSYNC_STEPS = """1. Open SoulSync and go to Settings → API.
 2. Create an admin API key and copy it. Read-only keys can't add to the wishlist."""
 private const val SPOTIFY_DASHBOARD = "https://developer.spotify.com/dashboard"

@@ -1,4 +1,4 @@
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 private enum SearchFilter: String, CaseIterable {
@@ -18,13 +18,25 @@ struct SearchView: View {
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
     private var matchingPlaylists: [Playlist] {
-        (model.offline ? model.core.downloads.playlists() : playlists).filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        if model.offline {
+            return model.core.downloads.playlists().filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        }
+        if model.useUnifiedLibrary {
+            _ = (model.libraryRevision, model.sourceFilterKey)
+            return model.core.librarySearchPlaylists(query: trimmed, filter: model.sourceFilter, limit: 50)
+        }
+        return playlists.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
     }
 
     var body: some View {
+        let unified = model.useUnifiedLibrary
+        let taskKey = "\(trimmed)|\(model.libraryVersion)|\(model.offline)|\(unified ? "\(model.libraryRevision)|\(model.sourceFilterKey)" : "live")"
         ScrollView {
             VStack(alignment: .leading, spacing: 36) {
-                chips
+                VStack(alignment: .leading, spacing: 10) {
+                    chips
+                    if !model.offline { SourceFilterRow() }
+                }
                 if let result { results(result) } else { SearchSkeleton(columns: columns(min: 170)) }
             }
             .padding(.horizontal, Metrics.pagePadding)
@@ -35,13 +47,18 @@ struct SearchView: View {
         }
         .debugBottom()
         .environment(\.searchHistory, model.core.searchHistory)
-        .task(id: "\(trimmed)|\(model.libraryVersion)|\(model.offline)") {
+        .task(id: taskKey) {
             let q = trimmed
             if q != searched { try? await Task.sleep(for: .milliseconds(250)) }
             guard !Task.isCancelled, !q.isEmpty else { return }
             // Offline, search what's downloaded instead.
             if model.offline {
                 result = model.core.downloads.search(query: q)
+                searched = q
+                return
+            }
+            if unified {
+                result = model.core.librarySearch(query: q, filter: model.sourceFilter, limit: 50)
                 searched = q
                 return
             }
@@ -149,14 +166,16 @@ struct SearchView: View {
 
     private func play(_ top: TopResult) {
         switch top {
-        case .song(let song): model.play([song])
+        case .song(let song): model.playSingleSong(song)
         case .album(let album): model.playAlbum(album.id)
         case .artist(let artist):
             Task {
-                guard let detail = try? await client.artist(id: artist.id) else { return }
+                var detail = model.core.cachedUnifiedArtist(idOrKey: artist.id)
+                if detail == nil { detail = try? await client.artist(id: artist.id) }
+                guard let detail else { return }
                 var songs: [Song] = []
                 for album in detail.album {
-                    if let a = try? await client.album(id: album.id) { songs += a.song }
+                    if let a = try? await model.core.loadAlbum(id: album.id) { songs += a.song }
                 }
                 model.play(songs)
             }
@@ -220,6 +239,14 @@ private enum TopResult {
         }
     }
 
+    var entityId: String {
+        switch self {
+        case .artist(let a): a.id
+        case .album(let a): a.id
+        case .song(let s): s.id
+        }
+    }
+
     func record(in history: SearchHistory) {
         switch self {
         case .artist(let a): history.addArtist(artist: a)
@@ -238,6 +265,7 @@ private enum TopResult {
 }
 
 private struct TopResultCard: View {
+    @Environment(AppModel.self) private var model
     let top: TopResult
     let play: () -> Void
     @State private var hover = false
@@ -266,7 +294,7 @@ private struct TopResultCard: View {
     private var card: some View {
         let isArtist = if case .artist = top { true } else { false }
         return VStack(alignment: .leading, spacing: 0) {
-            CoverView(coverArt: top.coverArt, size: 300, corner: isArtist ? 999 : 8)
+            CoverView(coverArt: top.coverArt, size: 300, corner: isArtist ? 999 : 8, serverId: model.serverId(of: top.entityId))
                 .frame(width: 100)
                 .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
             Spacer(minLength: 14)

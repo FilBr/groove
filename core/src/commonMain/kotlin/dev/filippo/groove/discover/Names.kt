@@ -2,6 +2,7 @@ package dev.filippo.groove.discover
 
 import dev.filippo.groove.subsonic.Album
 import dev.filippo.groove.subsonic.Song
+import kotlin.math.abs
 
 /** Loose title/artist comparison for matching between Navidrome and SoulSync. */
 object Names {
@@ -37,8 +38,9 @@ object Names {
     fun sameTrack(title: String?, artist: String?, otherTitle: String?, otherArtist: String?): Boolean =
         same(title, otherTitle) && sameArtist(artist, otherArtist)
 
-    /** The library song matching a remote track. */
-    fun librarySong(track: RemoteTrack, songs: List<Song>): Song? = songs.firstOrNull { same(it.title, track.title) }
+    /** The library song matching a remote track by title, or by exact (disc, track) slot + duration within 5 s. */
+    fun librarySong(track: RemoteTrack, songs: List<Song>): Song? =
+        songs.firstOrNull { same(it.title, track.title) } ?: matchBySlotAndDuration(track, songs)
 
     /** Whether the library already has this album (or, for a single, its song). */
     fun owns(album: RemoteAlbum, albums: List<Album>, songs: List<Song>): Boolean =
@@ -46,6 +48,24 @@ object Names {
             (album.albumType == "single" && songs.any { same(it.title, album.title) })
 
     /** The tracks of [detail] that aren't among [songs]. */
-    fun missing(detail: RemoteAlbumDetail, songs: List<Song>): List<RemoteTrack> =
-        detail.tracks.filter { librarySong(it, songs) == null }.distinctBy { it.id }
+    fun missing(detail: RemoteAlbumDetail, songs: List<Song>): List<RemoteTrack> {
+        val titleMatchedSongIds = detail.tracks.mapNotNull { t -> songs.firstOrNull { same(it.title, t.title) }?.id }.toSet()
+        val unmatchedSongs = songs.filter { it.id !in titleMatchedSongIds }
+        return detail.tracks.filter { t ->
+            songs.none { same(it.title, t.title) } && matchBySlotAndDuration(t, unmatchedSongs) == null
+        }.distinctBy { it.id }
+    }
+
+    private fun matchBySlotAndDuration(track: RemoteTrack, songs: List<Song>): Song? {
+        if (track.number <= 0 || track.durationMs <= 0L) return null
+        val wantDisc = track.disc.coerceAtLeast(1)
+        return songs.firstOrNull { s ->
+            (s.discNumber ?: 1) == wantDisc &&
+                s.track == track.number &&
+                s.duration > 0 &&
+                abs(s.duration * 1_000L - track.durationMs) <= SLOT_DURATION_TOLERANCE_MS
+        }
+    }
+
+    private const val SLOT_DURATION_TOLERANCE_MS = 5_000L
 }

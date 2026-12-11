@@ -1,4 +1,4 @@
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 // MARK: - Page
@@ -10,10 +10,11 @@ struct DiscoverView: View {
 
     var body: some View {
         if let soulSync = model.soulSync, model.discoverEnabled {
-            Loading(id: "discover|\(soulSync.settings.url)|\(refresh)", load: { try await soulSync.discovery.page(refresh: refresh > 0) }) { page in
+            let backendName = soulSync.backend.displayName
+            Loading(id: "discover|\(soulSync.baseUrl)|\(refresh)", load: { try await soulSync.discovery.page(refresh: refresh > 0) }) { page in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 44) {
-                        PageHeader(kicker: "From SoulSync", title: "Discover") {
+                        PageHeader(kicker: "From \(backendName)", title: "Discover") {
                             Button { refresh += 1 } label: {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.system(size: 12, weight: .semibold))
@@ -26,7 +27,7 @@ struct DiscoverView: View {
                             .help("Reload recommendations")
                         }
                         .padding(.horizontal, Metrics.pagePadding)
-                        DiscoverSections(page: page)
+                        DiscoverSections(page: page, backendName: backendName)
                     }
                     .padding(.vertical, 32)
                 }
@@ -35,18 +36,19 @@ struct DiscoverView: View {
         } else {
             ContentUnavailableView("Discover Isn't Available", systemImage: "sparkles",
                                    description: Text(model.offline ? "Recommendations come back when you're online."
-                                                     : "Add your SoulSync instance in Settings to get recommendations."))
+                                                     : "Add an Aurral or SoulSync instance in Settings to get recommendations."))
         }
     }
 }
 
 private struct DiscoverSections: View {
     let page: DiscoverPage
+    let backendName: String
 
     var body: some View {
         if page.isEmpty {
             ContentUnavailableView("Nothing Yet", systemImage: "sparkles",
-                                   description: Text("SoulSync hasn't built any recommendations yet. Open its Discover page to get it started."))
+                                   description: Text("\(backendName) hasn't built any recommendations yet. Open its Discover page to get it started."))
         }
         if !page.made.isEmpty { MixShelf(title: "Made for you", mixes: page.made, section: .made) }
         if !page.releases.isEmpty { RemoteAlbumShelf(title: "New releases", albums: page.releases, section: .releases) }
@@ -560,7 +562,7 @@ private struct DiscoverTrackRow: View {
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .simultaneousGesture(TapGesture(count: 2).onEnded { if song != nil { play() } })
-        .help(track.owned && song == nil ? "SoulSync has this song, but it wasn't found in Navidrome" : "")
+        .help(track.owned && song == nil ? "\(model.discoverName) has this song, but it wasn't found in Navidrome" : "")
         .contextMenu {
             if let song {
                 Button("Play", action: play)
@@ -591,7 +593,7 @@ struct DiscoverMixView: View {
                                   title: detail.mix.name, blurb: detail.mix.blurb, covers: detail.mix.artwork, tracks: detail.tracks)
             }
         } else {
-            ContentUnavailableView("SoulSync Isn't Set Up", systemImage: "sparkles")
+            ContentUnavailableView("Discovery Isn't Set Up", systemImage: "sparkles")
         }
     }
 }
@@ -608,7 +610,7 @@ struct DiscoverPlaylistView: View {
                                   covers: [detail.playlist.imageUrl].compactMap { $0 }, tracks: detail.tracks)
             }
         } else {
-            ContentUnavailableView("SoulSync Isn't Set Up", systemImage: "sparkles")
+            ContentUnavailableView("Discovery Isn't Set Up", systemImage: "sparkles")
         }
     }
 }

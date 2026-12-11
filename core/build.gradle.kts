@@ -20,8 +20,8 @@ kotlin {
     jvm("desktop")
 
     val xcf = XCFramework("GrooveCore")
-    macosArm64 {
-        binaries.framework {
+    listOf(macosArm64(), iosArm64(), iosSimulatorArm64()).forEach { target ->
+        target.binaries.framework {
             baseName = "GrooveCore"
             isStatic = true
             xcf.add(this)
@@ -37,6 +37,7 @@ kotlin {
             implementation(libs.ktor.client.websockets)
             implementation(libs.cryptography.core)
             implementation(libs.cryptography.provider.optimal)
+            implementation(libs.androidx.sqlite.bundled)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
@@ -65,7 +66,7 @@ kotlin {
                 implementation(libs.ktor.server.netty)
             }
         }
-        macosMain.dependencies {
+        appleMain.dependencies {
             implementation(libs.ktor.client.darwin)
         }
     }

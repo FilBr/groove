@@ -41,6 +41,7 @@ internal class SongCache(
     private val client: () -> SubsonicClient?,
     /** Whether a song already has a downloaded copy, so it isn't cached twice. */
     private val downloaded: (String) -> Boolean,
+    private val resolveDownload: ((String) -> Pair<String, Map<String, String>>?)? = null,
     private val changed: (ids: Set<String>, bytes: Long) -> Unit,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -146,12 +147,14 @@ internal class SongCache(
 
     private suspend fun fetch(song: Song) {
         val base = dir ?: return
-        val c = client() ?: throw Dropped()
-        val name = song.id.filter { it.isLetterOrDigit() || it == '-' || it == '_' } + "." + (song.suffix?.takeIf { it.isNotBlank() } ?: "audio")
+        val target = resolveDownload?.invoke(song.id)
+            ?: client()?.let { it.downloadUrl(song.id) to it.credentials.headers }
+            ?: throw Dropped()
+        val name = trackFileName(song.id, song.suffix)
         val part = Path(base, "$name.part")
         withContext(Dispatchers.Default) {
             try {
-                http.prepareGet(c.downloadUrl(song.id)) { c.credentials.headers.forEach { (k, v) -> header(k, v) } }.execute { response ->
+                http.prepareGet(target.first) { target.second.forEach { (k, v) -> header(k, v) } }.execute { response ->
                     if (!response.status.isSuccess()) error("HTTP ${response.status.value}")
                     val body = response.bodyAsChannel()
                     SystemFileSystem.sink(part).buffered().use { sink ->

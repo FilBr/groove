@@ -58,15 +58,18 @@ class QueueEditTest {
     @Test
     fun movesAndRemovesAroundThePlayingSong() {
         player.load(songs("a", "b", "c", "d"), 1)
+        // Moving an upcoming song ahead of the playing one makes the moved song take over playback.
         player.move(3, 0)
         assertEquals(listOf("d", "a", "b", "c"), ids())
-        assertEquals("b", player.state.value.current?.id)
-        player.remove(0)
-        assertEquals(listOf("a", "b", "c"), ids())
-        assertEquals("b", player.state.value.current?.id)
-        player.move(2, 1)
-        assertEquals(listOf("a", "c", "b"), ids())
-        assertEquals("b", player.state.value.current?.id)
+        assertEquals(0, player.state.value.index)
+        assertEquals("d", player.state.value.current?.id)
+        // Reordering upcoming tracks keeps the playing song unchanged.
+        player.move(3, 1)
+        assertEquals(listOf("d", "c", "a", "b"), ids())
+        assertEquals("d", player.state.value.current?.id)
+        player.remove(2)
+        assertEquals(listOf("d", "c", "b"), ids())
+        assertEquals("d", player.state.value.current?.id)
     }
 
     @Test
@@ -75,5 +78,20 @@ class QueueEditTest {
         player.playNext(songs("x"))
         player.playNext(songs("y"))
         assertEquals(listOf("a", "y", "x", "b", "c"), ids())
+    }
+
+    @Test
+    fun movingUpcomingAbovePlayingOrPlayingDownHandsOverPlayback() {
+        player.load(songs("a", "b", "c", "d"), 0)
+        // Dragging C ahead of currently playing A makes C take over playing and keeps A right after it.
+        player.move(2, 0)
+        assertEquals(listOf("c", "a", "b", "d"), ids())
+        assertEquals(0, player.state.value.index)
+        assertEquals("c", player.state.value.current?.id)
+        // Dragging currently playing C down to index 2 promotes A to Now Playing and places C in Up Next.
+        player.move(0, 2)
+        assertEquals(listOf("a", "b", "c", "d"), ids())
+        assertEquals(0, player.state.value.index)
+        assertEquals("a", player.state.value.current?.id)
     }
 }

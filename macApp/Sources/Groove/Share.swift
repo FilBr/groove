@@ -1,5 +1,5 @@
 import AppKit
-import GrooveCore
+import GrooveKit
 import SwiftUI
 
 /// A song or album to share, by name (plus ISRC when the library knows it).

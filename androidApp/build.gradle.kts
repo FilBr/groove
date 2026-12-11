@@ -10,13 +10,16 @@ kotlin {
 android {
     namespace = "dev.filippo.groove.android"
     compileSdk = 37
+    // Pass -PplayStore=true for Google Play builds (omits Android Auto lyrics to comply with Car App guidelines).
+    val playStoreBuild = providers.gradleProperty("playStore").map { it.toBoolean() }.getOrElse(false)
 
     defaultConfig {
         applicationId = "dev.filippo.groove"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.2.0"
+        versionCode = 8
+        versionName = "0.3.0"
+        buildConfigField("boolean", "CAR_LYRICS_ENABLED", (!playStoreBuild).toString())
     }
 
     buildTypes {
@@ -29,6 +32,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -38,4 +42,5 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
     implementation(libs.mediarouter)
+    testImplementation("org.jetbrains.kotlin:kotlin-test-junit:${libs.versions.kotlin.get()}")
 }
