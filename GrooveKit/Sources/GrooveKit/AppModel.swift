@@ -91,6 +91,7 @@ public final class AppModel {
     public var discoverName: String { soulSync?.backend.displayName ?? "Discovery" }
     public var discoverQueue: String { soulSync?.backend.queueLabel ?? "wishlist" }
     public private(set) var libraryVersion = 0
+    public private(set) var imageRevision = 0
     public private(set) var servers: [ServerConfig] = []
     public private(set) var syncStatus: [String: any SyncStatus] = [:]
     public private(set) var sourceFilter: SourceFilter = SourceFilter.companion.ALL
@@ -682,7 +683,26 @@ public final class AppModel {
         completedDownloads = done
     }
 
-    public func refreshLibrary() { libraryVersion += 1 }
+    public func refreshLibrary(clearImages: Bool = false) {
+        if clearImages {
+            Task {
+                await ImageLoader.shared.clearCache()
+                imageRevision += 1
+                libraryVersion += 1
+                artworkURL = nil
+                updateNowPlayingInfo()
+                if let song = now.current {
+                    let sid = serverId(of: song.id)
+                    if let url = coverURL(song.coverArt, size: 300, serverId: sid) {
+                        let p = await ImageLoader.shared.palette(url, headers: coverHeaders(coverArt: song.coverArt, serverId: sid))
+                        if songId == song.id { palette = p }
+                    }
+                }
+            }
+        } else {
+            libraryVersion += 1
+        }
+    }
 
     private func libraryArrivals() {
         arrivalRefresh?.cancel()

@@ -263,7 +263,7 @@ struct HomeView: View {
     }
 
     private var refreshButton: some View {
-                        Button(action: model.refreshLibrary) {
+                        Button(action: { model.refreshLibrary(clearImages: true) }) {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 12, weight: .semibold))
                                 .frame(width: 30, height: 30)

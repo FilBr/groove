@@ -32,7 +32,7 @@ struct GrooveApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(before: .sidebar) {
-                Button("Refresh") { model.refreshLibrary() }.keyboardShortcut("r")
+                Button("Refresh") { model.refreshLibrary(clearImages: true) }.keyboardShortcut("r")
                     .disabled(model.client == nil)
                 Divider()
             }

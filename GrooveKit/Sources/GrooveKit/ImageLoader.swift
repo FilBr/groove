@@ -101,6 +101,17 @@ public actor ImageLoader {
         palettes[url] = palette
         return palette
     }
+
+    /// Evicts memory, URLCache, and disk cover caches so updated server artwork reloads on manual refresh.
+    public func clearCache() {
+        cache.removeAllObjects()
+        covers.removeAllObjects()
+        palettes.removeAll()
+        session.configuration.urlCache?.removeAllCachedResponses()
+        if let items = try? FileManager.default.contentsOfDirectory(at: saved, includingPropertiesForKeys: nil) {
+            for item in items { try? FileManager.default.removeItem(at: item) }
+        }
+    }
 }
 
 public struct CoverView: View {
@@ -149,7 +160,7 @@ public struct CoverView: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .task(id: key) {
+        .task(id: "\(key ?? "")#\(model.imageRevision)") {
             guard let key else { image = nil; missing = true; return }
             if let hit = ImageLoader.shared.cached(key: key) {
                 if image !== hit { image = hit }
