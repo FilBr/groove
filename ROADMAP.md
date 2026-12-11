@@ -183,7 +183,7 @@ Compose wide layout (≥840dp: Windows, also Android tablets) rebuilt to mirror 
 - [ ] Maybe (backup, undecided): DLNA on any network, e.g. a friend's TV. Every DLNA stream already goes through `StreamRelay`, so the "Navidrome's plain-http local address" requirement (`dlnaUsable()`) could go; the device would then carry the stream (battery, mobile data, must stay awake)
 - [ ] **Check:** Mac position stays in sync with the receiver over a whole song, and switching back to the Mac resumes at the same spot; then remove the `GrooveCast HA position` / `GrooveCast reattach:` traces
 - [x] Home Assistant local address: used on the home Wi-Fi (same list as Navidrome) when it answers, public URL elsewhere; re-checked on Wi-Fi/network changes and followed mid-cast
-- [ ] **Check:** HA local `http://192.168.0.40:8123` at home ("Now: local address"), public on mobile data
+- [ ] **Check:** HA local `http://192.168.1.40:8123` at home ("Now: local address"), public on mobile data
 - [x] Settings reorganised: "Home network" holds the home Wi-Fi list plus one local-address block each for Navidrome and Home Assistant (own Save / Test / Remove and "Now: local/public address"); "Speakers" holds only Home Assistant's public URL + token and the speaker list. Android/desktop Settings is a menu of sections (Server, Home network, Speakers, Playback, Storage, Devices, SoulSync), each opening its own page with back navigation
 - [ ] **Check:** walk through the new Settings on Mac and phone (sub-pages, back gesture, each Remove)
 - [x] Every saved setting can be removed: local address, each home Wi-Fi, Home Assistant, SoulSync (Mac + Compose)

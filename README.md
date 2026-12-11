@@ -1,72 +1,97 @@
 # Groove
 
-A personal music player for [Navidrome](https://www.navidrome.org) (or any OpenSubsonic server), for macOS, Android and Windows.
+A fast, native, cross-platform music player for self-hosted libraries — built on a shared Kotlin Multiplatform core with native SwiftUI on Apple platforms and Compose Multiplatform on Android, Windows, and Linux.
 
-- **macOS**: native SwiftUI app with an AVPlayer engine.
-- **Android**: Compose app with a media3/ExoPlayer engine and a media session (notification, lock screen, Bluetooth controls).
-- **Windows / desktop**: Compose Desktop app using libmpv for playback (bundled in the installer).
+## Supported Music Sources
 
-All three share a Kotlin Multiplatform core that holds the Subsonic client, the player queue, Continuity, autoplay and SoulSync.
+Connect one server or combine multiple sources into a single unified library (local SQLite + FTS5 search, cross-server artist merging, and quick source filters):
 
-## Features
+- **OpenSubsonic / Navidrome** (password or API key auth)
+- **Jellyfin & Emby** (password or API key auth)
+- **Plex** (plex.tv OAuth PIN sign-in + automatic local/remote server discovery)
+- **Local device folders** (built-in FLAC / ID3v2 tag reader)
+- **WebDAV** & **Lyrion Music Server (LMS)**
 
-- Home shelves, albums, artists, playlists and search, with curated UI presets (`Editorial`, `Quick Access`, `Collector`, `Minimalist`) and per-section style customization (Tiles, Compact, 2-row grid, Cards, List) directly on each section and in Settings.
-- Album and song ratings, favourites, and multi-select to add tracks to playlists.
-- Shuffle, repeat and autoplay. Autoplay queues similar songs through `getSimilarSongs` (AudioMuse-AI).
-- Synced lyrics.
-- **Continuity** (works like Spotify Connect): every device publishes its state to a hidden playlist on the server. You can see and control what plays on another device, pull playback over, or send it to another device. No extra server is needed.
-- Optional local server address, used automatically whenever it answers (for example at home).
-- Optional SoulSync integration: see what's missing from albums and discographies, request it, and follow the wishlist and downloads.
+## Platforms
 
-## Layout
+| Platform | Implementation | Highlights |
+|---|---|---|
+| **macOS** | Native SwiftUI (`GrooveKit` + `AVPlayer`) | ~0.15% idle / ~2–5% playing CPU, 120 Hz scroll, AirPlay, 2/3-column Now Playing |
+| **iOS & iPadOS** | Native SwiftUI (`GrooveKit` + `AVPlayer`) | iOS 26 Liquid Glass navigation, full-height iPadOS Up Next sidebar, Apple CarPlay & SiriKit |
+| **Android** | Compose + Media3 / ExoPlayer | Android Auto (4-tab visual browse, voice search, Coolwalk suggestions), system media output switcher, camera QR pairing |
+| **Windows** | Compose Desktop + bundled `libmpv` | ReplayGain, system tray, hardware back/forward mouse buttons, `.exe` installer |
+| **Linux** | Compose Desktop + `libmpv` | XDG paths, Freedesktop Secret Service keyring, MPRIS2 D-Bus controls, Wayland/X11 tray, `.deb` & AppImage |
 
-| Module       | What it is                                                                             |
-|--------------|----------------------------------------------------------------------------------------|
-| `core`       | Kotlin Multiplatform: Subsonic client, player controller, Continuity, caches. Exported to Swift as the `GrooveCore` XCFramework |
-| `ui`         | Compose Multiplatform screens shared by Android and desktop                            |
-| `androidApp` | Android app: ExoPlayer engine, media session service                                   |
-| `desktopApp` | Desktop (Windows) app: libmpv engine (JNA)                                             |
-| `macApp`     | SwiftUI app (SwiftPM) on top of `GrooveCore`                                             |
-| `hub`        | Optional sidecar next to Navidrome (`<server>/groove/`): Continuity and search history away from home, per user. See `hub/deploy/` |
+## Highlights
 
-## Building
+- **Spotify-Connect-style Continuity:** see and control playback on your other Groove devices, hand off playback cleanly without overlap, or cast to DLNA and Music Assistant speakers. Works zero-config on your home LAN via encrypted peer discovery, plus an optional tiny Docker sidecar (`hub/deploy/`) for away-from-home control and E2E-encrypted search history sync.
+- **Song Radio & Autoplay:** 20-song incremental `AutoRadio` top-up (`getSimilarSongs` / `getSimilarSongs2` / Instant Mix / Sonic Analysis), **Start Radio** in every track menu, and configurable tap/double-click behavior.
+- **Discovery & Missing Music (Aurral & SoulSync):** browse Discover mixes and New Releases, see tracks missing from your albums and artist discographies, and request missing songs or albums directly from Groove.
+- **Synced Lyrics & Full-Window Now Playing:** live synced lyrics across every client, 2- and 3-column Now Playing (Player + Lyrics + Up Next), and drag-reordering / swipe or hover removal in the queue.
+- **Offline Downloads & Home-Network Switching:** download albums and playlists for offline playback, configurable mobile-data bitrate, and automatic LAN ↔ public URL switching on home Wi-Fi.
+- **Easy Device Pairing:** 60-second rotating OTP codes + QR code display and native camera scanners (iOS/Android) to sync settings and credentials securely across devices.
 
-You need JDK 21, for example `export JAVA_HOME=/opt/homebrew/opt/openjdk@21`.
+## Download & Install
+
+Prebuilt binaries for every release are on the [GitHub Releases](https://github.com/FilBr/groove/releases/latest) page:
+
+- **macOS (Apple Silicon):** Download `Groove-*.dmg`, drag `Groove.app` to Applications. Because the release isn't Apple-notarized yet, run once if Gatekeeper blocks launch:
+  ```sh
+  xattr -cr /Applications/Groove.app
+  ```
+- **Android (+ Android Auto):** Install `Groove-*.apk`. To use sideloaded Groove in Android Auto, enable **Unknown sources** inside Android Auto's Developer Settings.
+- **Windows:** Run `Groove-*-setup.exe` (bundles audio-only `libmpv-2.dll`).
+- **Linux:** Install `Groove-*-amd64.deb` (`sudo apt install ./Groove-*-amd64.deb`) or make `Groove-*-x86_64.AppImage` executable and run it.
+- **iOS / iPadOS:** Sideload `Groove-*-ios-unsigned.ipa` with [SideStore](https://sidestore.io/), [AltStore](https://altstore.io/), or TrollStore, or build directly from `iosApp/Groove.xcodeproj` in Xcode.
+- **Continuity Sidecar (optional):** Docker image at `ghcr.io/filbr/groove-sidecar` — see [`hub/deploy/README.md`](hub/deploy/README.md).
+
+## Project Layout
+
+| Module | What it is |
+|---|---|
+| `core` | Kotlin Multiplatform core: music providers, SQLite + FTS5 unified library, player controller, Continuity, AutoRadio, Aurral/SoulSync, CarLibrary, downloads & caches. Exported to Apple as `GrooveCore.xcframework` |
+| `GrooveKit` | Shared Swift package (`AppModel`, `AVEngine`, `ImageLoader`, `Palette`, `Theme`) used by `macApp` and `iosApp` |
+| `macApp` | Native SwiftUI macOS app |
+| `iosApp` | Native SwiftUI iOS / iPadOS + CarPlay app (XcodeGen `project.yml`) |
+| `ui` | Shared Compose Multiplatform UI for Android, Windows, and Linux |
+| `androidApp` | Android app: ExoPlayer, Media3 `MediaLibraryService`, Android Auto, `CoverContentProvider`, system output routes |
+| `desktopApp` | Windows & Linux desktop host: `libmpv` (JNA), XDG paths, Secret Service keyring, MPRIS2, system tray |
+| `hub` | Optional Ktor Continuity sidecar (`<server>/groove/`) with multi-provider auth verification |
+
+## Building from Source
+
+Requires JDK 21 (e.g. `export JAVA_HOME=/opt/homebrew/opt/openjdk@21`).
 
 ```sh
-# macOS app -> macApp/build/Groove.app
+# macOS release app -> macApp/build/Groove.app
 ./macApp/build.sh
 
-# Android debug APK, then install over adb
-./gradlew :androidApp:assembleDebug
-adb install -r androidApp/build/outputs/apk/debug/*.apk
+# Android release APK
+./gradlew :androidApp:assembleRelease
+# Optional Google Play build (omits sideload-only Android Auto lyrics toggle)
+./gradlew :androidApp:bundleRelease -PplayStore=true
 
-# Desktop: run, or package an MSI (on Windows)
+# Desktop (Windows / Linux)
 ./gradlew :desktopApp:run
-gradlew.bat :desktopApp:packageMsi
+./gradlew :desktopApp:packageReleaseDeb       # Linux .deb
+gradlew.bat :desktopApp:packageMsi            # Windows .msi
+
+# Deterministic offline demo mode (no server needed)
+./gradlew :desktopApp:run --args="--demo"
 ```
 
-The Windows installer bundles `libmpv-2.dll`. Running the desktop app elsewhere needs libmpv installed (`brew install mpv` on the Mac).
+## Testing
 
-## Tests
-
-Check cross-platform Settings parity against `settings-spec.json`:
+Run the unified cross-platform verification suite (settings parity, release contracts, core/hub/desktop/Android unit tests, headless Compose UI tests, and `GrooveKit` Swift tests on macOS):
 
 ```sh
-python3 scripts/check-settings-parity.py
+./scripts/test-all.sh
 ```
 
-The Continuity integration test runs two simulated devices against a real Navidrome:
+## Supporting Groove
 
-```sh
-docker run -d --name navi-nd-test -p 4533:4533 deluan/navidrome   # create user test/test
-GROOVE_IT_SERVER=http://localhost:4533 ./gradlew :core:desktopTest --tests '*ServerContinuityIT*'
-```
-
-## Status
-
-This is a personal project: it isn't distributed, signed or published to any store. See `ROADMAP.md` for what's done and what's next.
+Groove is free and open-source under GPL-3.0 on every platform. Official Apple App Store, TestFlight, CarPlay, and notarized macOS builds require an Apple Developer Program membership ($99/year). If you enjoy Groove and would like to see official App Store / Play Store releases, starring the repo, sharing feedback in Discussions, or sponsoring helps make that possible.
 
 ## Licence
 
-Groove is free software under the [GNU General Public License v3.0](LICENSE): you can use, study, share and change it, and anything you distribute based on it must stay under the same licence. The Windows build bundles libmpv, which is GPL/LGPL.
+Groove is free software under the [GNU General Public License v3.0](LICENSE). Desktop builds bundle `libmpv` (GPL/LGPL).

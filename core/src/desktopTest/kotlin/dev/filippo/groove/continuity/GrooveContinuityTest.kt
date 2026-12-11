@@ -142,10 +142,10 @@ class GrooveContinuityTest {
 
     @Test
     fun identityMatchesSameUserOnAnyServerAddress() {
-        val home = Identity.of("Filippo", "http://192.168.0.12:4533", "https://music.example.com/")
-        assertTrue(home.matches(Identity.of("filippo", "https://MUSIC.example.com")))
+        val home = Identity.of("Alice", "http://192.168.1.12:4533", "https://music.example.com/")
+        assertTrue(home.matches(Identity.of("alice", "https://MUSIC.example.com")))
         assertFalse(home.matches(Identity.of("guest", "https://music.example.com")))
-        assertFalse(home.matches(Identity.of("filippo", "https://other.example")))
+        assertFalse(home.matches(Identity.of("alice", "https://other.example")))
         assertFalse(Identity().matches(Identity()))
     }
 
