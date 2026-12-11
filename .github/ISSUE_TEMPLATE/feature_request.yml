@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest a new feature or improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem or use case does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should this work across Groove's platforms?
+    validations:
+      required: true
+  - type: dropdown
+    id: platforms
+    attributes:
+      label: Relevant platforms
+      multiple: true
+      options:
+        - All platforms
+        - macOS
+        - iOS / iPadOS / CarPlay
+        - Android / Android Auto
+        - Windows / Linux
+        - Continuity Sidecar

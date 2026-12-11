@@ -88,6 +88,10 @@ Run the unified cross-platform verification suite (settings parity, release cont
 ./scripts/test-all.sh
 ```
 
+## Contributing
+
+Contributions are welcome! Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request.
+
 ## Supporting Groove
 
 Groove is free and open-source under GPL-3.0 on every platform. Official Apple App Store, TestFlight, CarPlay, and notarized macOS builds require an Apple Developer Program membership ($99/year). If you enjoy Groove and would like to see official App Store / Play Store releases, starring the repo, sharing feedback in Discussions, or sponsoring helps make that possible.

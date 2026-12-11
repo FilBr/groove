@@ -20,6 +20,7 @@ import kotlinx.coroutines.withTimeout
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,7 +31,7 @@ import kotlin.test.assertTrue
 
 class CarLibraryTest {
     private class MemoryStore(vararg entries: Pair<String, String>) : KeyValueStore {
-        val map = mutableMapOf(*entries)
+        val map = ConcurrentHashMap<String, String>().apply { putAll(entries) }
         override fun read(key: String) = map[key]
         override fun write(key: String, value: String?) {
             if (value == null) map.remove(key) else map[key] = value
@@ -446,22 +447,30 @@ class CarLibraryTest {
                 val car = core.carLibrary
 
                 assertTrue(car.play(CarNodeId.Album("al-1")))
-                val albumState = withTimeout(5_000) { core.player.state.first { it.queue.map { s -> s.id } == listOf("s-1", "s-2") && it.playing } }
+                val albumState = withTimeout(5_000) {
+                    core.player.state.first { it.queue.map { s -> s.id } == listOf("s-1", "s-2") && it.index == 0 && it.playing }
+                }
                 assertEquals(0, albumState.index)
                 assertEquals("s-1", albumState.current?.id)
 
                 assertTrue(car.play(CarNodeId.Playlist("pl-1")))
-                val plState = withTimeout(5_000) { core.player.state.first { it.queue.map { s -> s.id } == listOf("s-2", "s-3") && it.playing } }
+                val plState = withTimeout(5_000) {
+                    core.player.state.first { it.queue.map { s -> s.id } == listOf("s-2", "s-3") && it.index == 0 && it.playing }
+                }
                 assertEquals(0, plState.index)
 
                 // Playing a song with album parent context loads the album starting at that track.
                 assertTrue(car.play(CarNodeId.Song("s-2", CarNodeId.Album("al-1").encode())))
-                val ctxState = withTimeout(5_000) { core.player.state.first { it.queue.map { s -> s.id } == listOf("s-1", "s-2") && it.index == 1 } }
+                val ctxState = withTimeout(5_000) {
+                    core.player.state.first { it.queue.map { s -> s.id } == listOf("s-1", "s-2") && it.index == 1 && it.playing }
+                }
                 assertEquals("s-2", ctxState.current?.id)
 
                 // Playing a standalone song loads just that track.
                 assertTrue(car.play(CarNodeId.Song("s-3", null)))
-                val singleState = withTimeout(5_000) { core.player.state.first { it.queue.map { s -> s.id } == listOf("s-3") && it.playing } }
+                val singleState = withTimeout(5_000) {
+                    core.player.state.first { it.queue.map { s -> s.id } == listOf("s-3") && it.index == 0 && it.playing }
+                }
                 assertEquals("s-3", singleState.current?.id)
 
                 // Toggle star on currently playing track calls star then unstar.

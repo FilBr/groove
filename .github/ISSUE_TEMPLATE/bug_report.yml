@@ -1,0 +1,56 @@
+name: Bug report
+description: Report a reproducible bug in Groove
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options:
+        - macOS
+        - iOS / iPadOS
+        - CarPlay
+        - Android
+        - Android Auto
+        - Windows
+        - Linux (.deb / AppImage)
+        - Continuity Sidecar (Docker)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Groove version
+      placeholder: e.g. 0.3.0
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Music server(s)
+      placeholder: e.g. Navidrome 0.55, Jellyfin 10.10, Plex, Local folders
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open...
+        2. Tap/click...
+        3. Observe...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots (optional)
+      description: Please redact any personal server URLs, passwords, or API keys before pasting logs.
