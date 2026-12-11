@@ -40,6 +40,7 @@ class PlaybackService : MediaLibraryService() {
     private var routeSync: Job? = null
     private var systemRoutes: SystemRoutes? = null
     private var player: ConnectPlayer? = null
+    private var androidAutoConnected: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -60,11 +61,16 @@ class PlaybackService : MediaLibraryService() {
         val callback = CarBrowser(
             core = core,
             scope = scope,
-            buttons = { buttons(core, core.nowPlaying.value) },
-            onStarToggled = { session?.setMediaButtonPreferences(buttons(core, core.nowPlaying.value)) },
+            buttons = { forAuto -> buttons(core, core.nowPlaying.value, forAuto) },
+            onStarToggled = { session?.setMediaButtonPreferences(buttons(core, core.nowPlaying.value, androidAutoConnected)) },
             onToggleLyrics = {
                 player.toggleLyrics()
-                session?.setMediaButtonPreferences(buttons(core, core.nowPlaying.value))
+                session?.setMediaButtonPreferences(buttons(core, core.nowPlaying.value, androidAutoConnected))
+            },
+            onAndroidAutoChanged = { connected ->
+                androidAutoConnected = connected
+                player.setAndroidAutoConnected(connected)
+                session?.setMediaButtonPreferences(buttons(core, core.nowPlaying.value, connected))
             },
             packageName = packageName,
             coverAuthority = "$packageName.covers",
@@ -85,7 +91,7 @@ class PlaybackService : MediaLibraryService() {
             combine(core.nowPlaying, core.carLibrary.starredOverrides) { n, _ ->
                 Triple(n.shuffle, n.repeat, n.current?.let { it.id to core.carLibrary.isStarred(it) })
             }.distinctUntilChanged().drop(1).collect {
-                session?.setMediaButtonPreferences(buttons(core, core.nowPlaying.value))
+                session?.setMediaButtonPreferences(buttons(core, core.nowPlaying.value, androidAutoConnected))
             }
         }
         scope.launch {
@@ -105,11 +111,12 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    private fun buttons(core: GrooveCore, n: NowPlaying): List<CommandButton> {
+    private fun buttons(core: GrooveCore, n: NowPlaying, forAndroidAuto: Boolean): List<CommandButton> {
         val starred = n.current?.let { core.carLibrary.isStarred(it) } == true
-        val lyricsOn = BuildConfig.CAR_LYRICS_ENABLED && player?.lyricsEnabled == true
+        val showLyricsButton = BuildConfig.CAR_LYRICS_ENABLED && forAndroidAuto
+        val lyricsOn = showLyricsButton && player?.lyricsEnabled == true
         return buildList {
-            if (BuildConfig.CAR_LYRICS_ENABLED) {
+            if (showLyricsButton) {
                 add(
                     CommandButton.Builder(CommandButton.ICON_UNDEFINED)
                         .setCustomIconResId(if (lyricsOn) R.drawable.ic_car_lyrics_on else R.drawable.ic_car_lyrics_off)
@@ -139,7 +146,7 @@ class PlaybackService : MediaLibraryService() {
                     .setDisplayName(if (n.shuffle) "Shuffle on" else "Shuffle off")
                     .setSessionCommand(CarBrowser.SHUFFLE)
                     .setSlots(
-                        *(if (BuildConfig.CAR_LYRICS_ENABLED) intArrayOf(CommandButton.SLOT_OVERFLOW)
+                        *(if (showLyricsButton) intArrayOf(CommandButton.SLOT_OVERFLOW)
                         else intArrayOf(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)),
                     )
                     .build(),

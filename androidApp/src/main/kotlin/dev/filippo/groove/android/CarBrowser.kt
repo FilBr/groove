@@ -35,9 +35,10 @@ import kotlinx.coroutines.launch
 class CarBrowser(
     private val core: GrooveCore,
     private val scope: CoroutineScope,
-    private val buttons: () -> List<CommandButton>,
+    private val buttons: (Boolean) -> List<CommandButton>,
     private val onStarToggled: () -> Unit,
     private val onToggleLyrics: () -> Unit,
+    private val onAndroidAutoChanged: (Boolean) -> Unit = {},
     private val packageName: String = "dev.filippo.groove",
     private val coverAuthority: String = CarCoverUri.AUTHORITY,
 ) : MediaLibrarySession.Callback {
@@ -48,18 +49,32 @@ class CarBrowser(
         session: MediaSession,
         controller: MediaSession.ControllerInfo,
     ): MediaSession.ConnectionResult {
+        val isAuto = controller.packageName == ANDROID_AUTO_PACKAGE
         val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
             .buildUpon()
             .add(SHUFFLE)
             .add(REPEAT)
             .add(STAR)
             .add(RADIO)
-            .apply { if (BuildConfig.CAR_LYRICS_ENABLED) add(LYRICS) }
+            .apply { if (BuildConfig.CAR_LYRICS_ENABLED && isAuto) add(LYRICS) }
             .build()
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
             .setAvailableSessionCommands(commands)
-            .setMediaButtonPreferences(buttons())
+            .setMediaButtonPreferences(buttons(isAuto))
             .build()
+    }
+
+    override fun onPostConnect(session: MediaSession, controller: MediaSession.ControllerInfo) {
+        updateAutoState(session)
+    }
+
+    override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+        updateAutoState(session)
+    }
+
+    private fun updateAutoState(session: MediaSession) {
+        val connected = session.connectedControllers.any { it.packageName == ANDROID_AUTO_PACKAGE }
+        onAndroidAutoChanged(connected)
     }
 
     override fun onCustomCommand(
@@ -407,6 +422,7 @@ class CarBrowser(
         val RADIO = SessionCommand("groove.radio", Bundle.EMPTY)
         const val RECENT_ROOT_ID = "recent"
         const val SUGGESTED_ROOT_ID = "suggested"
+        const val ANDROID_AUTO_PACKAGE = "com.google.android.projection.gearhead"
         private const val EXTRA_CONTENT_STYLE_SUPPORTED = "android.media.browse.CONTENT_STYLE_SUPPORTED"
         // Allow Android Auto's A-Z jump bar to see the entire artist and album list in one page-0 call.
         private const val MAX_PAGE_SIZE = 5_000

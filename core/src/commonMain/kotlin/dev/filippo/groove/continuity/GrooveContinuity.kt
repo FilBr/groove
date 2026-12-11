@@ -403,6 +403,8 @@ class GrooveContinuity internal constructor(
     private suspend fun expireLoop() {
         while (true) {
             delay(EXPIRE_EVERY_MS)
+            // Don't evict the last-known remote session while we intentionally disconnected the sidecar in the background.
+            if (!foreground.value && !player.state.value.playing && sidecar != null && !sidecar.connected.value) continue
             stateLock.withLock { refresh() }
         }
     }

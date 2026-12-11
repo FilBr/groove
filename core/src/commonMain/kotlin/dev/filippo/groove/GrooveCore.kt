@@ -1679,7 +1679,15 @@ class GrooveCore internal constructor(
     val sidecarConnected: StateFlow<Boolean> = _sidecar.flatMapLatest { it?.connected ?: flowOf(false) }
         .stateIn(scope, SharingStarted.Eagerly, false)
 
-    private val sidecarWanted = combine(continuityForeground, player.state.map { it.playing }.distinctUntilChanged()) { fg, playing -> fg || playing }
+    private val remotePlaying = _continuity.flatMapLatest { c ->
+        c?.remote?.map { it?.state?.playing == true } ?: flowOf(false)
+    }
+
+    private val sidecarWanted = combine(
+        continuityForeground,
+        player.state.map { it.playing }.distinctUntilChanged(),
+        remotePlaying.distinctUntilChanged(),
+    ) { fg, localPlaying, remote -> fg || localPlaying || remote }
         .stateIn(scope, SharingStarted.Eagerly, true)
 
     private val castingTo: StateFlow<String?> = cast.active.map { it?.name }.stateIn(scope, SharingStarted.Eagerly, null)

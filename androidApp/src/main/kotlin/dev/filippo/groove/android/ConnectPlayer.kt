@@ -35,9 +35,12 @@ class ConnectPlayer(
     private var items: List<MediaItemData> = emptyList()
     private var itemsKey: Any? = null
 
-    /** Whether live synced lyrics replace the subtitle line on Android Auto Now Playing. */
+    /** Whether live synced lyrics replace the subtitle line on Android Auto Now Playing (never on the phone lock screen). */
     var lyricsEnabled: Boolean = BuildConfig.CAR_LYRICS_ENABLED && readPref("carLyrics") == "1"
         private set
+
+    private var androidAutoConnected: Boolean = false
+    private val lyricsActive: Boolean get() = BuildConfig.CAR_LYRICS_ENABLED && lyricsEnabled && androidAutoConnected
 
     private var lyricsSongId: String? = null
     private var loadedLyrics: Lyrics? = null
@@ -46,11 +49,22 @@ class ConnectPlayer(
     private var lyricsLoadJob: Job? = null
     private var lyricsTickJob: Job? = null
 
+    fun setAndroidAutoConnected(connected: Boolean) {
+        if (androidAutoConnected == connected) return
+        androidAutoConnected = connected
+        refreshLyricsState()
+    }
+
     fun toggleLyrics(): Boolean {
         if (!BuildConfig.CAR_LYRICS_ENABLED) return false
         lyricsEnabled = !lyricsEnabled
         writePref("carLyrics", if (lyricsEnabled) "1" else "0")
-        if (!lyricsEnabled) {
+        refreshLyricsState()
+        return lyricsEnabled
+    }
+
+    private fun refreshLyricsState() {
+        if (!lyricsActive) {
             lyricsTickJob?.cancel()
             activeLyricLine = null
             nextLyricLine = null
@@ -65,7 +79,6 @@ class ConnectPlayer(
                 invalidateState()
             }
         }
-        return lyricsEnabled
     }
 
     /** Where the music is playing, when it isn't this phone: a speaker, or another Groove device. */
@@ -83,7 +96,7 @@ class ConnectPlayer(
                 nextLyricLine = null
                 lyricsLoadJob?.cancel()
                 lyricsTickJob?.cancel()
-                if (currentSong != null && lyricsEnabled) {
+                if (currentSong != null && lyricsActive) {
                     loadLyricsFor(currentSong)
                 }
             }
@@ -93,7 +106,7 @@ class ConnectPlayer(
                 lastKey = key
                 lastPosition = n.positionMs
                 lastAt = System.currentTimeMillis()
-                if (lyricsEnabled) syncLyricsTicker(n)
+                if (lyricsActive) syncLyricsTicker(n)
                 invalidateState()
             }
         }
@@ -115,7 +128,7 @@ class ConnectPlayer(
         lyricsTickJob?.cancel()
         val song = n.current
         val lyrics = loadedLyrics
-        if (!lyricsEnabled || song == null || song.id != lyricsSongId) return
+        if (!lyricsActive || song == null || song.id != lyricsSongId) return
         if (lyrics == null || !lyrics.synced || lyrics.lines.isEmpty()) {
             if (activeLyricLine != null || nextLyricLine != null) {
                 activeLyricLine = null
@@ -209,14 +222,15 @@ class ConnectPlayer(
 
     private fun playlist(n: NowPlaying): List<MediaItemData> {
         val device = device(n)
-        val lyricLine = if (lyricsEnabled) activeLyricLine else null
-        val upcomingLine = if (lyricsEnabled) nextLyricLine else null
-        val key = listOf(n.queue, device, n.index, lyricLine, upcomingLine)
+        val showLyrics = lyricsActive
+        val lyricLine = if (showLyrics) activeLyricLine else null
+        val upcomingLine = if (showLyrics) nextLyricLine else null
+        val key = listOf(n.queue, device, n.index, showLyrics, lyricLine, upcomingLine)
         if (key != itemsKey) {
             itemsKey = key
             items = n.queue.mapIndexed { i, song ->
                 val normalArtist = listOfNotNull(song.artist, device?.let { "On $it" }).joinToString(" · ")
-                val artistLine = if (i == n.index && lyricsEnabled) {
+                val artistLine = if (i == n.index && showLyrics) {
                     when {
                         lyricLine != null -> {
                             val current = "♪ $lyricLine"
@@ -228,7 +242,7 @@ class ConnectPlayer(
                 } else {
                     normalArtist
                 }
-                val albumLine = if (i == n.index && lyricsEnabled && (lyricLine != null || upcomingLine != null)) {
+                val albumLine = if (i == n.index && showLyrics && (lyricLine != null || upcomingLine != null)) {
                     upcomingLine ?: normalArtist
                 } else {
                     song.album
@@ -246,7 +260,7 @@ class ConnectPlayer(
                 val builder = MediaItemData.Builder("$i:${song.id}")
                     .setMediaItem(item)
                     .setDurationUs(song.duration * 1_000_000L)
-                if (i == n.index && lyricsEnabled) {
+                if (i == n.index && showLyrics) {
                     // Put live lyrics only on MediaItemData.mediaMetadata (Now Playing) so Queue rows keep the real artist name.
                     builder.setMediaMetadata(
                         cleanMeta.buildUpon()
