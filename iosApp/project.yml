@@ -73,8 +73,8 @@ targets:
         PRODUCT_NAME: Groove
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
-        MARKETING_VERSION: "0.3.2"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "0.3.3"
+        CURRENT_PROJECT_VERSION: "4"
         SUPPORTS_MACCATALYST: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64

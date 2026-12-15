@@ -22,7 +22,7 @@ body:
     id: version
     attributes:
       label: Groove version
-      placeholder: e.g. 0.3.2
+      placeholder: e.g. 0.3.3
     validations:
       required: true
   - type: input

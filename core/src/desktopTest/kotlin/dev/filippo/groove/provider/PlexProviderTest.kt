@@ -176,7 +176,7 @@ class PlexProviderTest {
         assertEquals("http://192.168.1.20:32400", relayLocal)
         assertEquals("" to "", account.pickUrls(emptyList()))
 
-        assertTrue(capturedHeaders.all { it["Accept"] == "application/json" && it["X-Plex-Product"] == "Groove" && it["X-Plex-Version"] == "0.3.2" && it["X-Plex-Client-Identifier"] == "dev-client-42" })
+        assertTrue(capturedHeaders.all { it["Accept"] == "application/json" && it["X-Plex-Product"] == "Groove" && it["X-Plex-Version"] == "0.3.3" && it["X-Plex-Client-Identifier"] == "dev-client-42" })
     }
 
     @Test
