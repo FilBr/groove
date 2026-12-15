@@ -968,16 +968,16 @@ private struct PlaybackSettings: View {
             } footer: {
                 Footer("Skipped in shuffle and autoplay based on track titles such as “Song (Live)” or “Song - Acoustic”. Live albums always show every track.")
             }
+            ResetSettingsSection(changed: doubleClick != nil || model.autoplay || !model.scrobbling || !skipped.isEmpty || display != .show) {
+                doubleClick = nil
+                model.autoplay = false
+                model.core.setScrobbling(on: true)
+                model.core.skippedVariants = []
+                model.core.variantDisplay = .show
+                variantsChanged()
+            }
         }
         .formStyle(.grouped)
-        .resetToolbar(changed: doubleClick != nil || model.autoplay || !model.scrobbling || !skipped.isEmpty || display != .show) {
-            doubleClick = nil
-            model.autoplay = false
-            model.core.setScrobbling(on: true)
-            model.core.skippedVariants = []
-            model.core.variantDisplay = .show
-            variantsChanged()
-        }
         .onAppear(perform: load)
     }
 
@@ -1132,15 +1132,15 @@ private struct AppearanceSettings: View {
             } footer: {
                 Footer("You can also switch layout from the header button on each Library page.")
             }
+            ResetSettingsSection(changed: visualStyle != nil || sectionStyles != nil || accent != nil || compact || !lyricsPreview || homeSections != nil) {
+                appearance.apply(preset: .editorial)
+                accent = nil
+                UserDefaults.standard.removeObject(forKey: UIKey.compactRows)
+                UserDefaults.standard.removeObject(forKey: UIKey.lyricsPreview)
+                homeSections = nil
+            }
         }
         .formStyle(.grouped)
-        .resetToolbar(changed: visualStyle != nil || sectionStyles != nil || accent != nil || compact || !lyricsPreview || homeSections != nil) {
-            appearance.apply(preset: .editorial)
-            accent = nil
-            UserDefaults.standard.removeObject(forKey: UIKey.compactRows)
-            UserDefaults.standard.removeObject(forKey: UIKey.lyricsPreview)
-            homeSections = nil
-        }
     }
 
     private func saveSections(_ sections: [HomeSection]) { homeSections = HomeSection.store(sections) }

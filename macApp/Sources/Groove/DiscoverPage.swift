@@ -9,7 +9,7 @@ struct DiscoverView: View {
     @State private var refresh = 0
 
     var body: some View {
-        if let soulSync = model.soulSync, model.discoverEnabled {
+        if let soulSync = model.soulSync, model.discoverShown {
             let backendName = soulSync.backend.displayName
             Loading(id: "discover|\(soulSync.baseUrl)|\(refresh)", load: { try await soulSync.discovery.page(refresh: refresh > 0) }) { page in
                 ScrollView {
@@ -34,8 +34,10 @@ struct DiscoverView: View {
                 .task { await model.followSoulSync() }
             }
         } else {
+            let backendName = model.soulSync?.backend.displayName ?? "Discovery"
             ContentUnavailableView("Discover Isn't Available", systemImage: "sparkles",
                                    description: Text(model.offline ? "Recommendations come back when you're online."
+                                                     : model.soulSyncUnavailable ? "\(backendName) isn't reachable right now. It will come back automatically when reachable."
                                                      : "Add an Aurral or SoulSync instance in Settings to get recommendations."))
         }
     }

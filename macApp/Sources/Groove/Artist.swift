@@ -189,10 +189,12 @@ private struct ArtistPage: View {
         let isLiveId = model.serverId(of: artist.id) == nil && !artist.id.hasPrefix("mbid:") && !artist.id.hasPrefix("name:") && !artist.id.hasPrefix("id:")
         if isLiveId {
             info = client.cachedArtistInfo(id: artist.id)
-            if let fresh = try? await client.artistInfo(id: artist.id) { withAnimation(.easeOut(duration: 0.25)) { info = fresh } }
-            if let found = try? await client.appearsOn(artistId: artist.id, artistName: artist.name, owned: Set(artist.album.map(\.id))) {
-                appearsOn = found
-            }
+        }
+        if let fresh = try? await model.core.loadArtistInfo(idOrKey: artist.id) {
+            withAnimation(.easeOut(duration: 0.25)) { info = fresh }
+        }
+        if isLiveId, let found = try? await client.appearsOn(artistId: artist.id, artistName: artist.name, owned: Set(artist.album.map(\.id))) {
+            appearsOn = found
         }
 
         let reload = songs != nil
@@ -213,7 +215,7 @@ private struct ArtistPage: View {
         }
         let own = all.filter { $0.artistId == artist.id || $0.artists.contains { $0.id == artist.id } }
         let mine = own.isEmpty ? all : own
-        var top = (try? await client.topSongs(artist: artist.name, count: 10)) ?? []
+        var top = (try? await model.core.loadArtistTopSongs(artist: artist, count: 10)) ?? []
         if top.isEmpty {
             top = mine.filter { ($0.playCount?.intValue ?? 0) > 0 }
                 .sorted { ($0.playCount?.intValue ?? 0) > ($1.playCount?.intValue ?? 0) }

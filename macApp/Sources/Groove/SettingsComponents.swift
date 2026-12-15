@@ -153,13 +153,16 @@ struct FormSectionHeader: View {
     }
 }
 
-extension View {
-    /// Puts Reset in the toolbar, only once something on the page differs from its default.
-    func resetToolbar(changed: Bool, reset: @escaping () -> Void) -> some View {
-        toolbar {
-            if changed {
-                ToolbarItem(placement: .primaryAction) {
-                    IconButton(title: "Reset to defaults", systemImage: "arrow.counterclockwise", action: reset)
+/// Inline reset button shown at the bottom of a Settings form once any option differs from its default.
+struct ResetSettingsSection: View {
+    let changed: Bool
+    let reset: () -> Void
+
+    var body: some View {
+        if changed {
+            Section {
+                Button(role: .destructive, action: reset) {
+                    Label("Reset to defaults", systemImage: "arrow.counterclockwise")
                 }
             }
         }
@@ -910,14 +913,21 @@ struct HomeWifiRows: View {
                 }
             }
         } else {
-            HStack(spacing: 10) {
-                Image(systemName: "wifi").foregroundStyle(.secondary).frame(width: 20)
-                Text("Reading Wi-Fi name…").foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                IconButton(title: "Check Wi-Fi again", systemImage: "arrow.clockwise") {
-                    model.saveHomeWifi(model.homeWifi)
+            Button {
+                model.wifiProvider?.requestAccess()
+                model.readWifi()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "location").foregroundStyle(Color.accentColor).frame(width: 20)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Allow Wi-Fi name access")
+                        Text("Needed to detect your home Wi-Fi automatically.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
         }
     }
 }

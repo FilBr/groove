@@ -256,12 +256,14 @@ struct NowPlayingSheet: View {
 
     @ViewBuilder
     private func phoneArtworkStage(song: Song, size: CGSize) -> some View {
-        let coverSide = min(size.width - 56, size.height * 0.40, 360)
-        VStack(spacing: 16) {
+        let hasLyricsPeek = lyricsPreview
+            && (model.lyrics?.lines.contains { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty } == true)
+        let coverSide = min(size.width - 64, size.height * (hasLyricsPeek ? 0.30 : 0.40), hasLyricsPeek ? 260 : 360)
+        VStack(spacing: hasLyricsPeek ? 10 : 16) {
             Spacer(minLength: 4)
             swipeableCover(song: song, side: coverSide, corner: 18)
             Spacer(minLength: 4)
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: hasLyricsPeek ? 8 : 12) {
                 trackHeader(song: song, titleSize: 24)
                 if lyricsPreview {
                     lyricsPeekBlock(song: song)
@@ -371,32 +373,35 @@ struct NowPlayingSheet: View {
                     guard start < lyrics.lines.count else { return nil }
                     return lyrics.lines[start...].first { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }?.value
                 }()
-                let lineSize: CGFloat = sizeClass == .regular ? 21 : 19
+                let isRegular = sizeClass == .regular
+                let lineSize: CGFloat = isRegular ? 21 : 17
 
                 Button {
-                    if sizeClass == .regular {
+                    if isRegular {
                         showFullLyrics = true
                     } else {
                         panel = .lyrics
                     }
                 } label: {
                     // Matches Android LyricsPeek: centered equal-size display serif, white active + dimmed next.
-                    VStack(alignment: .center, spacing: 6) {
+                    VStack(alignment: .center, spacing: isRegular ? 6 : 4) {
                         Text(currentText)
                             .font(.display(lineSize, weight: .bold))
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.center)
-                            .lineLimit(2)
+                            .lineLimit(isRegular ? 2 : 1)
+                            .minimumScaleFactor(0.85)
                         if let nextText {
                             Text(nextText)
                                 .font(.display(lineSize, weight: .bold))
                                 .foregroundStyle(.white.opacity(0.45))
                                 .multilineTextAlignment(.center)
-                                .lineLimit(2)
+                                .lineLimit(isRegular ? 2 : 1)
+                                .minimumScaleFactor(0.85)
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 76, alignment: .center)
-                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, minHeight: isRegular ? 76 : 46, alignment: .center)
+                    .padding(.vertical, isRegular ? 4 : 2)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

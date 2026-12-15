@@ -84,15 +84,15 @@ class DemoLibraryUiTest {
             var t = scene.pumpFrames()
             val all = scene.allTexts()
             // Shows albums from both Navidrome and Jellyfin together.
-            assertTrue("American Idiot" in all, "Expected Jellyfin album in unified Library: $all")
-            assertTrue("The Ultimate Collection" in all, "Expected Navidrome album in unified Library: $all")
+            assertTrue("AM" in all, "Expected Jellyfin album in unified Library: $all")
+            assertTrue("Random Access Memories" in all, "Expected Navidrome album in unified Library: $all")
 
             // Filtering to Jellyfin only hides Navidrome-only albums.
             core.setSourceFilter(SourceFilter(setOf(DemoFixtures.JELLYFIN_ID)))
             t = scene.pumpFrames(t)
             val filtered = scene.allTexts()
-            assertTrue("American Idiot" in filtered, "Expected Jellyfin album after filter: $filtered")
-            assertTrue("The Ultimate Collection" !in filtered, "Navidrome album should be filtered out: $filtered")
+            assertTrue("AM" in filtered, "Expected Jellyfin album after filter: $filtered")
+            assertTrue("Random Access Memories" !in filtered, "Navidrome album should be filtered out: $filtered")
         } finally {
             scene.close()
             scope.cancel()
@@ -107,7 +107,7 @@ class DemoLibraryUiTest {
         val app = AppState(core, "0.3.0")
         val client = requireNotNull(core.client.value)
         try {
-            val albumId = CanonicalId(DemoFixtures.NAVIDROME_ID, "al-white").encode()
+            val albumId = CanonicalId(DemoFixtures.NAVIDROME_ID, "al-currents").encode()
             ImageComposeScene(width = 480, height = 900, density = Density(1f)) {
                 CompositionLocalProvider(LocalApp provides app, LocalClient provides client) {
                     AlbumScreen(albumId)
@@ -116,8 +116,8 @@ class DemoLibraryUiTest {
                 try {
                     scene.pumpFrames()
                     val texts = scene.allTexts()
-                    assertTrue("This Is for the White in Your Eyes" in texts, "Expected album title: $texts")
-                    assertTrue("Hollow Talk" in texts, "Expected track in AlbumScreen: $texts")
+                    assertTrue("Currents" in texts, "Expected album title: $texts")
+                    assertTrue("Let It Happen" in texts, "Expected track in AlbumScreen: $texts")
                 } finally {
                     scene.close()
                 }
@@ -133,7 +133,7 @@ class DemoLibraryUiTest {
                     scene.pumpFrames()
                     val texts = scene.allTexts()
                     assertTrue("Late Night Focus" in texts, "Expected playlist title: $texts")
-                    assertTrue("Smooth Operator" in texts, "Expected playlist track: $texts")
+                    assertTrue("Get Lucky" in texts, "Expected playlist track: $texts")
                 } finally {
                     scene.close()
                 }

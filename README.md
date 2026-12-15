@@ -1,10 +1,38 @@
+![Groove](desktopApp/src/main/resources/groove.png)
+
 # Groove
 
 A fast, native, cross-platform music player for self-hosted libraries — built on a shared Kotlin Multiplatform core with native SwiftUI on Apple platforms and Compose Multiplatform on Android, Windows, and Linux.
 
+![Groove Desktop — Home & Up Next](docs/screenshots/desktop-home.webp)![Groove Desktop — 3-Column Now Playing with Synced Lyrics](docs/screenshots/desktop-now-playing.webp)
+
+**More screenshots — Desktop (Windows & Linux)**
+
+![Desktop — Home](docs/screenshots/desktop-home.webp)![Desktop — Artist](docs/screenshots/desktop-artist.webp)![Desktop — Now Playing](docs/screenshots/desktop-now-playing.webp)
+
+
+
+**More screenshots — iPadOS (Native SwiftUI + Liquid Glass)**
+
+![iPadOS — Home](docs/screenshots/ipados-home.webp)![iPadOS — Artist](docs/screenshots/ipados-artist.webp)![iPadOS — Now Playing](docs/screenshots/ipados-now-playing.webp)
+
+
+
+**More screenshots — iOS (Native SwiftUI + Liquid Glass)**
+
+![iOS — Home](docs/screenshots/ios-home.webp)![iOS — Artist](docs/screenshots/ios-artist.webp)![iOS — Now Playing](docs/screenshots/ios-now-playing.webp)
+
+
+
+**More screenshots — Android**
+
+![Android — Home](docs/screenshots/android-home.webp)![Android — Artist](docs/screenshots/android-artist.webp)![Android — Now Playing](docs/screenshots/android-now-playing.webp)
+
+
+
 ## Supported Music Sources
 
-Connect one server or combine multiple sources into a single unified library (local SQLite + FTS5 search, cross-server artist merging, and quick source filters):
+You can connect one server or combine multiple sources into a single unified library (local SQLite + FTS5 search, cross-server artist merging, and quick source filters):
 
 - **OpenSubsonic / Navidrome** (password or API key auth)
 - **Jellyfin & Emby** (password or API key auth)
@@ -14,12 +42,14 @@ Connect one server or combine multiple sources into a single unified library (lo
 
 ## Platforms
 
-| Platform | Implementation | Highlights |
-|---|---|---|
-| **macOS** | Native SwiftUI (`GrooveKit` + `AVPlayer`) | ~0.15% idle / ~2–5% playing CPU, 120 Hz scroll, AirPlay, 2/3-column Now Playing |
-| **iOS & iPadOS** | Native SwiftUI (`GrooveKit` + `AVPlayer`) | iOS 26 Liquid Glass navigation, full-height iPadOS Up Next sidebar, Apple CarPlay & SiriKit |
-| **Android** | Compose + Media3 / ExoPlayer | Android Auto (4-tab visual browse, voice search, Coolwalk suggestions), system media output switcher, camera QR pairing |
-| **Windows** | Compose Desktop + bundled `libmpv` | ReplayGain, system tray, hardware back/forward mouse buttons, `.exe` installer |
+All platforms share the same Kotlin Multiplatform core and feature set (unified multi-server library, Continuity, Song Radio, Aurral/SoulSync discovery, synced lyrics, 2/3-column Now Playing on wide screens, offline downloads, and OTP/QR device pairing):
+
+| Platform | UI & Audio Engine | OS Integrations & Packaging |
+| --- | --- | --- |
+| **macOS** | Native SwiftUI + `AVPlayer` | Keychain, media keys & Now Playing, AirPlay, `.dmg` (Apple Silicon) |
+| **iOS & iPadOS** | Native SwiftUI + `AVPlayer` | iOS 26 Liquid Glass, Keychain, AirPlay, Apple CarPlay & SiriKit, unsigned `.ipa` |
+| **Android** | Jetpack Compose + Media3 / ExoPlayer | Android Auto (4-tab visual browse, voice search, Coolwalk), system media output switcher, `.apk` |
+| **Windows** | Compose Desktop + bundled `libmpv` | DPAPI credential store, system tray, hardware back/forward mouse buttons, `.exe` installer |
 | **Linux** | Compose Desktop + `libmpv` | XDG paths, Freedesktop Secret Service keyring, MPRIS2 D-Bus controls, Wayland/X11 tray, `.deb` & AppImage |
 
 ## Highlights

@@ -421,4 +421,97 @@ class GrooveCoreMultiServerTest {
             http.close()
         }
     }
+
+    @Test
+    fun singlePrimaryNavidromeIgnoresStaleUnifiedRowsAndClearsMetadataCache() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val cachedResponses = mutableMapOf("stale-key" to """{"cached":true}""")
+        val responseCache = object : dev.filippo.groove.platform.ResponseCache {
+            override fun read(key: String) = cachedResponses[key]
+            override fun write(key: String, body: String) { cachedResponses[key] = body }
+            override fun clear() { cachedResponses.clear() }
+        }
+        val dbFile = java.io.File.createTempFile("groove-stale-lib-", ".db").apply { delete() }
+        // Pre-seed stale primary server rows on disk (as left over from pre-0.3.0 builds before single-Navidrome skipped sync).
+        LibraryDatabase(dbFile.path).use { seedDb ->
+            seedDb.replaceServerLibrary(
+                ServerManager.PRIMARY_SERVER_ID,
+                LibrarySnapshot(
+                    artists = listOf(Artist("ar-1", "Arctic Monkeys", albumCount = 1)),
+                    albums = listOf(Album("al-purged", "Suck It and See", "Arctic Monkeys", "ar-1", "al-purged_old", songCount = 1)),
+                    songs = listOf(Song("s-1", "Suck It and See", "Arctic Monkeys", "Suck It and See", "al-purged", "ar-1", duration = 226)),
+                ),
+            )
+        }
+        try {
+            val core = GrooveCore(MemoryStore(), RecordingEngine(), "macos", "Mac", scope, responseCache, dbFile.path)
+            core.addServer(srv1.copy(id = ServerManager.PRIMARY_SERVER_ID), ServerAuth.SubsonicToken("tok1", "salt1"))
+            assertFalse(core.useUnifiedLibrary())
+            // Raw single-Navidrome artist IDs must bypass frozen library.db rows so live getArtist is queried.
+            assertNull(core.cachedUnifiedArtist("ar-1"))
+
+            core.clearMetadataCache()
+            assertTrue(cachedResponses.isEmpty())
+            assertFalse(core.library.hasSyncedData())
+        } finally {
+            scope.cancel()
+            dbFile.delete()
+            java.io.File("${dbFile.path}-wal").delete()
+            java.io.File("${dbFile.path}-shm").delete()
+        }
+    }
+
+    @Test
+    fun probeDiscoverMarksBackendUnavailableEvenWhenCachedPageExists() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        var aurralOnline = false
+        val http = HttpClient(MockEngine { req ->
+            if (!aurralOnline) {
+                respond("<html>502 Bad Gateway</html>", HttpStatusCode.BadGateway, headersOf(HttpHeaders.ContentType, "text/html"))
+            } else if (req.url.encodedPath == "/api/health") {
+                respond("""{"version":"1.0.0"}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            } else {
+                respond("""{"ok":true}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        })
+        // Pre-populate disk cache with a saved Aurral mixes list from an earlier online session.
+        val cacheKey = dev.filippo.groove.platform.md5Hex("aurral|/api/discover/playlists/made-for-you")
+        val savedCache = mutableMapOf(
+            cacheKey to """{"mixes":[{"id":"m1","provider":"mix","name":"Daily Mix 1","description":"Saved","trackCount":20}]}""",
+        )
+        val responseCache = object : dev.filippo.groove.platform.ResponseCache {
+            override fun read(key: String) = savedCache[key]
+            override fun write(key: String, body: String) { savedCache[key] = body }
+            override fun clear() { savedCache.clear() }
+        }
+        val store = MemoryStore().apply {
+            write("aurralUrl", "https://aurral.test")
+            write("aurralKey", "secret-key")
+        }
+        try {
+            val core = GrooveCore(store, RecordingEngine(), "macos", "Mac", scope, responseCache, LibraryDatabase.IN_MEMORY_PATH, http)
+            withTimeout(5_000) {
+                while (!core.soulSyncUnavailable.value) kotlinx.coroutines.delay(25)
+            }
+            // Even though cachedPage loaded from disk, unreachable Aurral must set soulSyncUnavailable = true and persist it.
+            assertTrue(core.soulSyncUnavailable.value)
+            assertEquals("1", store.read("discoverUnavailable"))
+
+            // A relaunch while still down starts unavailable immediately (no flash of cached mixes).
+            val relaunched = GrooveCore(store, RecordingEngine(), "macos", "Mac", scope, responseCache, LibraryDatabase.IN_MEMORY_PATH, http)
+            assertTrue(relaunched.soulSyncUnavailable.value)
+
+            // When Aurral recovers and refresh/recheck runs, soulSyncUnavailable flips back to false and clears persisted flag.
+            aurralOnline = true
+            core.clearMetadataCache()
+            withTimeout(5_000) {
+                while (core.soulSyncUnavailable.value) kotlinx.coroutines.delay(25)
+            }
+            assertFalse(core.soulSyncUnavailable.value)
+            assertNull(store.read("discoverUnavailable"))
+        } finally {
+            scope.cancel()
+            http.close()
+        }
+    }
 }

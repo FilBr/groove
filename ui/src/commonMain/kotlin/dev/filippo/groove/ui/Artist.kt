@@ -83,10 +83,11 @@ private fun ArtistPage(artist: ArtistDetail) {
     PagePalette(app, palette)
     val p = palette ?: Palette.Fallback
     val isLiveId = app.core.serverIdOf(artist.id) == null && !artist.id.startsWith("mbid:") && !artist.id.startsWith("name:") && !artist.id.startsWith("id:")
-    val popular by load(client, artist.name) { client.topSongs(artist.name, 10) }
+    val popular by load(client, artist.id, artist.name, app.libraryVersion) { app.core.loadArtistTopSongs(artist, 10) }
     val info by load(client, artist.id, isLiveId, cached = { if (isLiveId) client.cachedArtistInfo(artist.id) else null }) {
-        if (isLiveId) client.artistInfo(artist.id) else null
+        app.core.loadArtistInfo(artist.id)
     }
+    val bio = remember(info) { cleanBiography((info as? Load.Ok)?.value?.biography) }
     var kind by remember(artist.id) { mutableStateOf(ReleaseKind.All) }
     val appearsOn = (load(client, artist.id, isLiveId) {
         if (isLiveId) client.appearsOn(artist.id, artist.name, artist.album.map { it.id }.toSet()) else emptyList()
@@ -140,6 +141,11 @@ private fun ArtistPage(artist: ArtistDetail) {
                 }
             }
         }
+        bio?.let { text ->
+            item(key = "about") {
+                ArtistAboutCard(text, Modifier.padding(horizontal = Metrics.page))
+            }
+        }
         item {
             Column {
                 SectionHeader("Discography", Modifier.padding(horizontal = Metrics.page), size = 22.sp)
@@ -167,7 +173,7 @@ private fun ArtistPage(artist: ArtistDetail) {
                 }
             }
         }
-        if (app.discoverEnabled) item(key = "missing") { MissingReleases(artist.name, artist.album) }
+        if (app.discoverShown) item(key = "missing") { MissingReleases(artist.name, artist.album) }
         (info as? Load.Ok)?.value?.similarArtist?.takeIf { it.isNotEmpty() }?.let { similar ->
             item {
                 Column {
@@ -177,6 +183,38 @@ private fun ArtistPage(artist: ArtistDetail) {
                     }
                 }
             }
+        }
+    }
+}
+
+private val bioLinkRegex = Regex("<a [^>]*>.*?</a>", RegexOption.IGNORE_CASE)
+private val bioTagRegex = Regex("<[^>]+>")
+
+private fun cleanBiography(raw: String?): String? = raw
+    ?.replace(bioLinkRegex, "")
+    ?.replace(bioTagRegex, "")
+    ?.replace("&amp;", "&")
+    ?.replace("&quot;", "\"")
+    ?.replace("&#39;", "'")
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+
+@Composable
+private fun ArtistAboutCard(text: String, modifier: Modifier = Modifier) {
+    var expanded by remember(text) { mutableStateOf(false) }
+    Column(
+        modifier.fillMaxWidth().glassCard(radius = 20.dp).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SectionHeader("About", size = 20.sp)
+        Text(
+            text,
+            style = body(13.sp, color = Ink.secondary).copy(lineHeight = 20.sp),
+            maxLines = if (expanded) Int.MAX_VALUE else 5,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (text.length > 220) {
+            Kicker(if (expanded) "Show less" else "Read more", Modifier.tap { expanded = !expanded }, size = 9.sp)
         }
     }
 }

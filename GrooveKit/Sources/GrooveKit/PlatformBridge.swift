@@ -267,6 +267,13 @@ public final class DiskCache: NSObject, ResponseCache {
 
     public func read(key: String) -> String? { try? String(contentsOf: dir.appending(path: key), encoding: .utf8) }
     public func write(key: String, body: String) { try? body.write(to: dir.appending(path: key), atomically: true, encoding: .utf8) }
+
+    public func clear() {
+        let fm = FileManager.default
+        if let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+            for f in files { try? fm.removeItem(at: f) }
+        }
+    }
 }
 
 public func excludeFromBackup(_ url: inout URL) {

@@ -53,17 +53,18 @@ struct SearchView: View {
             guard !Task.isCancelled, !q.isEmpty else { return }
             // Offline, search what's downloaded instead.
             if model.offline {
-                result = model.core.downloads.search(query: q)
+                result = SearchRanking.shared.rank(query: q, result: model.core.downloads.search(query: q))
                 searched = q
                 return
             }
             if unified {
-                result = model.core.librarySearch(query: q, filter: model.sourceFilter, limit: 50)
+                result = SearchRanking.shared.rank(query: q, result: model.core.librarySearch(query: q, filter: model.sourceFilter, limit: 50))
                 searched = q
                 return
             }
             if let fresh = try? await client.search(query: q), !Task.isCancelled {
-                withAnimation(.easeOut(duration: 0.2)) { result = fresh }
+                let ranked = SearchRanking.shared.rank(query: q, result: fresh)
+                withAnimation(.easeOut(duration: 0.2)) { result = ranked }
                 searched = q
             }
         }
@@ -83,7 +84,7 @@ struct SearchView: View {
             if model.offline {
                 ContentUnavailableView("No Results", systemImage: "icloud.slash",
                                        description: Text("Nothing in your downloads matches “\(trimmed)”.")).padding(.top, 60)
-            } else if model.discoverEnabled {
+            } else if model.discoverShown {
                 Text("Nothing in your library matches “\(trimmed)”").font(.system(size: 14)).foregroundStyle(.secondary)
                 RemoteSearchResults(query: trimmed, library: r, columns: { columns(min: $0) })
             } else {
@@ -130,11 +131,13 @@ struct SearchView: View {
                 }
             }
         }
-        if !r.artist.isEmpty {
-            row("Artists", items: r.artist, min: 150, filter: .artists) { ArtistTile(artist: $0, hovered: $1) }
-        }
-        if !r.album.isEmpty {
-            row("Albums", items: r.album, min: 170, filter: .albums) { AlbumTile(album: $0, hovered: $1) }
+        let order = SearchRanking.shared.sectionOrder(query: trimmed, result: r)
+        ForEach(order, id: \.self) { kind in
+            if kind == .artists && !r.artist.isEmpty {
+                row("Artists", items: r.artist, min: 150, filter: .artists) { ArtistTile(artist: $0, hovered: $1) }
+            } else if kind == .albums && !r.album.isEmpty {
+                row("Albums", items: r.album, min: 170, filter: .albums) { AlbumTile(album: $0, hovered: $1) }
+            }
         }
         if !lists.isEmpty {
             row("Playlists", items: lists, min: 170, filter: .playlists) { PlaylistTile(playlist: $0, hovered: $1) }

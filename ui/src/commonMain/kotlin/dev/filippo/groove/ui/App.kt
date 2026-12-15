@@ -85,6 +85,16 @@ private val Tab.icon: ImageVector
 @Composable
 fun App(app: AppState) {
     MaterialTheme(colorScheme = AppColors) {
+        val platformContext = coil3.compose.LocalPlatformContext.current
+        LaunchedEffect(app.libraryVersion) {
+            if (app.libraryVersion > 0) {
+                val loader = coil3.SingletonImageLoader.get(platformContext)
+                loader.memoryCache?.clear()
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { loader.diskCache?.clear() }
+                }
+            }
+        }
         val client by app.core.client.collectAsState()
         val now by app.core.nowPlaying.collectAsState()
         val c = client

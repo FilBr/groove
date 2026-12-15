@@ -125,8 +125,6 @@ private fun Progress(step: SetupStep) {
 
 @Composable
 private fun HomeStep(app: AppState) {
-    val wifiName by app.core.wifiName.collectAsState()
-    LaunchedEffect(Unit) { if (wifiName == null) app.requestWifiName?.invoke() }
     HomeWifiGroup()
     SettingsGroup(
         "Navidrome at home",

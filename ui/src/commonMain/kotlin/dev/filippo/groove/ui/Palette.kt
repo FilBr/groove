@@ -106,15 +106,20 @@ expect fun coil3.Image.toImageBitmap(): ImageBitmap
 
 private val paletteCache = mutableMapOf<String, Palette>()
 
+internal fun clearPaletteCache() {
+    paletteCache.clear()
+}
+
 /** Loads the palette of a cover URL, cached per URL; null until it's known. */
 @Composable
 fun rememberPalette(url: String?, headers: Map<String, String>): Palette? {
     val context = LocalPlatformContext.current
+    val app = LocalApp.current
     val loader = SingletonImageLoader.get(context)
-    var extracted by remember(url) { mutableStateOf(url?.let { paletteCache[it] }) }
+    var extracted by remember(url, app.libraryVersion) { mutableStateOf(url?.let { paletteCache[it] }) }
     val fixed = activePrefs?.accent?.color
     val palette = if (fixed == null) extracted else extracted?.copy(accent = fixed)
-    LaunchedEffect(url) {
+    LaunchedEffect(url, app.libraryVersion) {
         if (url == null || extracted != null) return@LaunchedEffect
         val request = ImageRequest.Builder(context).data(url).size(32, 32).withHeaders(headers).readablePixels().build()
         val result = loader.execute(request) as? SuccessResult ?: return@LaunchedEffect

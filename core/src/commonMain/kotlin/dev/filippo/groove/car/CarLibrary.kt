@@ -703,14 +703,14 @@ class CarLibrary(private val core: GrooveCore) {
 
     private suspend fun discoverMixes(): List<DiscoverMix> {
         val ss = core.soulSync.value ?: return emptyList()
-        if (isOffline) return emptyList()
+        if (isOffline || core.soulSyncUnavailable.value) return emptyList()
         val page = ss.discovery.cachedPage ?: safeCall { ss.discovery.page(false) } ?: return emptyList()
         return (page.made + page.fresh + page.picks + page.listenBrainz).distinctBy { it.key }
     }
 
     private suspend fun discoverMixSongs(key: String): List<Song> {
         val ss = core.soulSync.value ?: return emptyList()
-        if (isOffline) return emptyList()
+        if (isOffline || core.soulSyncUnavailable.value) return emptyList()
         val detail = safeCall { ss.discovery.mix(key) } ?: return emptyList()
         val matches = safeCall { core.libraryMatches(detail.tracks) }.orEmpty()
         return detail.tracks.mapNotNull { matches[it.id] }.distinctBy { it.id }

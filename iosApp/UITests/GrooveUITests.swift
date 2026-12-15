@@ -17,26 +17,26 @@ final class GrooveUITests: XCTestCase {
         let app = launchDemoApp()
 
         // Boots directly into Home with the demo multi-server library and Now Playing bar (no login wall).
-        XCTAssertTrue(app.staticTexts["Hollow Talk"].waitForExistence(timeout: 12), "Expected demo track in Now Playing bar")
+        XCTAssertTrue(app.staticTexts["Let It Happen"].waitForExistence(timeout: 12), "Expected demo track in Now Playing bar")
 
         // Open the full-height Up Next sidebar and verify queued demo songs render.
         let upNextButton = app.buttons["Up Next"].firstMatch
         XCTAssertTrue(upNextButton.waitForExistence(timeout: 5))
         upNextButton.tap()
-        XCTAssertTrue(app.staticTexts["Too Much Too Soon"].waitForExistence(timeout: 5), "Expected queued song in Up Next sidebar")
+        XCTAssertTrue(app.staticTexts["Do I Wanna Know?"].waitForExistence(timeout: 5), "Expected queued song in Up Next sidebar")
 
         // Close Up Next and switch to Library to verify unified multi-server albums.
         upNextButton.tap()
         let libraryButton = app.buttons["Library"].firstMatch
         XCTAssertTrue(libraryButton.waitForExistence(timeout: 5))
         libraryButton.tap()
-        XCTAssertTrue(app.staticTexts["American Idiot"].waitForExistence(timeout: 6), "Expected Jellyfin demo album in Library")
+        XCTAssertTrue(app.staticTexts["AM"].waitForExistence(timeout: 6), "Expected Jellyfin demo album in Library")
     }
 
     func testDemoNowPlayingLyricsAndShareSubmenu() {
         let app = launchDemoApp()
 
-        let miniTitle = app.staticTexts["Hollow Talk"].firstMatch
+        let miniTitle = app.staticTexts["Let It Happen"].firstMatch
         XCTAssertTrue(miniTitle.waitForExistence(timeout: 12))
         miniTitle.tap()
 
@@ -55,7 +55,7 @@ final class GrooveUITests: XCTestCase {
 
     func testDemoSettingsOpensAndClosesCleanly() {
         let app = launchDemoApp()
-        XCTAssertTrue(app.staticTexts["Hollow Talk"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Let It Happen"].waitForExistence(timeout: 12))
 
         let settingsButton = app.buttons["groove.dock.settings"].firstMatch
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 5))
@@ -63,19 +63,19 @@ final class GrooveUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
-        XCTAssertTrue(app.staticTexts["Hollow Talk"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Let It Happen"].waitForExistence(timeout: 5))
     }
 
     func testDemoUpNextSwipeToRemoveAndLyricsTapOpensNowPlaying() {
         let app = launchDemoApp()
-        XCTAssertTrue(app.staticTexts["Hollow Talk"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Let It Happen"].waitForExistence(timeout: 12))
 
         // Open Up Next sidebar and swipe left across an upcoming row to remove it.
         let upNextButton = app.buttons["Up Next"].firstMatch
         XCTAssertTrue(upNextButton.waitForExistence(timeout: 5))
         upNextButton.tap()
 
-        let upcoming = app.staticTexts["Too Much Too Soon"].firstMatch
+        let upcoming = app.staticTexts["Do I Wanna Know?"].firstMatch
         XCTAssertTrue(upcoming.waitForExistence(timeout: 5))
         // Drag >130pt left across the row to trigger SwipeToRemoveQueueRow (either full-swipe or reveal + tap Remove).
         let start = upcoming.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
@@ -86,11 +86,11 @@ final class GrooveUITests: XCTestCase {
             removeBtn.tap()
         }
 
-        // Wait for removal animation: Too Much Too Soon disappears while Hollow Talk remains playing.
+        // Wait for removal animation: Do I Wanna Know? disappears while Let It Happen remains playing.
         let gone = NSPredicate(format: "exists == false")
         expectation(for: gone, evaluatedWith: upcoming)
         waitForExpectations(timeout: 5)
-        XCTAssertTrue(app.staticTexts["Hollow Talk"].exists)
+        XCTAssertTrue(app.staticTexts["Let It Happen"].exists)
 
         // Close sidebar and tap the live Lyrics preview in the bottom bar; in landscape it opens full-screen Now Playing directly.
         upNextButton.tap()
@@ -102,7 +102,7 @@ final class GrooveUITests: XCTestCase {
             let npQueue = app.buttons["Up Next"].firstMatch
             XCTAssertTrue(npQueue.waitForExistence(timeout: 4))
             npQueue.tap()
-            XCTAssertTrue(app.staticTexts["Smooth Operator"].waitForExistence(timeout: 5), "Expected 3-column Up Next queue inside Now Playing")
+            XCTAssertTrue(app.staticTexts["Get Lucky"].waitForExistence(timeout: 5), "Expected 3-column Up Next queue inside Now Playing")
         }
     }
 }

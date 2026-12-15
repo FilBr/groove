@@ -210,7 +210,6 @@ private struct HomeStep: View {
             Footer("Your server's address on the home network, e.g. http://192.168.1.10:4533.")
         }
         .onAppear {
-            model.wifiProvider?.requestAccess()
             model.readWifi()
         }
     }

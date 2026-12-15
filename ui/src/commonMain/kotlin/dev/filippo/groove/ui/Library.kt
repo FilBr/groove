@@ -180,17 +180,30 @@ class PagedAlbums(val albums: List<Album>, val loadMore: () -> Unit)
 fun rememberPagedAlbums(type: String, pageSize: Int = 120, maxPages: Int = Int.MAX_VALUE): PagedAlbums {
     val app = LocalApp.current
     val client = LocalClient.current
-    val albums = remember(client, type) { mutableStateListOf<Album>().apply { addAll(client.cachedAlbumList(type, pageSize).orEmpty()) } }
-    var done by remember(client, type) { mutableStateOf(false) }
-    var loading by remember(client, type) { mutableStateOf(false) }
-    var pages by remember(client, type) { mutableStateOf(1) }
+    val servers by app.core.servers.collectAsState()
+    val sourceFilter by app.core.sourceFilter.collectAsState()
+    val libRev by app.core.library.revision.collectAsState()
+    val unified = remember(servers, sourceFilter, libRev) { app.core.useUnifiedLibrary() }
+    val albums = remember(client, type, unified, sourceFilter, libRev) {
+        mutableStateListOf<Album>().apply {
+            val initial = if (unified) app.core.libraryAlbums(type, sourceFilter, limit = pageSize, offset = 0)
+            else client.cachedAlbumList(type, pageSize).orEmpty()
+            addAll(initial)
+        }
+    }
+    var done by remember(client, type, unified, sourceFilter, libRev) { mutableStateOf(unified && albums.size < pageSize) }
+    var loading by remember(client, type, unified, sourceFilter, libRev) { mutableStateOf(false) }
+    var pages by remember(client, type, unified, sourceFilter, libRev) { mutableStateOf(1) }
     val scope = rememberCoroutineScope()
 
     fun loadMore() {
         if (loading || done || pages >= maxPages) return
         loading = true
         scope.launch {
-            runCatching { client.albumList(type, pageSize, albums.size) }
+            runCatching {
+                if (unified) app.core.libraryAlbums(type, sourceFilter, limit = pageSize, offset = albums.size)
+                else client.albumList(type, pageSize, albums.size)
+            }
                 .onSuccess { page ->
                     val fresh = page.filter { a -> albums.none { it.id == a.id } }
                     albums.addAll(fresh)
@@ -201,7 +214,8 @@ fun rememberPagedAlbums(type: String, pageSize: Int = 120, maxPages: Int = Int.M
             loading = false
         }
     }
-    LaunchedEffect(client, type, app.libraryVersion) {
+    LaunchedEffect(client, type, unified, sourceFilter, libRev, app.libraryVersion) {
+        if (unified) return@LaunchedEffect
         runCatching { client.albumList(type, pageSize, 0) }.onSuccess { first ->
             if (first != albums.take(first.size)) { albums.clear(); albums.addAll(first); pages = 1; done = first.size < pageSize }
         }

@@ -192,6 +192,10 @@ class CoverContentProvider : ContentProvider() {
         const val JPEG_QUALITY = 90
         const val MAX_CACHED_FILES = 200
 
+        fun clearCache(context: Context) {
+            runCatching { File(context.cacheDir, CACHE_DIR).listFiles()?.forEach { it.delete() } }
+        }
+
         internal fun trimCache(dir: File, maxFiles: Int = MAX_CACHED_FILES) {
             val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".jpg") } ?: return
             if (files.size <= maxFiles) return

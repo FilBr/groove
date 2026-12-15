@@ -157,7 +157,7 @@ fun Cover(
     ) {
         Icon(Icons.Default.MusicNote, null, Modifier.size(22.dp), tint = Ink.tertiary)
         if (src != null) {
-            val request = remember(src, headers, sid) {
+            val request = remember(src, headers, sid, app.libraryVersion) {
                 ImageRequest.Builder(context).data(src).withHeaders(headers).crossfade(true)
                     // Scopes cache keys per server so identical remote cover IDs never collide.
                     .apply {

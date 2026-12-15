@@ -17,4 +17,8 @@ class FileCache(private val dir: File) : ResponseCache {
             Files.move(tmp.toPath(), File(dir, key).toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
     }
+
+    override fun clear() {
+        runCatching { dir.listFiles()?.forEach { it.delete() } }
+    }
 }

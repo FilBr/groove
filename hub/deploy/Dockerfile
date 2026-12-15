@@ -1,5 +1,6 @@
 # Build first: ./gradlew :hub:installDist
 FROM eclipse-temurin:21-jre-alpine
+LABEL org.opencontainers.image.source="https://github.com/FilBr/groove"
 RUN addgroup -S groove && adduser -S -G groove groove && mkdir /data && chown groove:groove /data
 COPY build/install/hub /app
 USER groove

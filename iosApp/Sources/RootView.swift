@@ -374,7 +374,7 @@ private struct IPadFloatingDockShell: View {
                 Button("Play/Pause") { model.toggle() }.keyboardShortcut(.space, modifiers: []).accessibilityHidden(true)
                 Button("Next") { model.next() }.keyboardShortcut(.rightArrow, modifiers: .command).accessibilityHidden(true)
                 Button("Previous") { model.previous() }.keyboardShortcut(.leftArrow, modifiers: .command).accessibilityHidden(true)
-                Button("Refresh") { model.refreshLibrary() }.keyboardShortcut("r", modifiers: .command).accessibilityHidden(true)
+                Button("Refresh") { model.refreshLibrary(clearImages: true) }.keyboardShortcut("r", modifiers: .command).accessibilityHidden(true)
             }
             .opacity(0)
             .allowsHitTesting(false)

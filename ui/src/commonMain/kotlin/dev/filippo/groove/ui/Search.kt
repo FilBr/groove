@@ -53,6 +53,8 @@ import dev.filippo.groove.discover.Names
 import dev.filippo.groove.subsonic.SearchResult
 import dev.filippo.groove.search.RecentKind
 import dev.filippo.groove.search.RecentSearch
+import dev.filippo.groove.search.SearchRanking
+import dev.filippo.groove.search.SearchSectionKind
 
 private enum class SearchFilter(val label: String) { All("All"), Songs("Songs"), Artists("Artists"), Albums("Albums") }
 
@@ -119,36 +121,41 @@ fun SearchScreen() {
                     if (!app.offline) SourceFilterRow(Modifier.padding(top = 10.dp))
                 }
             }
-            val r = (result as? Load.Ok)?.value
+            val r = (result as? Load.Ok)?.value?.let { SearchRanking.rank(debounced, it) }
             when {
                 debounced.isEmpty() -> item { RecentSearches() }
                 result is Load.Loading -> item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { Spinner() } }
                 r == null -> {}
                 r.artist.isEmpty() && r.album.isEmpty() && r.song.isEmpty() -> item {
                     // With SoulSync, its results follow right below, so keep this to one line.
-                    if (app.discoverEnabled) Text("Nothing in your library matches “$debounced”.", Modifier.padding(horizontal = Metrics.page), style = body(13.sp, color = Ink.secondary))
+                    if (app.discoverShown) Text("Nothing in your library matches “$debounced”.", Modifier.padding(horizontal = Metrics.page), style = body(13.sp, color = Ink.secondary))
                     else EmptyState("No results", "Nothing in your ${if (app.offline) "downloads" else "library"} matches “$debounced”.")
                 }
                 else -> {
-                    if (filter in setOf(SearchFilter.All, SearchFilter.Songs) && r.song.isNotEmpty()) item {
-                        Column(Modifier.padding(horizontal = Metrics.page - 6.dp)) {
-                            SectionHeader("Songs", Modifier.padding(start = 6.dp), size = 22.sp)
-                            val songs = if (filter == SearchFilter.All) r.song.take(5) else r.song
-                            TrackCard(songs, RowStyle.Artwork, Palette.Fallback.accent, Modifier.padding(top = 14.dp)) { i ->
-                                history.addSong(r.song[i])
-                                app.core.playSongs(r.song, i)
+                    val order = if (filter == SearchFilter.All) SearchRanking.sectionOrder(debounced, r) else listOf(SearchSectionKind.SONGS, SearchSectionKind.ARTISTS, SearchSectionKind.ALBUMS)
+                    order.forEach { kind ->
+                        when (kind) {
+                            SearchSectionKind.SONGS -> if (filter in setOf(SearchFilter.All, SearchFilter.Songs) && r.song.isNotEmpty()) item {
+                                Column(Modifier.padding(horizontal = Metrics.page - 6.dp)) {
+                                    SectionHeader("Songs", Modifier.padding(start = 6.dp), size = 22.sp)
+                                    val songs = if (filter == SearchFilter.All) r.song.take(5) else r.song
+                                    TrackCard(songs, RowStyle.Artwork, Palette.Fallback.accent, Modifier.padding(top = 14.dp)) { i ->
+                                        history.addSong(r.song[i])
+                                        app.core.playSongs(r.song, i)
+                                    }
+                                }
+                            }
+                            SearchSectionKind.ARTISTS -> if (filter in setOf(SearchFilter.All, SearchFilter.Artists) && r.artist.isNotEmpty()) item {
+                                Shelf("Artists") { items(r.artist, key = { it.id }) { ArtistTile(it, Modifier.width(124.dp)) } }
+                            }
+                            SearchSectionKind.ALBUMS -> if (filter in setOf(SearchFilter.All, SearchFilter.Albums) && r.album.isNotEmpty()) item {
+                                Shelf("Albums") { items(r.album, key = { it.id }) { AlbumTile(it, Modifier.width(Metrics.tile)) } }
                             }
                         }
                     }
-                    if (filter in setOf(SearchFilter.All, SearchFilter.Artists) && r.artist.isNotEmpty()) item {
-                        Shelf("Artists") { items(r.artist, key = { it.id }) { ArtistTile(it, Modifier.width(124.dp)) } }
-                    }
-                    if (filter in setOf(SearchFilter.All, SearchFilter.Albums) && r.album.isNotEmpty()) item {
-                        Shelf("Albums") { items(r.album, key = { it.id }) { AlbumTile(it, Modifier.width(Metrics.tile)) } }
-                    }
                 }
             }
-            if (debounced.isNotEmpty() && app.discoverEnabled) {
+            if (debounced.isNotEmpty() && app.discoverShown) {
                 val library = r ?: SearchResult()
                 item(key = "soulsync") { RemoteSearchResults(debounced, library, filter.name) }
             }

@@ -163,23 +163,6 @@ struct SearchDropdown: View {
             return
         }
         var entries: [SearchSuggestions.Entry] = []
-        if let r = result {
-            entries += r.artist.prefix(2).map { a in
-                .init(id: "artist-\(a.id)", title: a.name, detail: "Artist", coverArt: a.coverArt, serverId: model.serverId(of: a.id), round: true) {
-                    history.addArtist(artist: a); done(); open(.artist(a.id))
-                }
-            }
-            entries += r.song.prefix(3).map { s in
-                .init(id: "song-\(s.id)", title: s.title, detail: ["Song", s.artist].compactMap { $0 }.joined(separator: " · "), coverArt: s.coverArt, serverId: model.serverId(of: s.id)) {
-                    history.addSong(song: s); done(); model.playSingleSong(s)
-                }
-            }
-            entries += r.album.prefix(3).map { a in
-                .init(id: "album-\(a.id)", title: a.name, detail: ["Album", a.artist].compactMap { $0 }.joined(separator: " · "), coverArt: a.coverArt, serverId: model.serverId(of: a.id)) {
-                    history.addAlbum(album: a); done(); open(.album(a.id))
-                }
-            }
-        }
         let lists: [Playlist] = if model.offline {
             model.core.downloads.playlists().filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
         } else if model.useUnifiedLibrary {
@@ -187,9 +170,35 @@ struct SearchDropdown: View {
         } else {
             playlists.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
         }
-        entries += lists.prefix(2).map { p in
-            .init(id: "playlist-\(p.id)", title: p.name, detail: "Playlist", coverArt: p.coverArt, serverId: model.serverId(of: p.id)) {
-                history.addPlaylist(playlist: p); done(); open(.playlist(p.id))
+        let ranked = SearchRanking.shared.suggestions(
+            query: trimmed,
+            result: result ?? SearchResult(artist: [], album: [], song: []),
+            playlists: lists,
+            limit: 8
+        )
+        for hit in ranked {
+            switch hit {
+            case let h as SearchSuggestion.ArtistHit:
+                let a = h.artist
+                entries.append(.init(id: "artist-\(a.id)", title: a.name, detail: "Artist", coverArt: a.coverArt, serverId: model.serverId(of: a.id), round: true) {
+                    history.addArtist(artist: a); done(); open(.artist(a.id))
+                })
+            case let h as SearchSuggestion.AlbumHit:
+                let a = h.album
+                entries.append(.init(id: "album-\(a.id)", title: a.name, detail: ["Album", a.artist].compactMap { $0 }.joined(separator: " · "), coverArt: a.coverArt, serverId: model.serverId(of: a.id)) {
+                    history.addAlbum(album: a); done(); open(.album(a.id))
+                })
+            case let h as SearchSuggestion.SongHit:
+                let s = h.song
+                entries.append(.init(id: "song-\(s.id)", title: s.title, detail: ["Song", s.artist].compactMap { $0 }.joined(separator: " · "), coverArt: s.coverArt, serverId: model.serverId(of: s.id)) {
+                    history.addSong(song: s); done(); model.playSingleSong(s)
+                })
+            case let h as SearchSuggestion.PlaylistHit:
+                let p = h.playlist
+                entries.append(.init(id: "playlist-\(p.id)", title: p.name, detail: "Playlist", coverArt: p.coverArt, serverId: model.serverId(of: p.id)) {
+                    history.addPlaylist(playlist: p); done(); open(.playlist(p.id))
+                })
+            default: break
             }
         }
         entries.append(.init(id: "all", title: "Show all results for “\(trimmed)”", detail: "", icon: "magnifyingglass", action: showAll))

@@ -235,8 +235,39 @@ struct IOSArtistDetailView: View {
     let client: SubsonicClient
     let id: String
     @State private var artist: ArtistDetail?
+    @State private var info: ArtistInfo?
     @State private var topSongs: [Song] = []
+    @State private var bioExpanded = false
     @State private var loading = true
+
+    private var biography: String? {
+        guard let raw = info?.biography else { return nil }
+        let text = raw
+            .replacingOccurrences(of: "<a [^>]*>.*?</a>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    private func playArtist(shuffle: Bool) {
+        if !topSongs.isEmpty {
+            model.play(topSongs, shuffle: shuffle)
+            return
+        }
+        guard let artist else { return }
+        Task {
+            var all: [Song] = []
+            for album in artist.album.prefix(20) {
+                if let detail = try? await model.core.loadAlbum(id: album.id) {
+                    all += detail.song
+                }
+            }
+            if !all.isEmpty { model.play(all, shuffle: shuffle) }
+        }
+    }
 
     var body: some View {
         let isRegular = sizeClass == .regular
@@ -245,6 +276,7 @@ struct IOSArtistDetailView: View {
             : Array(repeating: GridItem(.flexible(), spacing: 14), count: 2)
         ScrollView {
             if let artist {
+                let hasPlayable = !topSongs.isEmpty || !artist.album.isEmpty
                 VStack(alignment: .leading, spacing: 24) {
                     if isRegular {
                         HStack(alignment: .center, spacing: 24) {
@@ -252,10 +284,10 @@ struct IOSArtistDetailView: View {
                                 .frame(width: 160, height: 160)
                             VStack(alignment: .leading, spacing: 12) {
                                 Text(artist.name).font(.display(36))
-                                if !topSongs.isEmpty {
+                                if hasPlayable {
                                     HStack(spacing: 12) {
-                                        AccentButton(title: "Play", icon: "play.fill") { model.play(topSongs) }
-                                        OutlineButton(title: "Shuffle", icon: "shuffle") { model.play(topSongs, shuffle: true) }
+                                        AccentButton(title: "Play", icon: "play.fill") { playArtist(shuffle: false) }
+                                        OutlineButton(title: "Shuffle", icon: "shuffle") { playArtist(shuffle: true) }
                                     }
                                 }
                             }
@@ -266,11 +298,11 @@ struct IOSArtistDetailView: View {
                         VStack(spacing: 12) {
                             CoverView(coverArt: artist.coverArt, size: 400, corner: 90, serverId: model.serverId(of: artist.id))
                                 .frame(width: 150, height: 150)
-                            Text(artist.name).font(.display(28))
-                            if !topSongs.isEmpty {
+                            Text(artist.name).font(.display(28)).multilineTextAlignment(.center)
+                            if hasPlayable {
                                 HStack(spacing: 12) {
-                                    AccentButton(title: "Play", icon: "play.fill") { model.play(topSongs) }
-                                    OutlineButton(title: "Shuffle", icon: "shuffle") { model.play(topSongs, shuffle: true) }
+                                    AccentButton(title: "Play", icon: "play.fill") { playArtist(shuffle: false) }
+                                    OutlineButton(title: "Shuffle", icon: "shuffle") { playArtist(shuffle: true) }
                                 }
                             }
                         }
@@ -280,10 +312,32 @@ struct IOSArtistDetailView: View {
                     if !topSongs.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Popular").font(.display(22))
-                            ForEach(Array(topSongs.prefix(8).enumerated()), id: \.element.id) { idx, song in
+                            ForEach(Array(topSongs.prefix(5).enumerated()), id: \.element.id) { idx, song in
                                 IOSSongRow(song: song, context: topSongs, index: idx, showArt: true)
                             }
                         }
+                    }
+
+                    if let bio = biography {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("About").font(.display(20))
+                            Text(bio)
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.8))
+                                .lineSpacing(4)
+                                .lineLimit(bioExpanded ? nil : 5)
+                            if bio.count > 220 {
+                                Button {
+                                    withAnimation(.snappy(duration: 0.25)) { bioExpanded.toggle() }
+                                } label: {
+                                    Kicker(bioExpanded ? "Show less" : "Read more", size: 9)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .glassCard(radius: 20)
                     }
 
                     if !artist.album.isEmpty {
@@ -295,6 +349,29 @@ struct IOSArtistDetailView: View {
                                         AlbumTileCard(album: album)
                                     }
                                     .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+
+                    if let similar = info?.similarArtist, !similar.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Fans Also Like").font(.display(22))
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 16) {
+                                    ForEach(similar, id: \.id) { item in
+                                        NavigationLink(value: IOSRoute.artist(item.id)) {
+                                            VStack(spacing: 8) {
+                                                CoverView(coverArt: item.coverArt, size: 240, corner: 60, serverId: model.serverId(of: item.id))
+                                                    .frame(width: 110, height: 110)
+                                                Text(item.name)
+                                                    .font(.subheadline.weight(.medium))
+                                                    .lineLimit(1)
+                                            }
+                                            .frame(width: 116)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
                                 }
                             }
                         }
@@ -324,7 +401,10 @@ struct IOSArtistDetailView: View {
             }
             artist = loaded
             if let loaded, !model.offline {
-                topSongs = (try? await client.topSongs(artist: loaded.name, count: 15)) ?? []
+                async let fetchedTop = try? model.core.loadArtistTopSongs(artist: loaded, count: 15)
+                async let fetchedInfo = try? model.core.loadArtistInfo(idOrKey: loaded.id)
+                topSongs = (await fetchedTop) ?? []
+                info = await fetchedInfo
             }
             loading = false
         }
@@ -340,7 +420,18 @@ struct IOSDiscoverView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
-                if let page {
+                if !model.discoverShown {
+                    let backendName = model.soulSync?.backend.displayName ?? "Discovery"
+                    ContentUnavailableView(
+                        "Discover Unavailable",
+                        systemImage: "sparkles",
+                        description: Text(
+                            model.offline ? "Recommendations come back when you're online."
+                            : model.soulSyncUnavailable ? "\(backendName) isn't reachable right now. It will come back automatically when reachable."
+                            : "Connect Aurral or SoulSync in Settings to browse discovery mixes."
+                        )
+                    )
+                } else if let page {
                     mixSection("Made for You", mixes: page.made)
                     mixSection("New Releases", mixes: page.fresh)
                     mixSection("Picks", mixes: page.picks)

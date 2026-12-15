@@ -63,17 +63,17 @@ class DemoFixturesTest {
             val albums = core.library.albums()
             assertEquals(5, albums.size)
 
-            // Choir of Young Believers appears on both servers with same MBID and merges into 1 UnifiedArtist with 2 albums.
+            // Tame Impala appears on both servers with same MBID and merges into 1 UnifiedArtist with 2 albums.
             val artists = core.library.artists()
             assertEquals(4, artists.size)
-            val choir = artists.first { it.name == "Choir of Young Believers" }
-            assertEquals(2, choir.sourceIds.size)
-            assertEquals(2, choir.albumCount)
+            val tame = artists.first { it.name == "Tame Impala" }
+            assertEquals(2, tame.sourceIds.size)
+            assertEquals(2, tame.albumCount)
 
             // FTS5 search finds tracks across both servers.
-            val search = core.library.search("Hollow")
+            val search = core.library.search("Happen")
             assertEquals(1, search.songs.size)
-            assertEquals("Hollow Talk", search.songs.first().title)
+            assertEquals("Let It Happen", search.songs.first().title)
 
             // Queue and synced lyrics are ready offline.
             assertEquals(6, engine.items.size)

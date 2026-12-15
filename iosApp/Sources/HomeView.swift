@@ -37,7 +37,10 @@ struct IOSHomeView: View {
         }
         .groovePageBackground()
         .navigationTitle("Home")
-        .refreshable { await load(force: true) }
+        .refreshable {
+            model.refreshLibrary(clearImages: true)
+            await load(force: true)
+        }
         .task(id: "\(model.libraryVersion):\(model.offline):\(model.sourceFilterKey)") {
             await load(force: false)
         }

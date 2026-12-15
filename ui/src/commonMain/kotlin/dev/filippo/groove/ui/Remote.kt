@@ -505,7 +505,7 @@ fun MissingReleases(artistName: String, owned: List<Album>) {
     val app = LocalApp.current
     val client = LocalClient.current
     val ss = app.soulSync
-    if (ss == null || !app.discoverEnabled) return
+    if (ss == null || !app.discoverShown) return
     LaunchedEffect(ss) { app.followSoulSync() }
     val missing = (load(ss, artistName, app.libraryVersion) {
         val artist = ss.findArtist(artistName) ?: return@load emptyList()
@@ -525,7 +525,7 @@ fun MissingTracks(album: AlbumDetail) {
     val app = LocalApp.current
     val ss = app.soulSync
     val artist = album.artist
-    if (ss == null || !app.discoverEnabled || artist == null) return
+    if (ss == null || !app.discoverShown || artist == null) return
     LaunchedEffect(ss) { app.followSoulSync() }
     val remote = (load(ss, album.id) {
         ss.findAlbum(artist, album.name)?.let { ss.album(it) }

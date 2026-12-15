@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.filippo.groove.search.RecentKind
 import dev.filippo.groove.search.RecentSearch
+import dev.filippo.groove.search.SearchRanking
+import dev.filippo.groove.search.SearchSuggestion
 import dev.filippo.groove.subsonic.SearchResult
 import kotlinx.coroutines.delay
 
@@ -106,35 +108,40 @@ internal fun searchEntries(app: AppState, active: Boolean): List<SearchEntry> {
             item.coverArt, serverId = app.core.serverIdOf(item.id), round = item.kind == RecentKind.ARTIST, recent = item,
         ) { app.closeSearch(); openRecent(app, item) }
     }
-    val entries = mutableListOf<SearchEntry>()
-    result?.let { r ->
-        r.artist.take(2).forEach { a ->
-            entries += SearchEntry("artist-${a.id}", a.name, "Artist", a.coverArt, serverId = app.core.serverIdOf(a.id), round = true) {
-                history.addArtist(a); app.closeSearch(); app.navigate(Screen.Artist(a.id))
-            }
-        }
-        r.song.take(3).forEach { s ->
-            entries += SearchEntry("song-${s.id}", s.title, listOfNotNull("Song", s.artist).joinToString(" · "), s.coverArt, serverId = app.core.serverIdOf(s.id)) {
-                history.addSong(s); app.closeSearch(); app.activateSingleSong(s)
-            }
-        }
-        r.album.take(3).forEach { a ->
-            entries += SearchEntry("album-${a.id}", a.name, listOfNotNull("Album", a.artist).joinToString(" · "), a.coverArt, serverId = app.core.serverIdOf(a.id)) {
-                history.addAlbum(a); app.closeSearch(); app.navigate(Screen.Album(a.id))
-            }
-        }
-    }
     val playlists = when {
         app.offline -> app.core.downloads.playlists().filter { it.name.contains(query, ignoreCase = true) }
         unified -> app.core.librarySearchPlaylists(query, sourceFilter, limit = 10)
         else -> (loaded as? Load.Ok)?.value.orEmpty().filter { it.name.contains(query, ignoreCase = true) }
     }
-    playlists.take(2).forEach { p ->
-        entries += SearchEntry("playlist-${p.id}", p.name, "Playlist", p.coverArt, serverId = app.core.serverIdOf(p.id)) {
-            history.addPlaylist(p); app.closeSearch(); app.navigate(Screen.Playlist(p.id))
+    val ranked = SearchRanking.suggestions(query, result ?: SearchResult(), playlists, limit = 8)
+    val entries = ranked.map { hit ->
+        when (hit) {
+            is SearchSuggestion.ArtistHit -> {
+                val a = hit.artist
+                SearchEntry("artist-${a.id}", a.name, "Artist", a.coverArt, serverId = app.core.serverIdOf(a.id), round = true) {
+                    history.addArtist(a); app.closeSearch(); app.navigate(Screen.Artist(a.id))
+                }
+            }
+            is SearchSuggestion.AlbumHit -> {
+                val a = hit.album
+                SearchEntry("album-${a.id}", a.name, listOfNotNull("Album", a.artist).joinToString(" · "), a.coverArt, serverId = app.core.serverIdOf(a.id)) {
+                    history.addAlbum(a); app.closeSearch(); app.navigate(Screen.Album(a.id))
+                }
+            }
+            is SearchSuggestion.SongHit -> {
+                val s = hit.song
+                SearchEntry("song-${s.id}", s.title, listOfNotNull("Song", s.artist).joinToString(" · "), s.coverArt, serverId = app.core.serverIdOf(s.id)) {
+                    history.addSong(s); app.closeSearch(); app.activateSingleSong(s)
+                }
+            }
+            is SearchSuggestion.PlaylistHit -> {
+                val p = hit.playlist
+                SearchEntry("playlist-${p.id}", p.name, "Playlist", p.coverArt, serverId = app.core.serverIdOf(p.id)) {
+                    history.addPlaylist(p); app.closeSearch(); app.navigate(Screen.Playlist(p.id))
+                }
+            }
         }
-    }
-    entries += SearchEntry("all", "Show all results for “$query”", "", showAll = true) { showAllResults(app) }
+    } + SearchEntry("all", "Show all results for “$query”", "", showAll = true) { showAllResults(app) }
     return entries
 }
 

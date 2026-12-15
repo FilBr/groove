@@ -35,39 +35,43 @@ struct IOSSearchView: View {
                 ContentUnavailableView.search(text: trimmed)
                     .listRowBackground(Color.clear)
             } else {
-                if !songs.isEmpty {
-                    Section("Songs") {
-                        ForEach(Array(songs.prefix(15).enumerated()), id: \.element.id) { idx, song in
-                            IOSSongRow(song: song, context: songs, index: idx, showArt: true)
+                let order = SearchRanking.shared.sectionOrder(
+                    query: trimmed,
+                    result: SearchResult(artist: artists, album: albums, song: songs)
+                )
+                ForEach(order, id: \.self) { kind in
+                    if kind == .songs, !songs.isEmpty {
+                        Section("Songs") {
+                            ForEach(Array(songs.prefix(15).enumerated()), id: \.element.id) { idx, song in
+                                IOSSongRow(song: song, context: songs, index: idx, showArt: true)
+                                    .listRowBackground(Color.clear)
+                            }
+                        }
+                    } else if kind == .albums, !albums.isEmpty {
+                        Section("Albums") {
+                            ForEach(albums.prefix(12), id: \.id) { album in
+                                NavigationLink(value: IOSRoute.album(album.id)) {
+                                    AlbumListCard(album: album)
+                                }
                                 .listRowBackground(Color.clear)
-                        }
-                    }
-                }
-                if !albums.isEmpty {
-                    Section("Albums") {
-                        ForEach(albums.prefix(12), id: \.id) { album in
-                            NavigationLink(value: IOSRoute.album(album.id)) {
-                                AlbumListCard(album: album)
+                                .simultaneousGesture(TapGesture().onEnded {
+                                    model.core.searchHistory.addAlbum(album: album)
+                                    historyVersion += 1
+                                })
                             }
-                            .listRowBackground(Color.clear)
-                            .simultaneousGesture(TapGesture().onEnded {
-                                model.core.searchHistory.addAlbum(album: album)
-                                historyVersion += 1
-                            })
                         }
-                    }
-                }
-                if !artists.isEmpty {
-                    Section("Artists") {
-                        ForEach(artists.prefix(10), id: \.id) { artist in
-                            NavigationLink(value: IOSRoute.artist(artist.id)) {
-                                ArtistRowCard(artist: artist)
+                    } else if kind == .artists, !artists.isEmpty {
+                        Section("Artists") {
+                            ForEach(artists.prefix(10), id: \.id) { artist in
+                                NavigationLink(value: IOSRoute.artist(artist.id)) {
+                                    ArtistRowCard(artist: artist)
+                                }
+                                .listRowBackground(Color.clear)
+                                .simultaneousGesture(TapGesture().onEnded {
+                                    model.core.searchHistory.addArtist(artist: artist)
+                                    historyVersion += 1
+                                })
                             }
-                            .listRowBackground(Color.clear)
-                            .simultaneousGesture(TapGesture().onEnded {
-                                model.core.searchHistory.addArtist(artist: artist)
-                                historyVersion += 1
-                            })
                         }
                     }
                 }
@@ -156,7 +160,7 @@ struct IOSSearchView: View {
         defer { searching = false }
 
         if model.showDownloaded {
-            let local = model.core.downloads.search(query: q)
+            let local = SearchRanking.shared.rank(query: q, result: model.core.downloads.search(query: q))
             songs = local.song
             albums = local.album
             artists = local.artist
@@ -166,19 +170,26 @@ struct IOSSearchView: View {
 
         if model.useUnifiedLibrary {
             let res = model.core.library.search(query: q, filter: model.sourceFilter, limit: 30)
-            songs = res.songs
-            albums = res.albums
-            artists = res.artists.map {
-                Artist(id: $0.sourceIds.first?.encode() ?? $0.key, name: $0.name, albumCount: $0.albumCount, coverArt: $0.coverArt, musicBrainzId: $0.musicBrainzId)
-            }
+            let mapped = SearchResult(
+                artist: res.artists.map {
+                    Artist(id: $0.sourceIds.first?.encode() ?? $0.key, name: $0.name, albumCount: $0.albumCount, coverArt: $0.coverArt, musicBrainzId: $0.musicBrainzId)
+                },
+                album: res.albums,
+                song: res.songs
+            )
+            let ranked = SearchRanking.shared.rank(query: q, result: mapped)
+            songs = ranked.song
+            albums = ranked.album
+            artists = ranked.artist
             playlists = res.playlists
             return
         }
 
         if let remote = try? await client.search(query: q) {
-            songs = remote.song
-            albums = remote.album
-            artists = remote.artist
+            let ranked = SearchRanking.shared.rank(query: q, result: remote)
+            songs = ranked.song
+            albums = ranked.album
+            artists = ranked.artist
             playlists = model.playlists.filter { $0.name.localizedCaseInsensitiveContains(q) }
         }
     }

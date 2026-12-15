@@ -477,7 +477,7 @@ struct MissingReleases: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(width: 0, height: 0)
-            if model.discoverEnabled, let albums, let songs {
+            if model.discoverShown, let albums, let songs {
                 let missing = albums.filter { !Names.shared.owns(album: $0, albums: owned, songs: songs) }
                 if !missing.isEmpty {
                     RemoteDiscography(title: "Not in your library", note: "From \(model.discoverName)", albums: missing)
@@ -486,7 +486,7 @@ struct MissingReleases: View {
             }
         }
         .task(id: "\(artistName)|\(model.soulSync?.baseUrl ?? "")|\(model.showMissing)") {
-            guard model.discoverEnabled, let soulSync = model.soulSync else { return }
+            guard model.discoverShown, let soulSync = model.soulSync else { return }
             guard let artist = try? await soulSync.findArtist(name: artistName),
                   let found = try? await soulSync.discography(artistId: artist.id, artistName: artist.name) else { return }
             withAnimation(.easeOut(duration: 0.25)) { albums = found }
@@ -504,7 +504,7 @@ struct MissingTracks: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(width: 0, height: 0)
-            if model.discoverEnabled, let remote {
+            if model.discoverShown, let remote {
                 let missing = Names.shared.missing(detail: remote, songs: album.song)
                 if !missing.isEmpty {
                     VStack(alignment: .leading, spacing: 16) {
@@ -530,7 +530,7 @@ struct MissingTracks: View {
             }
         }
         .task(id: "\(album.id)|\(model.soulSync?.baseUrl ?? "")|\(model.showMissing)") {
-            guard model.discoverEnabled, let soulSync = model.soulSync, let artist = album.artist else { return }
+            guard model.discoverShown, let soulSync = model.soulSync, let artist = album.artist else { return }
             guard let match = try? await soulSync.findAlbum(artist: artist, title: album.name),
                   let detail = try? await soulSync.album(album: match) else { return }
             withAnimation(.easeOut(duration: 0.25)) { remote = detail }
@@ -552,7 +552,7 @@ struct RemoteSearchResults: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(width: 0, height: 0)
-            if model.discoverEnabled, let result {
+            if model.discoverShown, let result {
                 let artists = result.artists.filter { a in !library.artist.contains { Names.shared.sameArtist(a: $0.name, b: a.name) } }
                 let albums = result.albums.filter { !Names.shared.owns(album: $0, albums: library.album, songs: []) }
                 let tracks = result.tracks.filter { t in
@@ -584,7 +584,7 @@ struct RemoteSearchResults: View {
         }
         .task(id: query) {
             result = nil
-            guard model.discoverEnabled, let soulSync = model.soulSync else { return }
+            guard model.discoverShown, let soulSync = model.soulSync else { return }
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled, let found = try? await soulSync.search(query: query), !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.25)) { result = found }

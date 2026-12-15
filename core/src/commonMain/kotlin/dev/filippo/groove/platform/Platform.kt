@@ -34,6 +34,7 @@ object SecretKeys {
 interface ResponseCache {
     fun read(key: String): String?
     fun write(key: String, body: String)
+    fun clear() {}
 }
 
 private val md5Shifts = intArrayOf(

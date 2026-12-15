@@ -56,6 +56,7 @@ class GrooveApplication : Application() {
         app = AppState(core, "${pkg.versionName} ($build)")
         val waveforms = Waveforms(this, core)
         app.waveform = { waveforms.get(it) }
+        app.onClearImageCache = { CoverContentProvider.clearCache(this) }
         watchNetwork(core)
         keepAwakeWhileCasting(core)
         // Wi-Fi drops broadcasts without it, so other Groove devices at home couldn't find this one.

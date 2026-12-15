@@ -407,7 +407,15 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
         }
     }
 
-    fun refresh() { libraryVersion++ }
+    /** Optional platform callback to wipe disk cover caches (e.g. Android car-covers) on manual refresh. */
+    var onClearImageCache: (() -> Unit)? = null
+
+    fun refresh() {
+        core.clearMetadataCache()
+        clearPaletteCache()
+        onClearImageCache?.invoke()
+        libraryVersion++
+    }
 
     // Local edits shown until the next reload brings the server's values.
     private val ratings = mutableStateMapOf<String, Int>()

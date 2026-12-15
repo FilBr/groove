@@ -260,6 +260,7 @@ public final class AppModel {
         }
         wifi?.onAuthorizationChange = { [weak self] in self?.readWifi() }
         pathMonitor.start(queue: .main)
+        soulSyncUnavailable = (core.soulSyncUnavailable.value as? KotlinBoolean)?.boolValue ?? false
 
         watches = [
             watch(core.client) { [unowned self] (c: SubsonicClient?) in
@@ -524,7 +525,7 @@ public final class AppModel {
 
     public func saveHomeWifi(_ names: [String]) {
         core.saveHomeWifi(names: names)
-        wifiProvider?.requestAccess()
+        if !names.isEmpty { wifiProvider?.requestAccess() }
         readWifi()
     }
 
@@ -685,6 +686,7 @@ public final class AppModel {
 
     public func refreshLibrary(clearImages: Bool = false) {
         if clearImages {
+            core.clearMetadataCache()
             Task {
                 await ImageLoader.shared.clearCache()
                 imageRevision += 1

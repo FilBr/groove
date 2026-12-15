@@ -67,10 +67,15 @@ import org.jetbrains.compose.resources.painterResource
 fun DiscoverScreen() {
     val app = LocalApp.current
     val ss = app.soulSync
-    if (ss == null || !app.discoverEnabled) {
+    if (ss == null || !app.discoverShown) {
+        val backendName = ss?.backend?.displayName ?: "Discovery"
         EmptyState(
             "Discover isn't available",
-            if (app.offline) "Recommendations come back when you're online." else "Add an Aurral or SoulSync instance in Settings to get recommendations.",
+            when {
+                app.offline -> "Recommendations come back when you're online."
+                app.soulSyncUnavailable -> "$backendName isn't reachable right now. It will come back automatically when reachable."
+                else -> "Add an Aurral or SoulSync instance in Settings to get recommendations."
+            },
             Modifier.fillMaxSize(),
         )
         return

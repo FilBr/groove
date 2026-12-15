@@ -233,11 +233,11 @@ struct HomeView: View {
                             }
                             .padding(.horizontal, Metrics.pagePadding)
                         case .made:
-                            if model.discoverEnabled, let page = resolvedDiscover, !page.made.isEmpty {
+                            if model.discoverShown, let page = resolvedDiscover, !page.made.isEmpty {
                                 MixShelf(title: "Made for you", mixes: page.made, route: .discover, section: .made)
                             }
                         case .releases:
-                            if model.discoverEnabled, let page = resolvedDiscover, !page.releases.isEmpty {
+                            if model.discoverShown, let page = resolvedDiscover, !page.releases.isEmpty {
                                 RemoteAlbumShelf(title: "New releases", albums: page.releases, route: .discover, section: .releases)
                             }
                         case .newest, .recent, .frequent, .random:
@@ -255,8 +255,8 @@ struct HomeView: View {
                 withAnimation(.easeOut(duration: 0.25)) { featured = fresh }
             }
         }
-        .task(id: "\(model.soulSync?.baseUrl ?? "")|\(model.discoverEnabled)|\(model.libraryVersion)") {
-            guard model.discoverEnabled, let soulSync = model.soulSync,
+        .task(id: "\(model.soulSync?.baseUrl ?? "")|\(model.discoverShown)|\(model.libraryVersion)") {
+            guard model.discoverShown, let soulSync = model.soulSync,
                   let found = try? await soulSync.discovery.page(refresh: false) else { return }
             withAnimation(.easeOut(duration: 0.25)) { discoverPage = found }
         }

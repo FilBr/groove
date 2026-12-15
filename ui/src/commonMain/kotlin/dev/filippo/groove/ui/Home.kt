@@ -55,10 +55,18 @@ fun HomeScreen() {
     val app = LocalApp.current
     val client = LocalClient.current
     val scope = rememberCoroutineScope()
-    val featured by load(client, app.libraryVersion, cached = { client.cachedAlbumList("newest", 1)?.firstOrNull() }) {
-        client.albumList("newest", 1).firstOrNull()
+    val servers by app.core.servers.collectAsState()
+    val sourceFilter by app.core.sourceFilter.collectAsState()
+    val libRev by app.core.library.revision.collectAsState()
+    val unified = remember(servers, sourceFilter, libRev) { app.core.useUnifiedLibrary() }
+    val featured by load(
+        client, unified, sourceFilter, libRev, app.libraryVersion,
+        cached = { if (unified) app.core.libraryAlbums("newest", sourceFilter, limit = 1, offset = 0).firstOrNull() else client.cachedAlbumList("newest", 1)?.firstOrNull() },
+    ) {
+        if (unified) app.core.libraryAlbums("newest", sourceFilter, limit = 1, offset = 0).firstOrNull()
+        else client.albumList("newest", 1).firstOrNull()
     }
-    val ss = app.soulSync.takeIf { app.discoverEnabled }
+    val ss = app.soulSync.takeIf { app.discoverShown }
     val discoverPage = if (ss != null) {
         (load(ss, app.libraryVersion, cached = { ss.discovery.cachedPage }) { ss.discovery.page(false) }.value as? Load.Ok)?.value
     } else null
@@ -257,7 +265,17 @@ private fun FeaturedSkeleton() {
 private fun AlbumShelf(section: HomeSection, type: String, title: String) {
     val app = LocalApp.current
     val client = LocalClient.current
-    val albums by load(client, type, app.libraryVersion, cached = { client.cachedAlbumList(type, 24) }) { client.albumList(type, 24) }
+    val servers by app.core.servers.collectAsState()
+    val sourceFilter by app.core.sourceFilter.collectAsState()
+    val libRev by app.core.library.revision.collectAsState()
+    val unified = remember(servers, sourceFilter, libRev) { app.core.useUnifiedLibrary() }
+    val albums by load(
+        client, type, unified, sourceFilter, libRev, app.libraryVersion,
+        cached = { if (unified) app.core.libraryAlbums(type, sourceFilter, limit = 24, offset = 0) else client.cachedAlbumList(type, 24) },
+    ) {
+        if (unified) app.core.libraryAlbums(type, sourceFilter, limit = 24, offset = 0)
+        else client.albumList(type, 24)
+    }
     val list = (albums as? Load.Ok)?.value
     if (list != null && list.isEmpty()) return
     val style = app.prefs.shelfStyle(section)

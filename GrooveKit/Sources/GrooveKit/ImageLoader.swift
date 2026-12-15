@@ -50,8 +50,13 @@ public actor ImageLoader {
             var request = URLRequest(url: url)
             headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
             if let (fetched, response) = try? await session.data(for: request), (response as? HTTPURLResponse)?.statusCode ?? 200 < 300 {
-                data = fetched
-                if let file, Self.decode(fetched, maxPixelSize: maxPixelSize) != nil { try? fetched.write(to: file, options: .atomic) }
+                if Self.decode(fetched, maxPixelSize: maxPixelSize) != nil {
+                    data = fetched
+                    if let file { try? fetched.write(to: file, options: .atomic) }
+                } else {
+                    // Subsonic returns HTTP 200 JSON for missing artwork; evict so URLCache doesn't pin the error.
+                    session.configuration.urlCache?.removeCachedResponse(for: request)
+                }
             }
         }
         guard let data, let image = Self.decode(data, maxPixelSize: maxPixelSize) else { return nil }

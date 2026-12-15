@@ -68,6 +68,7 @@ import dev.filippo.groove.subsonic.Album
 import dev.filippo.groove.subsonic.AlbumDetail
 import dev.filippo.groove.subsonic.Artist
 import dev.filippo.groove.subsonic.ArtistDetail
+import dev.filippo.groove.subsonic.ArtistInfo
 import dev.filippo.groove.subsonic.ArtistRef
 import dev.filippo.groove.subsonic.Credentials
 import dev.filippo.groove.subsonic.Lyrics
@@ -553,13 +554,30 @@ class GrooveCore internal constructor(
             combine(servers, offline, _metered) { list, off, metered ->
                 val enabled = list.filter { it.enabled }
                 val needsIndex = enabled.size > 1 || (enabled.size == 1 && (enabled[0].id != ServerManager.PRIMARY_SERVER_ID || enabled[0].type != ProviderType.OPENSUBSONIC))
-                needsIndex && !off && metered != true
+                Triple(needsIndex, off, metered)
             }
                 .distinctUntilChanged()
-                .collect { ready ->
-                    if (ready) launch { runCatching { syncLibraries() } }
+                .collect { (needsIndex, off, metered) ->
+                    if (!needsIndex && !demoMode && library.hasSyncedData()) {
+                        // Drop stale pre-0.3.0 primary SQLite rows so single-Navidrome never serves purged album IDs.
+                        libraryDb.deleteServerLibrary(ServerManager.PRIMARY_SERVER_ID)
+                    } else if (needsIndex && !off && metered != true) {
+                        launch { runCatching { syncLibraries() } }
+                    }
                 }
         }
+    }
+
+    /** Clears cached API metadata and refreshes the SQLite index (or purges stale primary rows on single-Navidrome). */
+    fun clearMetadataCache() {
+        cache?.clear()
+        if (demoMode) return
+        if (useUnifiedLibrary()) {
+            scope.launch { runCatching { syncLibraries() } }
+        } else if (library.hasSyncedData()) {
+            libraryDb.deleteServerLibrary(ServerManager.PRIMARY_SERVER_ID)
+        }
+        recheckDiscover()
     }
 
     /** Whether Library and Search should read from the unified SQLite index instead of live single-server calls. */
@@ -778,7 +796,11 @@ class GrooveCore internal constructor(
     fun librarySearchPlaylists(query: String, filter: SourceFilter = sourceFilter.value, limit: Int = 50): List<Playlist> =
         library.search(query, filter, limit).playlists
 
+    private fun isUnifiedOrCanonicalId(id: String): Boolean =
+        CanonicalId.parse(id) != null || id.startsWith("mbid:") || id.startsWith("name:") || id.startsWith("id:")
+
     fun cachedUnifiedArtist(idOrKey: String): ArtistDetail? {
+        if (!useUnifiedLibrary() && !isUnifiedOrCanonicalId(idOrKey)) return null
         val detail = library.unifiedArtistDetail(idOrKey, sourceFilter.value) ?: return null
         val u = detail.artist
         return ArtistDetail(
@@ -788,6 +810,58 @@ class GrooveCore internal constructor(
             albumCount = detail.albums.size,
             album = detail.albums,
         )
+    }
+
+    @Throws(Exception::class)
+    suspend fun loadArtistInfo(idOrKey: String): ArtistInfo? {
+        if (demoMode) {
+            val name = library.unifiedArtistDetail(idOrKey, SourceFilter.ALL)?.artist?.name ?: return null
+            return DemoFixtures.artistInfo(name)
+        }
+        val unified = if (useUnifiedLibrary() || isUnifiedOrCanonicalId(idOrKey)) {
+            library.unifiedArtistDetail(idOrKey, sourceFilter.value)
+        } else null
+        if (unified != null) {
+            var fallback: ArtistInfo? = null
+            for (cid in unified.artist.sourceIds) {
+                val provider = serverManager.provider(cid.serverId) ?: continue
+                val info = runCatching { provider.artistInfo(cid.remoteId) }.getOrNull() ?: continue
+                val canonical = info.copy(
+                    similarArtist = info.similarArtist.map { sim ->
+                        sim.copy(
+                            id = CanonicalId(cid.serverId, sim.id).encode(),
+                            coverArt = sim.coverArt?.let { CanonicalId(cid.serverId, it).encode() },
+                        )
+                    },
+                )
+                if (!canonical.biography.isNullOrBlank()) return canonical
+                if (fallback == null && canonical.similarArtist.isNotEmpty()) fallback = canonical
+            }
+            return fallback
+        }
+        val parsed = CanonicalId.parse(idOrKey)
+        if (parsed != null) {
+            val provider = serverManager.provider(parsed.serverId) ?: return null
+            return runCatching { provider.artistInfo(parsed.remoteId) }.getOrNull()
+        }
+        return client.value?.let { runCatching { it.artistInfo(idOrKey) }.getOrNull() }
+    }
+
+    @Throws(Exception::class)
+    suspend fun loadArtistTopSongs(artist: ArtistDetail, count: Int = 10): List<Song> {
+        if (demoMode) return DemoFixtures.topSongs(artist.name).take(count)
+        val liveTop = client.value?.let { runCatching { it.topSongs(artist.name, count) }.getOrNull() }.orEmpty()
+        if (liveTop.isNotEmpty() && !useUnifiedLibrary()) return liveTop.take(count)
+        val fromLibrary = artist.album.flatMap { album ->
+            library.albumDetail(album.id)?.song.orEmpty()
+        }
+        if (fromLibrary.isNotEmpty()) {
+            return fromLibrary
+                .sortedWith(compareByDescending<Song> { it.playCount ?: 0 }.thenBy { it.track ?: Int.MAX_VALUE })
+                .distinctBy { it.id }
+                .take(count)
+        }
+        return liveTop.take(count)
     }
 
     @Throws(Exception::class)
@@ -1254,10 +1328,15 @@ class GrooveCore internal constructor(
 
     private var discoverCheck: Job? = null
 
-    private val _soulSyncUnavailable = MutableStateFlow(false)
-    /** The active discovery backend can't be reached and nothing from it is saved, so Discover has nothing to show. */
+    private val _soulSyncUnavailable = MutableStateFlow(store.read("discoverUnavailable") == "1")
+    /** The active discovery backend can't be reached, so Discover shelves and tabs stay hidden until it recovers. */
     val soulSyncUnavailable: StateFlow<Boolean> = _soulSyncUnavailable.asStateFlow()
     private var soulSyncProbe: Job? = null
+
+    private fun setDiscoverUnavailable(unavailable: Boolean) {
+        _soulSyncUnavailable.value = unavailable
+        store.write("discoverUnavailable", if (unavailable) "1" else null)
+    }
 
     val soulSyncSettings: SoulSyncSettings
         get() = SoulSyncSettings(store.read("soulsyncUrl").orEmpty(), store.read("soulsyncKey").orEmpty(), store.read("soulsyncLocalUrl").orEmpty())
@@ -1345,7 +1424,7 @@ class GrooveCore internal constructor(
             _aurralUsingLocal.value = auReachable
             if (changed) {
                 _soulSync.value = loadAcquireClient()
-            } else if (_soulSyncUnavailable.value) {
+            } else {
                 _soulSync.value?.let { probeDiscover(it) }
             }
         }
@@ -1530,24 +1609,34 @@ class GrooveCore internal constructor(
             probeDiscover(client)
         } else {
             soulSyncProbe?.cancel()
-            _soulSyncUnavailable.value = false
+            setDiscoverUnavailable(false)
         }
         return client
     }
 
-    /** Loads the saved Discover page, or tries the active backend until it answers when nothing is saved. */
+    /** Verifies live reachability of the active discovery backend (even if a cached page exists) and retries while down. */
     private fun probeDiscover(client: AcquireClient) {
+        if (demoMode) return
         soulSyncProbe?.cancel()
         soulSyncProbe = scope.launch {
             client.discovery.loadSaved()
-            while (client.discovery.cachedPage == null) {
-                val ok = runCatching { client.discovery.page(false) }.isSuccess
-                _soulSyncUnavailable.value = !ok
-                if (ok) return@launch
-                delay(120_000)
+            while (true) {
+                val ok = runCatching { withTimeout(8_000) { client.check() } }.isSuccess
+                setDiscoverUnavailable(!ok)
+                if (ok) {
+                    runCatching { client.discovery.page(false) }
+                    return@launch
+                }
+                delay(60_000)
             }
-            _soulSyncUnavailable.value = false
         }
+    }
+
+    /** Marks the active discovery service unreachable after a failed live call and schedules background recovery probes. */
+    fun reportDiscoverUnavailable() {
+        val active = _soulSync.value ?: return
+        setDiscoverUnavailable(true)
+        probeDiscover(active)
     }
 
     private val _hub = MutableStateFlow(loadHub())

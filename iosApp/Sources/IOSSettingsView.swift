@@ -722,6 +722,13 @@ private struct IOSNetworkSettings: View {
             Section {
                 if let currentWifi = model.wifiName, !currentWifi.isEmpty {
                     LabeledContent("Current Wi-Fi", value: currentWifi)
+                } else {
+                    Button {
+                        model.wifiProvider?.requestAccess()
+                        model.readWifi()
+                    } label: {
+                        Label("Allow Wi-Fi Name Access", systemImage: "location")
+                    }
                 }
                 TextField("Home Wi-Fi names (comma-separated)", text: $wifiInput)
                     .textInputAutocapitalization(.never)
