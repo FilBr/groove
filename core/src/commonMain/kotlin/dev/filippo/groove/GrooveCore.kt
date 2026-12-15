@@ -1973,13 +1973,13 @@ class GrooveCore internal constructor(
             startIndex = songs.indexOf(all[start])
         }
         if (songs.isEmpty()) return
-        // Like Spotify: with shuffle on, the chosen song plays first and the rest follow in random order.
-        if (!shuffle && !nowPlaying.value.shuffle) {
+        if (!shuffle) {
+            if (nowPlaying.value.shuffle) setShuffle(false)
             control(RemoteCommand("load", startIndex.toLong(), songs)) { player.load(songs, startIndex) }
             return
         }
-        val pool = if (shuffle) songs.withoutVariants(skippedVariants) else songs
-        val first = if (shuffle) pool.indices.random() else startIndex.coerceIn(songs.indices)
+        val pool = songs.withoutVariants(skippedVariants)
+        val first = pool.indices.random()
         val list = listOf(pool[first]) + pool.filterIndexed { i, _ -> i != first }.withoutVariants(skippedVariants).shuffled()
         control(RemoteCommand("load", 0, list)) { player.load(list, 0, original = songs) }
     }

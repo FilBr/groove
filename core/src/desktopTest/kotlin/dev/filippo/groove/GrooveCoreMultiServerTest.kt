@@ -514,4 +514,27 @@ class GrooveCoreMultiServerTest {
             http.close()
         }
     }
+
+    @Test
+    fun playInOrderTurnsOffPriorShuffleAndPreservesTrackOrder() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val engine = RecordingEngine()
+        val core = GrooveCore(MemoryStore(), engine, "macos", "Mac", scope, null, LibraryDatabase.IN_MEMORY_PATH)
+        val tracks = (1..8).map { i ->
+            Song(id = "s-$i", title = "Track $i", artist = "Artist", album = "Mix", duration = 200)
+        }
+        try {
+            core.addServer(srv1.copy(id = ServerManager.PRIMARY_SERVER_ID), ServerAuth.SubsonicToken("tok1", "salt1"))
+            core.playSongs(tracks, startIndex = 0, shuffle = true)
+            assertTrue(core.nowPlaying.value.shuffle)
+
+            // Hitting Play (shuffle = false) on a playlist must turn shuffle off and play in exact order.
+            core.playSongs(tracks, startIndex = 0, shuffle = false)
+            assertFalse(core.nowPlaying.value.shuffle)
+            assertEquals(tracks.map { it.id }, core.nowPlaying.value.queue.map { it.id })
+            assertEquals(0, core.nowPlaying.value.index)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
