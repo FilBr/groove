@@ -958,6 +958,31 @@ private fun AboutGroup() {
     LaunchedEffect(creds) { serverVersion = core.serverVersion() }
     SettingsGroup("About Groove", "Run setup again walks through home Wi-Fi, speakers, optional services and devices. Nothing is removed.") {
         ValueRow("Version", app.version)
+        if (app.updatesEnabled) {
+            RowDivider()
+            when (val u = app.updateState) {
+                is dev.filippo.groove.update.UpdateState.Checking ->
+                    ValueRow("Updates", "Checking…")
+                is dev.filippo.groove.update.UpdateState.UpToDate ->
+                    ActionRow("Check for updates", value = "Up to date", icon = Icons.Default.Refresh) { app.checkForUpdates(manual = true) }
+                is dev.filippo.groove.update.UpdateState.Available -> {
+                    val canDownload = u.update.canDownloadInApp && app.updateDownloadDir != null && app.onInstallUpdate != null
+                    ActionRow("Update to v${u.update.version}", value = if (canDownload) "Download" else "Open release", icon = Icons.Default.Refresh) {
+                        if (canDownload) app.downloadUpdate(u.update) else runCatching { uri.openUri(u.update.htmlUrl) }
+                    }
+                }
+                is dev.filippo.groove.update.UpdateState.Downloading -> {
+                    val pct = if (u.progress >= 0f) "${(u.progress * 100).toInt()}%" else "Downloading…"
+                    ActionRow("Downloading v${u.update.version}", value = pct, icon = Icons.Default.Close) { app.cancelUpdateDownload() }
+                }
+                is dev.filippo.groove.update.UpdateState.Ready ->
+                    ActionRow("Install v${u.update.version}", value = "Ready", icon = Icons.Default.Refresh) { app.installUpdate(u.filePath) }
+                is dev.filippo.groove.update.UpdateState.Failed ->
+                    ActionRow("Check for updates", value = u.message, icon = Icons.Default.Refresh) { app.checkForUpdates(manual = true) }
+                else ->
+                    ActionRow("Check for updates", icon = Icons.Default.Refresh) { app.checkForUpdates(manual = true) }
+            }
+        }
         creds?.let {
             RowDivider()
             ValueRow("Navidrome server", listOfNotNull(host(it.serverUrl), serverVersion).joinToString(" · "))

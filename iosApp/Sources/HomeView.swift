@@ -21,6 +21,7 @@ struct IOSHomeView: View {
                 if model.offline {
                     OfflineBanner()
                 }
+                IOSUpdateBanner()
                 if let elsewhere = model.elsewhere {
                     ElsewhereBanner(elsewhere: elsewhere)
                 }
@@ -562,6 +563,43 @@ struct IOSShelfAllView: View {
             } else {
                 albums = (try? await client.albumList(type: type, size: 60, offset: 0)) ?? []
             }
+        }
+    }
+}
+
+private struct IOSUpdateBanner: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let avail = model.updateState as? UpdateState.Available, !avail.dismissed,
+           let url = URL(string: avail.update.htmlUrl) {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(model.palette.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Groove \(avail.update.version) is available")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Download the latest release on GitHub.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Link("Download", destination: url)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(model.palette.accentColor, in: Capsule())
+                    .foregroundStyle(.black)
+                Button { model.dismissUpdate(avail.update.version) } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(14)
+            .glassCard(radius: 18)
         }
     }
 }

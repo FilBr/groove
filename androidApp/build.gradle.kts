@@ -20,6 +20,11 @@ android {
         versionCode = 9
         versionName = "0.3.1"
         buildConfigField("boolean", "CAR_LYRICS_ENABLED", (!playStoreBuild).toString())
+        buildConfigField("boolean", "IN_APP_UPDATES_ENABLED", (!playStoreBuild).toString())
+    }
+
+    if (playStoreBuild) {
+        sourceSets.getByName("release").manifest.srcFile("src/playstore/AndroidManifest.xml")
     }
 
     buildTypes {

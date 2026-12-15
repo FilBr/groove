@@ -23,6 +23,7 @@ struct GrooveApp: App {
                 .preferredColorScheme(.dark)
                 .onAppear {
                     model.installMacLifecycle()
+                    model.onInstallUpdate = { [model] path in AppUpdateInstaller.install(dmgPath: path, model: model) }
                     installSpaceKey()
                     delegate.saveSession = { [model] in try? await model.core.saveSession() }
                     DispatchQueue.main.async { WindowButtons.inset() }

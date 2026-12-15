@@ -156,6 +156,7 @@ private struct IOSAccountSettings: View {
 
             Section("About Groove") {
                 LabeledContent("Version", value: "\(version) (\(build))")
+                IOSUpdateSettingsRow()
                 if let c = model.client?.credentials {
                     let host = serverHost(c.serverUrl)
                     LabeledContent("Navidrome server", value: serverVersion.map { "\(host) · \($0)" } ?? host)
@@ -1023,6 +1024,40 @@ private struct IOSDevicesSettings: View {
         }
         .onAppear {
             deviceName = model.hub.deviceName
+        }
+    }
+}
+
+private struct IOSUpdateSettingsRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        switch model.updateState {
+        case is UpdateState.Checking:
+            LabeledContent("Updates") {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Checking…").foregroundStyle(.secondary)
+                }
+            }
+        case is UpdateState.UpToDate:
+            Button { model.checkForUpdates(manual: true) } label: {
+                LabeledContent("Check for updates", value: "Up to date")
+            }
+        case let avail as UpdateState.Available:
+            if let url = URL(string: avail.update.htmlUrl) {
+                Link(destination: url) {
+                    LabeledContent("Update available", value: "v\(avail.update.version)")
+                }
+            }
+        case let failed as UpdateState.Failed:
+            Button { model.checkForUpdates(manual: true) } label: {
+                LabeledContent("Check for updates", value: failed.message)
+            }
+        default:
+            Button("Check for updates") {
+                model.checkForUpdates(manual: true)
+            }
         }
     }
 }

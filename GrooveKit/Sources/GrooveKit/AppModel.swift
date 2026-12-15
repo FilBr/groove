@@ -48,6 +48,39 @@ public final class AppModel {
     public private(set) var soulSyncUsingLocal = false
     public private(set) var aurralUsingLocal = false
     public private(set) var soulSyncUnavailable = false
+    public private(set) var updateState: UpdateState = UpdateState.Idle.shared
+    @ObservationIgnored public var onInstallUpdate: ((String) -> Void)?
+
+    public var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+    }
+
+    public static var updatesFolder: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let dir = base.appending(path: Bundle.main.bundleIdentifier ?? "dev.filippo.groove").appending(path: "updates")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    public func checkForUpdates(manual: Bool = true) {
+        core.updater.check(currentVersion: appVersion, preferAppImage: false, manual: manual)
+    }
+
+    public func downloadUpdate(_ release: UpdateRelease) {
+        core.updater.download(release: release, destDir: Self.updatesFolder.path)
+    }
+
+    public func installUpdate(filePath: String) {
+        onInstallUpdate?(filePath)
+    }
+
+    public func dismissUpdate(_ version: String) {
+        core.updater.dismiss(version: version)
+    }
+
+    public func cancelUpdateDownload() {
+        core.updater.cancelDownload()
+    }
 
     public var outputVolume: Double {
         get { castTarget != nil ? Double(castVolume ?? 0) / 100 : volume }
@@ -321,6 +354,7 @@ public final class AppModel {
             watch(core.soulSyncUsingLocal) { [unowned self] (v: KotlinBoolean?) in soulSyncUsingLocal = v?.boolValue ?? false },
             watch(core.aurralUsingLocal) { [unowned self] (v: KotlinBoolean?) in aurralUsingLocal = v?.boolValue ?? false },
             watch(core.soulSyncUnavailable) { [unowned self] (v: KotlinBoolean?) in soulSyncUnavailable = v?.boolValue ?? false },
+            watch(core.updater.state) { [unowned self] (s: UpdateState?) in if let s { updateState = s } },
             watch(core.cast.volume) { [unowned self] (v: KotlinInt?) in castVolume = v?.intValue },
             watch(core.cast.searching) { [unowned self] (b: KotlinBoolean?) in castSearching = b?.boolValue ?? false },
             watch(core.cast.error) { [unowned self] (e: String?) in
@@ -372,6 +406,7 @@ public final class AppModel {
             core.downloads.enable(directory: Self.downloadsFolder.path)
             core.resumeLastSession()
             core.startBackgroundSync()
+            core.updater.checkOnLaunch(currentVersion: appVersion, preferAppImage: false)
         }
     }
 

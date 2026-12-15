@@ -193,6 +193,7 @@ private struct AccountSettings: View {
 
             Section {
                 LabeledContent("Version", value: "\(version) (\(build))")
+                MacUpdateSettingsRow()
                 if let c = model.client?.credentials {
                     let host = serverHost(c.serverUrl)
                     LabeledContent("Navidrome server", value: serverVersion.map { "\(host) · \($0)" } ?? host)

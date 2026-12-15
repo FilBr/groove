@@ -58,6 +58,30 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     var onScanQr: ((onResult: (String) -> Unit) -> Unit)? = null
     /** Loudness of a song in evenly spaced slices, 0..1, for the waveform seek bar; null where it isn't available. */
     var waveform: (suspend (Song) -> FloatArray?)? = null
+    /** Disabled on Google Play builds; controls the in-app updater banner and Settings row. */
+    var updatesEnabled = true
+    var preferAppImage = false
+    var updateDownloadDir: String? = null
+    var onInstallUpdate: ((String) -> Unit)? = null
+    var updateState by mutableStateOf(core.updater.state.value)
+        private set
+
+    fun checkForUpdates(manual: Boolean = true) {
+        if (!updatesEnabled) return
+        core.updater.check(version, preferAppImage, manual)
+    }
+
+    fun downloadUpdate(release: dev.filippo.groove.update.UpdateRelease) {
+        val dir = updateDownloadDir ?: return
+        core.updater.download(release, dir)
+    }
+
+    fun installUpdate(filePath: String) {
+        onInstallUpdate?.invoke(filePath)
+    }
+
+    fun dismissUpdate(version: String) = core.updater.dismiss(version)
+    fun cancelUpdateDownload() = core.updater.cancelDownload()
     val prefs = Prefs(core).also { activePrefs = it }
     private var waveformState by mutableStateOf(core.waveformSeekBar)
     var waveformSeekBar: Boolean
@@ -138,6 +162,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     init {
         core.scope.launch { core.soulSync.collect { soulSync = it; acquire = null; completedDownloads = null } }
         core.scope.launch { core.soulSyncUnavailable.collect { soulSyncUnavailable = it } }
+        core.scope.launch { core.updater.state.collect { updateState = it } }
         core.scope.launch {
             core.setupDone.collect { done ->
                 if (!done) setupPage = SetupPage.first

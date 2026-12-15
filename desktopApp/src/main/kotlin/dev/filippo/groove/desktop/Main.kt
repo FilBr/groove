@@ -103,6 +103,13 @@ fun main(args: Array<String>) {
     app.restoreVolume()
     val mac = os == DesktopOs.MACOS
     app.searchShortcut = if (mac) "⌘F" else "Ctrl+F"
+    app.preferAppImage = os == DesktopOs.LINUX && !System.getenv("APPIMAGE").isNullOrBlank()
+    app.updateDownloadDir = java.io.File(paths.cacheDir, "updates").path
+    app.onInstallUpdate = { path ->
+        val ok = installDesktopUpdate(os, path) { javax.swing.SwingUtilities.invokeLater { quitApp?.invoke() } }
+        if (!ok) app.showMessage("Couldn't launch the update installer.")
+    }
+    if (!demo) core.updater.checkOnLaunch(app.version, app.preferAppImage)
     if (os == DesktopOs.LINUX) {
         mpris = MprisService.start(
             core = core,

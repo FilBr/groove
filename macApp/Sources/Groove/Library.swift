@@ -208,6 +208,9 @@ struct HomeView: View {
                 }
                 .padding(.horizontal, Metrics.pagePadding)
 
+                MacUpdateBanner()
+                    .padding(.horizontal, Metrics.pagePadding)
+
                 if model.now.remote != nil, let song = model.current {
                     let device = model.now.remoteDeviceName ?? "another device"
                     ContinueCard(song: song, label: model.now.playing ? "Playing on \(device)" : "Paused on \(device)", action: "Play on this Mac") {

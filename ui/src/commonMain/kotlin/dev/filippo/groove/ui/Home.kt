@@ -20,10 +20,16 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SystemUpdateAlt
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalUriHandler
+import dev.filippo.groove.update.UpdateState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
@@ -81,6 +87,17 @@ fun HomeScreen() {
                 CircleIconButton(Icons.Default.Shuffle, if (app.offline) "Shuffle downloads" else "Shuffle all", size = 44.dp) {
                     if (app.offline) app.core.playSongs(app.core.downloads.allSongs(), shuffle = true)
                     else scope.launch { runCatching { app.core.playSongs(client.randomSongs(100)) } }
+                }
+            }
+        }
+        if (app.updatesEnabled) {
+            val uState = app.updateState
+            val showBanner = (uState is UpdateState.Available && !uState.dismissed) ||
+                uState is UpdateState.Downloading ||
+                uState is UpdateState.Ready
+            if (showBanner) {
+                item(key = "update-banner") {
+                    UpdateBanner(uState, Modifier.padding(horizontal = Metrics.page))
                 }
             }
         }
@@ -161,6 +178,58 @@ private fun LazyListScope.offlineShelves(saved: List<DownloadedCollection>, rece
 }
 
 /** Another device is playing: shows what, with a button to continue here (like Spotify's "Listening on"). */
+@Composable
+private fun UpdateBanner(state: UpdateState, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val uri = LocalUriHandler.current
+    val accent = Palette.Fallback.accent
+    Row(
+        modifier
+            .fillMaxWidth()
+            .glassCard(radius = 20.dp)
+            .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.16f), Color.Transparent)))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(Icons.Default.SystemUpdateAlt, null, Modifier.size(20.dp), tint = accent)
+        when (state) {
+            is UpdateState.Available -> {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Groove ${state.update.version} is available", style = body(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Update ready to download", style = body(12.sp, color = Ink.secondary), maxLines = 1)
+                }
+                val canDownload = state.update.canDownloadInApp && app.updateDownloadDir != null && app.onInstallUpdate != null
+                PillButton(if (canDownload) "Update" else "Download", filled = true) {
+                    if (canDownload) app.downloadUpdate(state.update)
+                    else runCatching { uri.openUri(state.update.htmlUrl) }
+                }
+                Icon(Icons.Default.Close, "Dismiss update", Modifier.size(18.dp).tap { app.dismissUpdate(state.update.version) }, tint = Ink.secondary)
+            }
+            is UpdateState.Downloading -> {
+                val pct = if (state.progress >= 0f) "${(state.progress * 100).toInt()}%" else ""
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Downloading Groove ${state.update.version}… $pct".trim(), style = body(13.sp, FontWeight.SemiBold), maxLines = 1)
+                    if (state.progress >= 0f) {
+                        LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth().height(4.dp), color = accent, trackColor = Color.White.copy(alpha = 0.12f))
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp), color = accent, trackColor = Color.White.copy(alpha = 0.12f))
+                    }
+                }
+                PillButton("Cancel", filled = false) { app.cancelUpdateDownload() }
+            }
+            is UpdateState.Ready -> {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Groove ${state.update.version} is ready", style = body(14.sp, FontWeight.SemiBold), maxLines = 1)
+                    Text("Install now — won't interrupt until you tap Install", style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                PillButton("Install", filled = true) { app.installUpdate(state.filePath) }
+            }
+            else -> {}
+        }
+    }
+}
+
 @Composable
 private fun ContinueCard(song: Song, label: String, action: String, modifier: Modifier = Modifier, onAction: () -> Unit) {
     val app = LocalApp.current

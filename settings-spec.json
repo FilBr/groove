@@ -66,6 +66,14 @@
           "composePattern": "About Groove"
         },
         {
+          "id": "checkForUpdates",
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
+          "synced": false,
+          "macPattern": "Check for updates|MacUpdateSettingsRow",
+          "iosPattern": "Check for updates|IOSUpdateSettingsRow",
+          "composePattern": "Check for updates|checkForUpdates"
+        },
+        {
           "id": "runSetup",
           "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,

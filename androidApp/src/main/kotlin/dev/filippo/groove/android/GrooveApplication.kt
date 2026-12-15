@@ -57,6 +57,10 @@ class GrooveApplication : Application() {
         val waveforms = Waveforms(this, core)
         app.waveform = { waveforms.get(it) }
         app.onClearImageCache = { CoverContentProvider.clearCache(this) }
+        app.updatesEnabled = BuildConfig.IN_APP_UPDATES_ENABLED
+        app.updateDownloadDir = java.io.File(cacheDir, "updates").path
+        app.onInstallUpdate = { path -> installUpdateApk(path) }
+        if (BuildConfig.IN_APP_UPDATES_ENABLED) core.updater.checkOnLaunch(app.version)
         watchNetwork(core)
         keepAwakeWhileCasting(core)
         // Wi-Fi drops broadcasts without it, so other Groove devices at home couldn't find this one.
@@ -124,5 +128,15 @@ class GrooveApplication : Application() {
                 if (on) { wake.acquire(); wifi.acquire() } else { wake.release(); wifi.release() }
             }
         }
+    }
+
+    private fun installUpdateApk(path: String) {
+        val file = java.io.File(path).takeIf { it.isFile } ?: return
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { startActivity(intent) }.onFailure { app.showMessage("Couldn't open package installer.") }
     }
 }

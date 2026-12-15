@@ -1123,6 +1123,9 @@ class GrooveCore internal constructor(
     /** Recent searches, shown when the search field is empty; shared with paired devices through settings sync. */
     val searchHistory = SearchHistory(store) { client.value }
 
+    /** Checks GitHub Releases for newer Groove versions and streams platform installers. */
+    val updater = dev.filippo.groove.update.AppUpdater(http, store, platform, scope)
+
     init {
         scope.launch { client.collect { if (it != null) runCatching { searchHistory.refresh() } } }
     }
