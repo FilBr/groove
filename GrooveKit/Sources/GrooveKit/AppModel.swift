@@ -166,6 +166,8 @@ public final class AppModel {
     @ObservationIgnored private var hubWatches: [Watch] = []
     @ObservationIgnored private var ticker: Timer?
     @ObservationIgnored private var artworkURL: String?
+    @ObservationIgnored private var nowPlayingArtwork: (url: String, artwork: MPMediaItemArtwork)?
+    @ObservationIgnored private var artworkTask: Task<Void, Never>?
     @ObservationIgnored private var songId: String?
     @ObservationIgnored private var pagePaletteOwner: UUID?
     @ObservationIgnored private var positionStamp = Date()
@@ -624,6 +626,10 @@ public final class AppModel {
     private func updateNowPlayingInfo() {
         let info = MPNowPlayingInfoCenter.default()
         guard let song = now.current else {
+            artworkTask?.cancel()
+            artworkTask = nil
+            artworkURL = nil
+            nowPlayingArtwork = nil
             info.nowPlayingInfo = nil
             #if os(macOS)
             info.playbackState = .stopped
@@ -642,18 +648,43 @@ public final class AppModel {
         ]
         let sid = serverId(of: song.id)
         let art = coverURL(song.coverArt, size: 600, serverId: sid)
-        if let art, art.absoluteString == artworkURL, let existing = info.nowPlayingInfo?[MPMediaItemPropertyArtwork] {
-            dict[MPMediaItemPropertyArtwork] = existing
-        } else if let art {
-            artworkURL = art.absoluteString
-            let hdrs = coverHeaders(coverArt: song.coverArt, serverId: sid)
-            Task {
-                guard let image = await ImageLoader.shared.image(art, headers: hdrs),
-                      artworkURL == art.absoluteString else { return }
-                var updated = info.nowPlayingInfo ?? [:]
-                updated[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                info.nowPlayingInfo = updated
+        if let art {
+            let urlKey = art.absoluteString
+            let cacheKey = "nowplaying:\(urlKey)"
+            if let ready = nowPlayingArtwork, ready.url == urlKey {
+                dict[MPMediaItemPropertyArtwork] = ready.artwork
+            } else if let cg = ImageLoader.shared.cached(key: cacheKey) {
+                let image = PlatformImage.from(cgImage: cg)
+                let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                nowPlayingArtwork = (urlKey, artwork)
+                artworkURL = urlKey
+                dict[MPMediaItemPropertyArtwork] = artwork
+            } else if artworkURL != urlKey || artworkTask == nil {
+                artworkTask?.cancel()
+                artworkURL = urlKey
+                nowPlayingArtwork = nil
+                let hdrs = coverHeaders(coverArt: song.coverArt, serverId: sid)
+                artworkTask = Task { [weak self] in
+                    let image = await ImageLoader.shared.image(art, headers: hdrs, key: cacheKey)
+                    guard let self, !Task.isCancelled, self.artworkURL == urlKey else { return }
+                    self.artworkTask = nil
+                    guard let image else {
+                        // Allow the next updateNowPlayingInfo() to retry instead of sticking on a placeholder.
+                        self.artworkURL = nil
+                        return
+                    }
+                    let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                    self.nowPlayingArtwork = (urlKey, artwork)
+                    var updated = info.nowPlayingInfo ?? dict
+                    updated[MPMediaItemPropertyArtwork] = artwork
+                    info.nowPlayingInfo = updated
+                }
             }
+        } else {
+            artworkTask?.cancel()
+            artworkTask = nil
+            artworkURL = nil
+            nowPlayingArtwork = nil
         }
         info.nowPlayingInfo = dict
         #if os(macOS)
@@ -691,7 +722,10 @@ public final class AppModel {
                 await ImageLoader.shared.clearCache()
                 imageRevision += 1
                 libraryVersion += 1
+                artworkTask?.cancel()
+                artworkTask = nil
                 artworkURL = nil
+                nowPlayingArtwork = nil
                 updateNowPlayingInfo()
                 if let song = now.current {
                     let sid = serverId(of: song.id)
