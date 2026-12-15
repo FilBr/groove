@@ -66,7 +66,7 @@ internal fun plexStandardHeaders(clientIdentifier: String, token: String? = null
 }
 
 internal const val PLEX_PRODUCT = "Groove"
-internal const val PLEX_VERSION = "0.3.0"
+internal const val PLEX_VERSION = "0.3.1"
 private const val PLEX_TV_BASE = "https://plex.tv"
 
 /** Handles plex.tv OAuth PIN sign-in, account lookup, and server resource discovery. */
