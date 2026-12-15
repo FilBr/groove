@@ -325,8 +325,19 @@ class GrooveCore internal constructor(
         return lastClient?.takeIf { it.credentials == c && it.baseUrl == base } ?: SubsonicClient(http, c, cache, base, status).also { lastClient = it }
     }
 
-    val client: StateFlow<SubsonicClient?> = combine(_credentials, _usingLocal, _localServer) { c, local, _ -> clientFor(c, local) }
-        .stateIn(scope, SharingStarted.Eagerly, clientFor(_credentials.value, _usingLocal.value))
+    private val _client = MutableStateFlow(clientFor(_credentials.value, _usingLocal.value))
+    val client: StateFlow<SubsonicClient?> = _client.asStateFlow()
+
+    private fun refreshClient() {
+        _client.value = clientFor(_credentials.value, _usingLocal.value)
+    }
+
+    init {
+        scope.launch {
+            combine(_credentials, _usingLocal, _localServer) { c, local, _ -> clientFor(c, local) }
+                .collect { _client.value = it }
+        }
+    }
 
     private fun effectiveBaseUrl(config: ServerConfig): String {
         val local = config.localUrl.trim().trimEnd('/').takeIf { it.isNotBlank() }
@@ -847,6 +858,51 @@ class GrooveCore internal constructor(
         return client.value?.let { runCatching { it.artistInfo(idOrKey) }.getOrNull() }
     }
 
+    /** Other artists' albums featuring [artist] (works across both single-Navidrome and unified multi-server libraries). */
+    @Throws(Exception::class)
+    suspend fun loadArtistAppearsOn(artist: ArtistDetail): List<Album> {
+        val owned = artist.album.map { it.id }.toSet()
+        val isLiveId = serverIdOf(artist.id) == null && !isUnifiedOrCanonicalId(artist.id)
+        if (isLiveId && !useUnifiedLibrary()) {
+            return client.value?.let { runCatching { it.appearsOn(artist.id, artist.name, owned) }.getOrNull() }.orEmpty()
+        }
+        val featuredSongs = loadArtistAppearsOnSongs(artist)
+        return featuredSongs
+            .filter { it.albumId != null && it.albumId !in owned }
+            .groupBy { it.albumId!! }
+            .map { (id, songs) ->
+                val first = songs.first()
+                Album(
+                    id = id,
+                    name = first.album.orEmpty(),
+                    artist = first.displayAlbumArtist ?: first.artist,
+                    coverArt = first.coverArt,
+                    songCount = songs.size,
+                    year = first.year,
+                )
+            }
+            .sortedByDescending { it.year ?: 0 }
+    }
+
+    /** Tracks by other artists that credit [artist] (used to populate Popular/Play on featured-only artists). */
+    @Throws(Exception::class)
+    suspend fun loadArtistAppearsOnSongs(artist: ArtistDetail): List<Song> {
+        val owned = artist.album.map { it.id }.toSet()
+        val isLiveId = serverIdOf(artist.id) == null && !isUnifiedOrCanonicalId(artist.id)
+        val candidates = if (isLiveId && !useUnifiedLibrary()) {
+            client.value?.let { runCatching { it.search(artist.name).song }.getOrNull() }.orEmpty()
+        } else {
+            library.search(artist.name, sourceFilter.value).songs
+        }
+        return candidates
+            .filter { s ->
+                s.albumId !in owned &&
+                    (s.artistId == artist.id || s.artists.any { it.id == artist.id || it.name.equals(artist.name, ignoreCase = true) })
+            }
+            .distinctBy { it.id }
+            .sortedWith(compareByDescending<Song> { it.playCount ?: 0 }.thenByDescending { it.year ?: 0 })
+    }
+
     @Throws(Exception::class)
     suspend fun loadArtistTopSongs(artist: ArtistDetail, count: Int = 10): List<Song> {
         if (demoMode) return DemoFixtures.topSongs(artist.name).take(count)
@@ -861,7 +917,8 @@ class GrooveCore internal constructor(
                 .distinctBy { it.id }
                 .take(count)
         }
-        return liveTop.take(count)
+        if (liveTop.isNotEmpty()) return liveTop.take(count)
+        return loadArtistAppearsOnSongs(artist).take(count)
     }
 
     @Throws(Exception::class)
@@ -993,6 +1050,7 @@ class GrooveCore internal constructor(
         lastClient = null
         val demoCreds = Credentials(DemoFixtures.navidromeConfig.url, DemoFixtures.navidromeConfig.username, "demo-token", "demo-salt")
         _credentials.value = demoCreds
+        refreshClient()
         finishSetup()
         addServer(DemoFixtures.navidromeConfig, DemoFixtures.navidromeAuth)
         addServer(DemoFixtures.jellyfinConfig, DemoFixtures.jellyfinAuth)
@@ -1235,8 +1293,13 @@ class GrooveCore internal constructor(
         { client.value },
         pullSession = {
             if (nowPlaying.value.remote != null) {
-                playOn(deviceId)
-                withTimeoutOrNull(10_000) { player.state.first { it.current != null } }
+                val c = _continuity.value
+                if (c != null) {
+                    withTimeoutOrNull(10_000) { c.pullNow() }
+                } else {
+                    playOn(deviceId)
+                    withTimeoutOrNull(10_000) { player.state.first { it.current != null } }
+                }
             }
         },
         atHome = { atHome() },
@@ -1715,7 +1778,7 @@ class GrooveCore internal constructor(
         val creds = loadCredentials() ?: return
         syncPrimaryServer(creds)
         _credentials.value = creds
-        client.first { it?.credentials == creds }
+        refreshClient()
         restartContinuity()
         if (resuming) queueMemory.restore()
     }
@@ -1882,7 +1945,7 @@ class GrooveCore internal constructor(
         saveCredentials(creds)
         syncPrimaryServer(creds)
         _credentials.value = creds
-        client.first { it?.credentials == creds }
+        refreshClient()
         restartContinuity()
         if (resuming) queueMemory.restore()
     }
@@ -1900,7 +1963,7 @@ class GrooveCore internal constructor(
         syncPrimaryServer(creds)
         store.write("lastUsername", creds.username)
         _credentials.value = creds
-        client.first { it?.credentials == creds }
+        refreshClient()
         restartContinuity()
     }
 
@@ -1942,6 +2005,7 @@ class GrooveCore internal constructor(
         LOGIN_KEYS.forEach { store.write(it, null) }
         removeServer(ServerManager.PRIMARY_SERVER_ID)
         _credentials.value = null
+        refreshClient()
         restartSetup()
         restartContinuity()
     }

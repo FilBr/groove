@@ -248,7 +248,7 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
             when {
                 s.index < 0 -> Unit
                 ended || !loaded -> start(s.index, positionMs, play = !paused && !ended)
-                else -> command("seek", "${positionMs / 1000.0}", "absolute")
+                else -> command("seek", "${positionMs / 1000.0}", "absolute+exact")
             }
             _state.update { it.copy(positionMs = positionMs) }
         }

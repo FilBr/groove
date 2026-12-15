@@ -537,4 +537,69 @@ class GrooveCoreMultiServerTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun featuredOnlyArtistLoadsAppearsOnAlbumsAndTopSongs() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val core = GrooveCore(MemoryStore(), RecordingEngine(), "macos", "Mac", scope, null, LibraryDatabase.IN_MEMORY_PATH)
+        try {
+            core.addServer(srv1, ServerAuth.SubsonicToken("tok1", "salt1"))
+            core.addServer(srv2, ServerAuth.ApiKey("jf-tok"))
+            core.libraryDb.replaceServerLibrary(
+                srv1.id,
+                LibrarySnapshot(
+                    artists = listOf(
+                        Artist(id = "ar-main", name = "Daft Punk", albumCount = 1),
+                        Artist(id = "ar-feat", name = "Pharrell Williams", albumCount = 0),
+                    ),
+                    albums = listOf(
+                        Album(id = "al-ram", name = "Random Access Memories", artist = "Daft Punk", artistId = "ar-main", coverArt = "al-ram", songCount = 1, year = 2013),
+                    ),
+                    songs = listOf(
+                        Song(
+                            id = "s-lucky",
+                            title = "Get Lucky",
+                            artist = "Daft Punk feat. Pharrell Williams",
+                            album = "Random Access Memories",
+                            albumId = "al-ram",
+                            artistId = "ar-main",
+                            coverArt = "al-ram",
+                            duration = 369,
+                            year = 2013,
+                            playCount = 42,
+                            artists = listOf(
+                                dev.filippo.groove.subsonic.ArtistRef("ar-main", "Daft Punk"),
+                                dev.filippo.groove.subsonic.ArtistRef("ar-feat", "Pharrell Williams"),
+                            ),
+                        ),
+                    ),
+                    playlists = emptyList(),
+                ),
+            )
+            val featuredArtist = dev.filippo.groove.subsonic.ArtistDetail(id = "name:pharrell williams", name = "Pharrell Williams", albumCount = 0, album = emptyList())
+            val appearsOn = core.loadArtistAppearsOn(featuredArtist)
+            assertEquals(1, appearsOn.size)
+            assertEquals("Random Access Memories", appearsOn.first().name)
+            val top = core.loadArtistTopSongs(featuredArtist)
+            assertEquals(listOf("Get Lucky"), top.map { it.title })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun clientUpdatesSynchronouslyOnDemoModeAndSavedCredentials() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val store = MemoryStore()
+        val core = GrooveCore(store, RecordingEngine(), "linux", "Linux", scope, null, LibraryDatabase.IN_MEMORY_PATH)
+        try {
+            assertNull(core.client.value)
+            core.enterDemoMode()
+            // Must be immediately non-null on the same call stack so Desktop never flashes LoginScreen on frame 0.
+            assertNotNull(core.client.value)
+            assertTrue(core.setupDone.value)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

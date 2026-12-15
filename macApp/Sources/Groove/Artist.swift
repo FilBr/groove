@@ -73,7 +73,7 @@ private struct ArtistPage: View {
         let p = palette ?? .fallback
         ScrollView {
             VStack(alignment: .leading, spacing: 44) {
-                ArtistHero(artist: artist, songs: songs, popular: popular, palette: p, playRadio: playRadio)
+                ArtistHero(artist: artist, appearsOn: appearsOn, songs: songs, popular: popular, palette: p, playRadio: playRadio)
                 Group {
                     if wide, let bio = biography {
                         HStack(alignment: .top, spacing: 28) {
@@ -141,20 +141,28 @@ private struct ArtistPage: View {
     }
 
     private var discography: some View {
-        let shown = filter == .appearsOn ? appearsOn : albums.filter { filter == .all || ReleaseKind($0) == filter }
-        return VStack(alignment: .leading, spacing: 18) {
-            SectionHeader(title: "Discography") {
-                HStack(spacing: 8) {
-                    ForEach(kinds, id: \.self) { kind in
-                        FilterChip(title: kind.rawValue, selected: filter == kind) {
-                            withAnimation(.snappy(duration: 0.25)) { filter = kind }
+        let featuredOnly = albums.isEmpty && !appearsOn.isEmpty
+        let showAppears = featuredOnly || filter == .appearsOn
+        let shown = showAppears ? appearsOn : albums.filter { filter == .all || ReleaseKind($0) == filter }
+        return Group {
+            if !shown.isEmpty {
+                VStack(alignment: .leading, spacing: 18) {
+                    SectionHeader(title: featuredOnly ? "Appears on" : "Discography") {
+                        if !featuredOnly {
+                            HStack(spacing: 8) {
+                                ForEach(kinds, id: \.self) { kind in
+                                    FilterChip(title: kind.rawValue, selected: filter == kind) {
+                                        withAnimation(.snappy(duration: 0.25)) { filter = kind }
+                                    }
+                                }
+                            }
                         }
                     }
+                    TileRows(items: shown) { album, hover in
+                        AlbumTile(album: album, subtitle: [album.year.map { "\($0.intValue)" }, showAppears ? album.artist : ReleaseKind(album).label]
+                            .compactMap { $0 }.joined(separator: " · "), hovered: hover)
+                    }
                 }
-            }
-            TileRows(items: shown) { album, hover in
-                AlbumTile(album: album, subtitle: [album.year.map { "\($0.intValue)" }, filter == .appearsOn ? album.artist : ReleaseKind(album).label]
-                    .compactMap { $0 }.joined(separator: " · "), hovered: hover)
             }
         }
     }
@@ -193,12 +201,15 @@ private struct ArtistPage: View {
         if let fresh = try? await model.core.loadArtistInfo(idOrKey: artist.id) {
             withAnimation(.easeOut(duration: 0.25)) { info = fresh }
         }
-        if isLiveId, let found = try? await client.appearsOn(artistId: artist.id, artistName: artist.name, owned: Set(artist.album.map(\.id))) {
+        if let found = try? await model.core.loadArtistAppearsOn(artist: artist) {
             appearsOn = found
         }
 
         let reload = songs != nil
         var all: [Song] = []
+        if albums.isEmpty {
+            all = (try? await model.core.loadArtistAppearsOnSongs(artist: artist)) ?? []
+        }
         for album in albums.prefix(60) {
             if Task.isCancelled { return }
             if model.serverId(of: album.id) != nil {
@@ -242,6 +253,7 @@ private struct ArtistPage: View {
 private struct ArtistHero: View {
     @Environment(AppModel.self) private var model
     let artist: ArtistDetail
+    let appearsOn: [Album]
     let songs: [Song]?
     let popular: [Song]
     let palette: Palette
@@ -251,8 +263,9 @@ private struct ArtistHero: View {
         HStack(alignment: .center, spacing: 40) {
             ZStack {
                 Circle().fill(palette.accentColor.opacity(0.35)).blur(radius: 50).frame(width: 300, height: 300)
-                let coverSid = model.serverId(of: artist.coverArt) ?? model.serverId(of: artist.id) ?? artist.album.first.flatMap { model.serverId(of: $0.id) }
-                CoverView(coverArt: artist.coverArt ?? artist.album.first?.coverArt, size: 600, corner: 999, serverId: coverSid)
+                let fallbackCover = artist.album.first ?? appearsOn.first
+                let coverSid = model.serverId(of: artist.coverArt) ?? model.serverId(of: artist.id) ?? fallbackCover.flatMap { model.serverId(of: $0.id) }
+                CoverView(coverArt: artist.coverArt ?? fallbackCover?.coverArt, size: 600, corner: 999, serverId: coverSid)
                     .frame(width: 230)
                     .overlay(Circle().strokeBorder(.white.opacity(0.12), lineWidth: 1))
                     .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
@@ -303,7 +316,9 @@ private struct ArtistHero: View {
 
     private var stats: String {
         let albums = artist.album
-        var parts = ["\(albums.count) release" + (albums.count == 1 ? "" : "s")]
+        var parts = albums.isEmpty && !appearsOn.isEmpty
+            ? ["\(appearsOn.count) appearance" + (appearsOn.count == 1 ? "" : "s")]
+            : ["\(albums.count) release" + (albums.count == 1 ? "" : "s")]
         let count = songs?.count ?? albums.reduce(0) { $0 + Int($1.songCount) }
         parts.append("\(count) songs")
         let years = albums.compactMap { $0.year?.intValue }.filter { $0 > 0 }

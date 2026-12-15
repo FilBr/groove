@@ -114,6 +114,7 @@ class GrooveContinuityTest {
         navidrome: FakeNavidrome? = null,
         stops: MutableList<String>? = null,
         isLocalOnlySong: (String) -> Boolean = { false },
+        store: Memory = Memory(),
     ): Device {
         // Without a fake Navidrome nothing answers there: server calls fail fast, so only the device-to-device paths are exercised.
         val creds = Credentials.fromPassword(server, user, "pw-$user")
@@ -121,7 +122,6 @@ class GrooveContinuityTest {
         val client = SubsonicClient(http, creds)
         val engine = Engine()
         val player = PlayerController(engine, { client }, scope)
-        val store = Memory()
         val link = if (sidecar) SidecarLink(http, scope, { creds }, id, MutableStateFlow(true)).also { it.start() } else null
         val continuity = GrooveContinuity(
             scope, player, QueueMemory(store, player, { client }, scope, isLocalOnlySong), { client }, store, sync,
@@ -304,11 +304,94 @@ class GrooveContinuityTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun restartedDeviceKeepsClaimOverPreviouslyPausedPeer() = runBlocking(Dispatchers.Default) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val mix = listOf(Song("s1", "One", duration = 180), Song("s2", "Two", duration = 180))
+        val navidrome = FakeNavidrome(mix)
+        val macStore = Memory()
+        val phoneStore = Memory()
+        val macSync = SettingsSync(SyncedStore(macStore), "MAC", { "Mac" }, scope, { true }, RESTART_CLAIM_PORT) {}
+        val phoneSync = SettingsSync(SyncedStore(phoneStore), "PHONE", { "Phone" }, scope, { true }, RESTART_CLAIM_PORT) {}
+        macSync.startPairing()
+        delay(500)
+        phoneSync.join(macSync.state.value.code!!)
+
+        val mac = device(scope, "MAC", "filippo", macSync, navidrome = navidrome, store = macStore)
+        val phone = device(scope, "PHONE", "filippo", phoneSync, navidrome = navidrome, store = phoneStore)
+        mac.continuity.start()
+        phone.continuity.start()
+        try {
+            // Mac plays and pauses first.
+            mac.player.load(mix, 0, play = true)
+            waitFor("Phone to see Mac playing") { phone.continuity.activeDeviceId.value == "MAC" }
+            mac.player.pause()
+            delay(150)
+
+            // Phone plays more recently, then pauses and restarts (fresh GrooveContinuity reading persisted store).
+            phone.player.load(mix, 1, play = true)
+            waitFor("Mac to see Phone playing") { mac.continuity.activeDeviceId.value == "PHONE" }
+            phone.player.pause()
+            delay(150)
+            phone.continuity.stop()
+
+            val phoneRestarted = device(scope, "PHONE", "filippo", phoneSync, navidrome = navidrome, store = phoneStore)
+            phoneRestarted.continuity.start()
+            delay(800)
+            // Persisted claim from Phone is newer than Mac's paused claim, so restarted Phone stays active.
+            assertEquals("PHONE", phoneRestarted.continuity.activeDeviceId.value)
+            phoneRestarted.continuity.stop()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun clockSkewedPeerStillReportsAccurateLivePositionAndCommands() = runBlocking(Dispatchers.Default) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val mix = listOf(Song("s1", "Losing My Religion", duration = 268))
+        val navidrome = FakeNavidrome(mix)
+        val (sa, sb) = listOf("A", "B").map { SettingsSync(SyncedStore(Memory()), it, { it }, scope, { true }, CLOCK_SKEW_PORT) {} }
+        sa.startPairing()
+        delay(500)
+        sb.join(sa.state.value.code!!)
+        val receiver = device(scope, "B", "filippo", sb, navidrome = navidrome)
+        receiver.continuity.start()
+        try {
+            // Simulate a Windows peer whose system clock is 30 seconds BEHIND the receiver's clock, playing at 60s.
+            val skewedSenderClock = System.currentTimeMillis() - 30_000L
+            val skewedStatus = DeviceStatus(
+                id = "A",
+                name = "Windows PC",
+                platform = "windows",
+                user = Identity.of("filippo", "http://127.0.0.1:9"),
+                claim = skewedSenderClock,
+                playing = true,
+                pausedAt = 0L,
+                pos = 60_000L,
+                at = skewedSenderClock,
+                song = mix.first(),
+                queueRev = 0,
+                shuffle = false,
+                repeat = 0,
+            )
+            sa.sendToPeers("continuity", Json.encodeToString(DeviceStatus.serializer(), skewedStatus))
+            waitFor("B to receive skewed peer status") { receiver.continuity.remote.value != null }
+            val pos = receiver.continuity.remote.value!!.positionNow()
+            // Must stay right around 60s (NOT 90s from adding 30s of clock skew!).
+            assertTrue(pos in 59_500L..64_000L, "Expected ~60s despite 30s clock skew, got ${pos}ms")
+        } finally {
+            scope.cancel()
+        }
+    }
 }
 
 private const val TEST_PORT = 47924
 private const val SIDECAR_PORT = 47925
 private const val LAN_PORT = 47926
 private const val LOCAL_HANDOFF_PORT = 47927
+private const val RESTART_CLAIM_PORT = 47928
+private const val CLOCK_SKEW_PORT = 47929
 
 private fun md5Hex(text: String) = MessageDigest.getInstance("MD5").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }

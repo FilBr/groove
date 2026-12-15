@@ -163,9 +163,19 @@ class GrooveContinuity internal constructor(
     private val publishRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val statusArrived = MutableSharedFlow<DeviceStatus>(extraBufferCapacity = 16)
 
-    private var claim = 0L
-    private var pausedAt = 0L
+    private var claim = store.read(KEY_CLAIM)?.toLongOrNull() ?: 0L
+    private var pausedAt = store.read(KEY_PAUSED_AT)?.toLongOrNull() ?: 0L
     private var wasPlaying = false
+
+    private fun updateClaim(at: Long = now()) {
+        claim = at
+        store.write(KEY_CLAIM, at.toString())
+    }
+
+    private fun updatePausedAt(at: Long = now()) {
+        pausedAt = at
+        store.write(KEY_PAUSED_AT, at.toString())
+    }
     private var statuses: Map<String, DeviceStatus> = emptyMap()
     private var online: Map<String, DeviceStatus> = emptyMap()
     private var outbox: List<ServerCommand> = emptyList()
@@ -195,10 +205,10 @@ class GrooveContinuity internal constructor(
         jobs += scope.launch {
             player.state.map { it.playing }.distinctUntilChanged().collect { playing ->
                 if (playing && !wasPlaying) {
-                    claim = now()
+                    updateClaim()
                     _elsewhere.value = null
                 }
-                if (!playing && wasPlaying) pausedAt = now()
+                if (!playing && wasPlaying) updatePausedAt()
                 wasPlaying = playing
             }
         }
@@ -230,7 +240,7 @@ class GrooveContinuity internal constructor(
         val session = _elsewhere.value ?: return
         val queue = serverQueue ?: return
         _elsewhere.value = null
-        claim = now()
+        updateClaim()
         queueMemory.adopt(queue)
         queueMemory.tookOver()
         val index = queue.index.coerceIn(queue.songs.indices)
@@ -322,32 +332,36 @@ class GrooveContinuity internal constructor(
         }
     }
 
-    /** Tells the active remote device to stop and, once it has (or after [RELEASE_WAIT_MS]), starts its session here where it stopped. */
+    /** Tells the active remote device to stop and, once it has (or after [RELEASE_WAIT_MS]), starts its latest session here. */
     private fun pull() {
-        val from = _activeDeviceId.value?.let { online[it] } ?: return continueHere()
-        val song = from.song ?: return
-        scope.launch {
-            val saved = runCatching { client()?.playQueue() }.getOrNull()
-            val queue = saved?.songs.orEmpty()
-            if (from.localOnly && queue.isEmpty()) {
-                _lastError.value = "Local folder tracks can't be played on this device"
-                return@launch
-            }
-            claim = now()
-            send(ServerCommand(newId(), from.id, "release", now()))
-            saved?.let(queueMemory::adopt)
-            queueMemory.tookOver()
-            val (songs, index) = when {
-                from.localOnly -> queue to (saved?.index?.coerceIn(queue.indices) ?: 0)
-                else -> queue.indexOfFirst { it.id == song.id }.let { if (it >= 0) queue to it else listOf(song) to 0 }
-            }
-            val stopped = if (from.playing) awaitStopped(from.id) else from
-            val stoppedOnSong = if (from.localOnly) null else stopped?.takeIf { it.song?.id == song.id }
-            val startPos = if (from.localOnly) 0L else (stoppedOnSong?.pos ?: livePosition(from))
-            player.load(songs, index, startPos, play = true)
-            player.adoptModes(from.shuffle, from.repeat)
-            if (!from.localOnly && stoppedOnSong == null && from.playing) catchUp { livePosition(from) }
+        scope.launch { pullNow() }
+    }
+
+    override suspend fun pullNow() {
+        val from = _activeDeviceId.value?.let { online[it] } ?: run { continueHere(); return }
+        val fallbackSong = from.song ?: return
+        updateClaim()
+        // Ask the peer to stop and flush its latest track/queue before reading playQueue, so handoff never resumes a stale song.
+        send(ServerCommand(newId(), from.id, "release", now()))
+        val stopped = if (from.playing) awaitStopped(from.id) else null
+        val effective = stopped ?: from
+        val targetSong = effective.song ?: fallbackSong
+        val saved = runCatching { client()?.playQueue() }.getOrNull()
+        val queue = saved?.songs.orEmpty()
+        if (effective.localOnly && queue.isEmpty()) {
+            _lastError.value = "Local folder tracks can't be played on this device"
+            return
         }
+        saved?.let(queueMemory::adopt)
+        queueMemory.tookOver()
+        val (songs, index) = when {
+            effective.localOnly -> queue to (saved?.index?.coerceIn(queue.indices) ?: 0)
+            else -> queue.indexOfFirst { it.id == targetSong.id }.let { if (it >= 0) queue to it else listOf(targetSong) to 0 }
+        }
+        val startPos = if (effective.localOnly) 0L else (stopped?.pos ?: livePosition(effective))
+        player.load(songs, index, startPos, play = true)
+        player.adoptModes(effective.shuffle, effective.repeat)
+        if (!effective.localOnly && stopped == null && from.playing) catchUp { livePosition(from) }
     }
 
     /** The device's status once it reports being paused; null if it doesn't in time. */
@@ -387,9 +401,11 @@ class GrooveContinuity internal constructor(
             // The same status can come both directly and through the sidecar, in any order.
             if (!status.bye && (statuses[from]?.at ?: 0) > status.at) return
             isNew = from !in online
-            statuses = if (status.bye) statuses - from else statuses + (from to status.copy(seen = now()))
+            val receivedAt = now()
+            statuses = if (status.bye) statuses - from else statuses + (from to status.copy(seen = receivedAt))
             refresh()
-            due = status.cmds.filter { it.to == deviceId && it.id !in executed && now() - it.at < COMMAND_TTL_MS }
+            // Compare command age on the sender's clock so wall-clock skew across devices never drops commands.
+            due = status.cmds.filter { it.to == deviceId && it.id !in executed && (status.at - it.at) in -5_000 until COMMAND_TTL_MS }
             executed += due.map { it.id }
             while (executed.size > MAX_EXECUTED) executed.remove(executed.first())
         }
@@ -459,7 +475,7 @@ class GrooveContinuity internal constructor(
         val active = when {
             player.state.value.playing -> null
             playingRemote != null -> playingRemote
-            latest != null && latest.claim > claim && now - latest.pausedAt < PAUSED_ACTIVE_MS -> latest
+            latest != null && latest.claim > claim && pausedAgeMs(latest, now) < PAUSED_ACTIVE_MS -> latest
             else -> null
         }
         _activeDeviceId.value = active?.id ?: deviceId
@@ -487,7 +503,11 @@ class GrooveContinuity internal constructor(
         when (command.action) {
             "play" -> player.play()
             "pause" -> player.pause()
-            "release" -> scope.launch { stopHere() }
+            "release" -> scope.launch {
+                stopHere()
+                runCatching { queueMemory.saveNow() }
+                runCatching { publish() }
+            }
             "toggle" -> player.toggle()
             "next" -> player.next()
             "previous" -> player.previous()
@@ -517,7 +537,7 @@ class GrooveContinuity internal constructor(
                 val queue = saved.songs
                 val index = queue.indexOfFirst { it.id == command.songId }
                 if (index < 0) return@launch
-                claim = now()
+                updateClaim()
                 queueMemory.tookOver()
                 val position = if (command.action == "takeover") command.value ?: 0 else 0
                 player.load(queue, index, position, play = true)
@@ -549,7 +569,8 @@ class GrooveContinuity internal constructor(
         val remote = runCatching { c.playQueue() }.getOrNull()
         serverQueue = remote
         val fresh = remote != null && remote.songs.isNotEmpty() && !queueMemory.isOurs(remote) && now() - remote.savedAtMs < ELSEWHERE_MS
-        val directlyVisible = online.values.any { it.playing || now() - it.pausedAt < ELSEWHERE_MS }
+        val now = now()
+        val directlyVisible = online.values.any { it.playing || pausedAgeMs(it, now) < ELSEWHERE_MS }
         _elsewhere.value = if (fresh && !directlyVisible && !player.state.value.playing) remote!!.toElsewhere() else null
     }
 
@@ -633,8 +654,20 @@ class GrooveContinuity internal constructor(
     /** Still known while signing out, so the goodbye reaches the other devices. */
     private fun me(): Identity = identity().takeIf { it.username.isNotEmpty() }?.also { lastIdentity = it } ?: lastIdentity
 
-    private fun livePosition(status: DeviceStatus): Long =
-        if (status.playing) (status.pos + now() - status.at).coerceAtLeast(0) else status.pos
+    /** Estimates current playback position using local receive time ([DeviceStatus.seen]) so cross-device clock skew never shifts position. */
+    private fun livePosition(status: DeviceStatus): Long {
+        if (!status.playing) return status.pos.coerceAtLeast(0)
+        val elapsed = if (status.seen > 0) (now() - status.seen).coerceAtLeast(0) else 0L
+        return (status.pos + elapsed).coerceAtLeast(0)
+    }
+
+    /** Elapsed time since [status] paused, combining sender-clock pause age + receiver-clock time since receipt (immune to clock skew). */
+    private fun pausedAgeMs(status: DeviceStatus, now: Long): Long {
+        if (status.pausedAt <= 0L) return Long.MAX_VALUE
+        val senderAge = (status.at - status.pausedAt).coerceAtLeast(0L)
+        val localAge = if (status.seen > 0L) (now - status.seen).coerceAtLeast(0L) else 0L
+        return senderAge + localAge
+    }
 
     private fun Song.slim() = Song(id, title, artist, album, albumId, coverArt, duration, artistId = artistId)
 
@@ -646,6 +679,8 @@ class GrooveContinuity internal constructor(
         const val KIND = "continuity"
         const val CLIENT_NAME = "groove"
         const val LEGACY_CLEANED = "continuityLegacyCleaned"
+        const val KEY_CLAIM = "continuity.claim"
+        const val KEY_PAUSED_AT = "continuity.pausedAt"
         const val CATCH_UP_MS = 400L
         const val RELEASE_WAIT_MS = 3_000L
         const val HEARTBEAT_MS = 30_000L

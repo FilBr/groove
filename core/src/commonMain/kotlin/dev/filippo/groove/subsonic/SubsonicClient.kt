@@ -220,7 +220,10 @@ class SubsonicClient(
     suspend fun appearsOn(artistId: String, artistName: String, owned: Set<String>): List<Album> =
         call("search3", mapOf("query" to artistName, "artistCount" to 0, "albumCount" to 0, "songCount" to 500), cached = true)
             .searchResult3?.song.orEmpty()
-            .filter { s -> s.albumId != null && s.albumId !in owned && (s.artistId == artistId || s.artists.any { it.id == artistId }) }
+            .filter { s ->
+                s.albumId != null && s.albumId !in owned &&
+                    (s.artistId == artistId || s.artists.any { it.id == artistId || it.name.equals(artistName, ignoreCase = true) })
+            }
             .groupBy { it.albumId!! }
             .map { (id, songs) ->
                 val first = songs.first()

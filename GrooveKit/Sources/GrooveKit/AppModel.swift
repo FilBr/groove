@@ -271,7 +271,11 @@ public final class AppModel {
             cache: demo ? nil : DiskCache(),
             libraryDbPath: demo ? LibraryDatabase.companion.IN_MEMORY_PATH : Self.libraryDbFile.path
         )
+        let initialClient = core.client.value as? SubsonicClient
         now = core.nowPlaying.value as! NowPlaying
+        client = initialClient
+        headers = initialClient?.credentials.headers ?? [:]
+        setupDone = (core.setupDone.value as? KotlinBoolean)?.boolValue ?? true
         downloads = core.downloads.state.value as! DownloadsState
         autoplay = core.autoplay
         scrobbling = (core.scrobbling.value as? KotlinBoolean)?.boolValue ?? true
@@ -402,6 +406,9 @@ public final class AppModel {
             try? FileManager.default.createDirectory(at: demoDir, withIntermediateDirectories: true)
             core.downloads.enable(directory: demoDir.path)
             core.enterDemoMode()
+            client = core.client.value as? SubsonicClient
+            headers = client?.credentials.headers ?? [:]
+            setupDone = (core.setupDone.value as? KotlinBoolean)?.boolValue ?? true
         } else if ProcessInfo.processInfo.environment["GROOVE_DEBUG"] == nil {
             core.downloads.enable(directory: Self.downloadsFolder.path)
             core.resumeLastSession()

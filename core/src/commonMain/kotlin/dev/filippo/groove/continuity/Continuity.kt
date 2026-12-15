@@ -23,6 +23,9 @@ interface Continuity {
     /** Moves playback to [target], which may be this device. */
     fun transferTo(target: String)
 
+    /** Pulls the active remote session to this device and suspends until the fresh queue is loaded locally. */
+    suspend fun pullNow() { transferTo(deviceId) }
+
     fun command(target: String, command: RemoteCommand)
 
     /** Picks up [elsewhere] on this device; the other one pauses when it notices. */

@@ -77,11 +77,6 @@ private fun ArtistPage(artist: ArtistDetail) {
     val app = LocalApp.current
     val client = LocalClient.current
     val scope = rememberCoroutineScope()
-    val coverArt = artist.coverArt ?: artist.album.firstOrNull()?.coverArt
-    val coverSid = app.core.serverIdOf(artist.coverArt) ?: app.core.serverIdOf(artist.id) ?: artist.album.firstOrNull()?.let { app.core.serverIdOf(it.id) }
-    val palette = rememberCoverPalette(coverArt, coverSid)
-    PagePalette(app, palette)
-    val p = palette ?: Palette.Fallback
     val isLiveId = app.core.serverIdOf(artist.id) == null && !artist.id.startsWith("mbid:") && !artist.id.startsWith("name:") && !artist.id.startsWith("id:")
     val popular by load(client, artist.id, artist.name, app.libraryVersion) { app.core.loadArtistTopSongs(artist, 10) }
     val info by load(client, artist.id, isLiveId, cached = { if (isLiveId) client.cachedArtistInfo(artist.id) else null }) {
@@ -89,23 +84,33 @@ private fun ArtistPage(artist: ArtistDetail) {
     }
     val bio = remember(info) { cleanBiography((info as? Load.Ok)?.value?.biography) }
     var kind by remember(artist.id) { mutableStateOf(ReleaseKind.All) }
-    val appearsOn = (load(client, artist.id, isLiveId) {
-        if (isLiveId) client.appearsOn(artist.id, artist.name, artist.album.map { it.id }.toSet()) else emptyList()
+    val appearsOn = (load(client, artist.id, app.libraryVersion) {
+        app.core.loadArtistAppearsOn(artist)
     }.value as? Load.Ok)?.value.orEmpty()
+    val featuredOnly = artist.album.isEmpty() && appearsOn.isNotEmpty()
+    val coverArt = artist.coverArt ?: artist.album.firstOrNull()?.coverArt ?: appearsOn.firstOrNull()?.coverArt
+    val coverSid = app.core.serverIdOf(artist.coverArt) ?: app.core.serverIdOf(artist.id)
+        ?: artist.album.firstOrNull()?.let { app.core.serverIdOf(it.id) }
+        ?: appearsOn.firstOrNull()?.let { app.core.serverIdOf(it.id) }
+    val palette = rememberCoverPalette(coverArt, coverSid)
+    PagePalette(app, palette)
+    val p = palette ?: Palette.Fallback
     val kinds = remember(artist.album, appearsOn) {
         ReleaseKind.entries.filter { k -> k == ReleaseKind.All || (if (k == ReleaseKind.AppearsOn) appearsOn.isNotEmpty() else artist.album.any { ReleaseKind.of(it) == k }) }
     }
-    val albums = if (kind == ReleaseKind.AppearsOn) appearsOn else artist.album.filter { kind == ReleaseKind.All || ReleaseKind.of(it) == kind }.sortedByDescending { it.year ?: 0 }
+    val showAppearsOn = featuredOnly || kind == ReleaseKind.AppearsOn
+    val albums = if (showAppearsOn) appearsOn else artist.album.filter { kind == ReleaseKind.All || ReleaseKind.of(it) == kind }.sortedByDescending { it.year ?: 0 }
     val pad = LocalPagePadding.current
 
     fun playAll(shuffle: Boolean) = scope.launch {
-        val songs = artist.album.flatMap { a ->
+        val ownSongs = artist.album.flatMap { a ->
             if (app.core.serverIdOf(a.id) != null) {
                 app.core.library.albumDetail(a.id)?.song ?: runCatching { app.core.loadAlbum(a.id)?.song.orEmpty() }.getOrDefault(emptyList())
             } else {
                 client.cachedAlbum(a.id)?.song ?: runCatching { client.album(a.id).song }.getOrDefault(emptyList())
             }
         }
+        val songs = ownSongs.ifEmpty { (popular as? Load.Ok)?.value.orEmpty().ifEmpty { runCatching { app.core.loadArtistAppearsOnSongs(artist) }.getOrDefault(emptyList()) } }
         if (songs.isNotEmpty()) app.core.playSongs(songs, shuffle = shuffle)
     }
 
@@ -122,7 +127,11 @@ private fun ArtistPage(artist: ArtistDetail) {
                 Kicker("Artist", Modifier.padding(top = 22.dp), color = p.accent)
                 Text(artist.name, Modifier.padding(top = 8.dp), style = display(38.sp, FontWeight.Black), textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 TitleRule(Modifier.padding(top = 12.dp))
-                Text(plural(artist.albumCount, "release"), Modifier.padding(top = 12.dp), style = body(13.sp, color = Ink.secondary))
+                Text(
+                    if (featuredOnly) plural(appearsOn.size, "appearance") else plural(artist.albumCount, "release"),
+                    Modifier.padding(top = 12.dp),
+                    style = body(13.sp, color = Ink.secondary),
+                )
                 Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     AccentButton("Play", Icons.Default.PlayArrow) { playAll(false) }
                     OutlineButton("Shuffle", Icons.Default.Shuffle) { playAll(true) }
@@ -146,26 +155,28 @@ private fun ArtistPage(artist: ArtistDetail) {
                 ArtistAboutCard(text, Modifier.padding(horizontal = Metrics.page))
             }
         }
-        item {
-            Column {
-                SectionHeader("Discography", Modifier.padding(horizontal = Metrics.page), size = 22.sp)
-                if (kinds.size > 2) {
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Metrics.page).padding(top = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) { kinds.forEach { k -> FilterChip(k.label, kind == k) { kind = k } } }
+        if (albums.isNotEmpty()) {
+            item {
+                Column {
+                    SectionHeader(if (featuredOnly) "Appears on" else "Discography", Modifier.padding(horizontal = Metrics.page), size = 22.sp)
+                    if (!featuredOnly && kinds.size > 2) {
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Metrics.page).padding(top = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) { kinds.forEach { k -> FilterChip(k.label, kind == k) { kind = k } } }
+                    }
                 }
             }
-        }
-        item {
-            androidx.compose.foundation.layout.Box(Modifier.padding(horizontal = Metrics.page)) {
-                AdaptiveColumns { columns, width ->
-                    Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
-                        albums.chunked(columns).forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                row.forEach {
-                                    val sub = listOfNotNull(it.year?.toString(), it.artist.takeIf { kind == ReleaseKind.AppearsOn }).joinToString(" · ").ifEmpty { null }
-                                    AlbumTile(it, Modifier.width(width), subtitle = sub)
+            item {
+                androidx.compose.foundation.layout.Box(Modifier.padding(horizontal = Metrics.page)) {
+                    AdaptiveColumns { columns, width ->
+                        Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                            albums.chunked(columns).forEach { row ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    row.forEach {
+                                        val sub = listOfNotNull(it.year?.toString(), it.artist.takeIf { showAppearsOn }).joinToString(" · ").ifEmpty { null }
+                                        AlbumTile(it, Modifier.width(width), subtitle = sub)
+                                    }
                                 }
                             }
                         }

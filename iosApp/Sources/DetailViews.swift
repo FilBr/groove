@@ -237,6 +237,7 @@ struct IOSArtistDetailView: View {
     @State private var artist: ArtistDetail?
     @State private var info: ArtistInfo?
     @State private var topSongs: [Song] = []
+    @State private var appearsOn: [Album] = []
     @State private var bioExpanded = false
     @State private var loading = true
 
@@ -265,6 +266,9 @@ struct IOSArtistDetailView: View {
                     all += detail.song
                 }
             }
+            if all.isEmpty {
+                all = (try? await model.core.loadArtistAppearsOnSongs(artist: artist)) ?? []
+            }
             if !all.isEmpty { model.play(all, shuffle: shuffle) }
         }
     }
@@ -276,11 +280,14 @@ struct IOSArtistDetailView: View {
             : Array(repeating: GridItem(.flexible(), spacing: 14), count: 2)
         ScrollView {
             if let artist {
-                let hasPlayable = !topSongs.isEmpty || !artist.album.isEmpty
+                let hasPlayable = !topSongs.isEmpty || !artist.album.isEmpty || !appearsOn.isEmpty
+                let coverFallback = artist.album.first ?? appearsOn.first
+                let coverArt = artist.coverArt ?? coverFallback?.coverArt
+                let coverSid = model.serverId(of: artist.coverArt) ?? model.serverId(of: artist.id) ?? coverFallback.flatMap { model.serverId(of: $0.id) }
                 VStack(alignment: .leading, spacing: 24) {
                     if isRegular {
                         HStack(alignment: .center, spacing: 24) {
-                            CoverView(coverArt: artist.coverArt, size: 400, corner: 90, serverId: model.serverId(of: artist.id))
+                            CoverView(coverArt: coverArt, size: 400, corner: 90, serverId: coverSid)
                                 .frame(width: 160, height: 160)
                             VStack(alignment: .leading, spacing: 12) {
                                 Text(artist.name).font(.display(36))
@@ -296,7 +303,7 @@ struct IOSArtistDetailView: View {
                         .padding(.top, 8)
                     } else {
                         VStack(spacing: 12) {
-                            CoverView(coverArt: artist.coverArt, size: 400, corner: 90, serverId: model.serverId(of: artist.id))
+                            CoverView(coverArt: coverArt, size: 400, corner: 90, serverId: coverSid)
                                 .frame(width: 150, height: 150)
                             Text(artist.name).font(.display(28)).multilineTextAlignment(.center)
                             if hasPlayable {
@@ -345,6 +352,20 @@ struct IOSArtistDetailView: View {
                             Text("Discography").font(.display(22))
                             LazyVGrid(columns: cols, spacing: 18) {
                                 ForEach(artist.album, id: \.id) { album in
+                                    NavigationLink(value: IOSRoute.album(album.id)) {
+                                        AlbumTileCard(album: album)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+
+                    if !appearsOn.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Appears On").font(.display(22))
+                            LazyVGrid(columns: cols, spacing: 18) {
+                                ForEach(appearsOn, id: \.id) { album in
                                     NavigationLink(value: IOSRoute.album(album.id)) {
                                         AlbumTileCard(album: album)
                                     }
@@ -403,8 +424,10 @@ struct IOSArtistDetailView: View {
             if let loaded, !model.offline {
                 async let fetchedTop = try? model.core.loadArtistTopSongs(artist: loaded, count: 15)
                 async let fetchedInfo = try? model.core.loadArtistInfo(idOrKey: loaded.id)
+                async let fetchedAppears = try? model.core.loadArtistAppearsOn(artist: loaded)
                 topSongs = (await fetchedTop) ?? []
                 info = await fetchedInfo
+                appearsOn = (await fetchedAppears) ?? []
             }
             loading = false
         }
