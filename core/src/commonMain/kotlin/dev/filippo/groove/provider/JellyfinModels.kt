@@ -4,7 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 const val JELLYFIN_CLIENT_NAME = "Groove"
-const val JELLYFIN_CLIENT_VERSION = "0.3.1"
+const val JELLYFIN_CLIENT_VERSION = "0.3.2"
 const val JELLYFIN_DEFAULT_DEVICE = "Groove"
 const val JELLYFIN_DEFAULT_DEVICE_ID = "groove-client"
 const val JELLYFIN_TICKS_PER_SECOND: Long = 10_000_000L

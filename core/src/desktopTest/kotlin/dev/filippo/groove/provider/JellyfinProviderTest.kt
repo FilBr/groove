@@ -125,7 +125,7 @@ class JellyfinProviderTest {
         assertTrue("""Client="Groove"""" in jfHeader, jfHeader)
         assertTrue("""Device="MacBook"""" in jfHeader, jfHeader)
         assertTrue("""DeviceId="dev-jf-1"""" in jfHeader, jfHeader)
-        assertTrue("""Version="0.3.1"""" in jfHeader, jfHeader)
+        assertTrue("""Version="0.3.2"""" in jfHeader, jfHeader)
         assertEquals("ok", jfReq.headers["X-Proxy"])
         assertNull(jfReq.headers["X-Emby-Token"])
 
