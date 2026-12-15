@@ -2,6 +2,7 @@ package dev.filippo.groove.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -156,17 +157,34 @@ fun SettingsScreen() {
         SettingsSection.Devices -> hub.deviceName + if (sync.paired) " · syncing" else ""
     }
 
+    val expressive = LocalExpressive.current
+    val scheme = androidx.compose.material3.MaterialTheme.colorScheme
     SettingsColumn(pad, spaced = 10.dp) {
         item { PageHeader("Preferences", "Settings", Modifier.padding(horizontal = Metrics.page).padding(top = 8.dp, bottom = 4.dp)) }
         item {
             Row(
-                Modifier.padding(horizontal = Metrics.page).fillMaxWidth().glassCard(radius = 18.dp)
-                    .tap { app.navigate(Screen.SettingsPage(SettingsSection.Account)) }.padding(12.dp),
+                Modifier
+                    .padding(horizontal = Metrics.page)
+                    .fillMaxWidth()
+                    .glassCard(radius = if (expressive) 26.dp else 18.dp)
+                    .then(
+                        if (expressive) Modifier.clickable { app.navigate(Screen.SettingsPage(SettingsSection.Account)) }
+                        else Modifier.tap { app.navigate(Screen.SettingsPage(SettingsSection.Account)) },
+                    )
+                    .padding(if (expressive) 16.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
-                    Text(creds?.username?.take(1)?.uppercase() ?: "?", style = display(18.sp, FontWeight.Black), color = Color.Black)
+                Box(
+                    Modifier.size(if (expressive) 44.dp else 40.dp).clip(CircleShape)
+                        .background(if (expressive) scheme.primaryContainer else Color.White),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        creds?.username?.take(1)?.uppercase() ?: "?",
+                        style = display(18.sp, FontWeight.Black),
+                        color = if (expressive) scheme.onPrimaryContainer else Color.Black,
+                    )
                 }
                 Column(Modifier.weight(1f)) {
                     val signedIn = creds
@@ -192,11 +210,31 @@ fun SettingsScreen() {
         SettingsSection.entries.filter { it != SettingsSection.Account }.groupBy { it.group }.forEach { (group, sections) ->
             item(key = group ?: "untitled") {
                 Column(Modifier.padding(horizontal = Metrics.page).padding(top = 12.dp)) {
-                    if (group != null) Kicker(group, Modifier.padding(start = 6.dp, bottom = 8.dp))
-                    Column(Modifier.fillMaxWidth().glassCard(radius = 18.dp).padding(vertical = 2.dp)) {
-                        sections.forEachIndexed { i, section ->
-                            if (i > 0) Box(Modifier.fillMaxWidth().padding(start = 54.dp).height(1.dp).background(Ink.hairline))
-                            SettingsMenuRow(section, summary(section)) { app.navigate(Screen.SettingsPage(section)) }
+                    if (group != null) {
+                        if (expressive) {
+                            Text(group, Modifier.padding(start = 10.dp, bottom = 8.dp), style = body(13.sp, FontWeight.SemiBold, scheme.primary))
+                        } else {
+                            Kicker(group, Modifier.padding(start = 6.dp, bottom = 8.dp))
+                        }
+                    }
+                    if (expressive) {
+                        // Android 16 Material 3 Expressive segmented settings tiles: 24dp outer corners, 6dp inner corners, 3dp gap.
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            sections.forEachIndexed { i, section ->
+                                val topR = if (i == 0) 24.dp else 6.dp
+                                val botR = if (i == sections.lastIndex) 24.dp else 6.dp
+                                val shape = RoundedCornerShape(topStart = topR, topEnd = topR, bottomStart = botR, bottomEnd = botR)
+                                Box(Modifier.fillMaxWidth().clip(shape).background(scheme.surfaceContainer)) {
+                                    SettingsMenuRow(section, summary(section)) { app.navigate(Screen.SettingsPage(section)) }
+                                }
+                            }
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth().glassCard(radius = 18.dp).padding(vertical = 2.dp)) {
+                            sections.forEachIndexed { i, section ->
+                                if (i > 0) Box(Modifier.fillMaxWidth().padding(start = 54.dp).height(1.dp).background(Ink.hairline))
+                                SettingsMenuRow(section, summary(section)) { app.navigate(Screen.SettingsPage(section)) }
+                            }
                         }
                     }
                 }
@@ -207,17 +245,28 @@ fun SettingsScreen() {
 
 @Composable
 private fun SettingsMenuRow(section: SettingsSection, summary: String, onClick: () -> Unit) {
+    val expressive = LocalExpressive.current
+    val scheme = androidx.compose.material3.MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().tap(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+        Modifier
+            .fillMaxWidth()
+            .then(if (expressive) Modifier.clickable(onClick = onClick) else Modifier.tap(onClick = onClick))
+            .padding(horizontal = if (expressive) 16.dp else 12.dp, vertical = if (expressive) 14.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(Ink.fill), contentAlignment = Alignment.Center) {
-            Icon(section.icon, null, Modifier.size(18.dp), tint = Color.White)
+        Box(
+            Modifier
+                .size(if (expressive) 38.dp else 32.dp)
+                .clip(if (expressive) CircleShape else RoundedCornerShape(8.dp))
+                .background(if (expressive) scheme.secondaryContainer else Ink.fill),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(section.icon, null, Modifier.size(if (expressive) 20.dp else 18.dp), tint = if (expressive) scheme.onSecondaryContainer else Color.White)
         }
         Column(Modifier.weight(1f)) {
-            Text(section.title, style = body(16.sp, FontWeight.SemiBold))
-            Text(summary, Modifier.padding(top = 1.dp), style = body(13.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(section.title, style = body(16.sp, FontWeight.SemiBold, if (expressive) scheme.onSurface else Ink.primary))
+            Text(summary, Modifier.padding(top = 1.dp), style = body(13.sp, color = if (expressive) scheme.onSurfaceVariant else Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = Ink.tertiary)
     }

@@ -103,20 +103,23 @@ fun TileGrid(header: @Composable () -> Unit, layout: LibraryLayout = LibraryLayo
         LibraryLayout.Compact -> 16.dp
         LibraryLayout.Grid -> 22.dp
     }
-    LazyVerticalGrid(
-        if (listRows) GridCells.Fixed(1) else GridCells.Adaptive(tileWidth),
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = pad.calculateStartPadding(dir) + Metrics.page,
-            end = pad.calculateEndPadding(dir) + Metrics.page,
-            top = pad.calculateTopPadding(),
-            bottom = pad.calculateBottomPadding(),
-        ),
-        horizontalArrangement = Arrangement.spacedBy(hSpace),
-        verticalArrangement = Arrangement.spacedBy(vSpace),
-    ) {
-        item(span = { GridItemSpan(maxLineSpan) }) { header() }
-        content()
+    val app = LocalApp.current
+    AndroidPullToRefresh(enabled = !app.offline, onRefresh = { app.refresh() }, modifier = Modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            if (listRows) GridCells.Fixed(1) else GridCells.Adaptive(tileWidth),
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = pad.calculateStartPadding(dir) + Metrics.page,
+                end = pad.calculateEndPadding(dir) + Metrics.page,
+                top = pad.calculateTopPadding(),
+                bottom = pad.calculateBottomPadding(),
+            ),
+            horizontalArrangement = Arrangement.spacedBy(hSpace),
+            verticalArrangement = Arrangement.spacedBy(vSpace),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) { header() }
+            content()
+        }
     }
 }
 

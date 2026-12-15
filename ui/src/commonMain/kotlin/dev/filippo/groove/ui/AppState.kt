@@ -432,14 +432,19 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
         }
     }
 
-    /** Optional platform callback to wipe disk cover caches (e.g. Android car-covers) on manual refresh. */
-    var onClearImageCache: (() -> Unit)? = null
+    /** Internal hook registered by App() to clear Coil's memory & disk caches before libraryVersion increments. */
+    internal var onClearCoilCache: (suspend () -> Unit)? = null
+    /** Optional platform callback to wipe extra disk cover caches (e.g. Android car-covers) before reload. */
+    var onClearImageCache: (suspend () -> Unit)? = null
 
     fun refresh() {
         core.clearMetadataCache()
         clearPaletteCache()
-        onClearImageCache?.invoke()
-        libraryVersion++
+        core.scope.launch {
+            runCatching { onClearCoilCache?.invoke() }
+            runCatching { onClearImageCache?.invoke() }
+            libraryVersion++
+        }
     }
 
     // Local edits shown until the next reload brings the server's values.

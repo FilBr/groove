@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">Now playing controls with Material You theming</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search library</string>
+    <string name="shortcut_library_short">Library</string>
+    <string name="shortcut_library_long">Open library</string>
+    <string name="shortcut_shuffle_short">Shuffle</string>
+    <string name="shortcut_shuffle_long">Shuffle library</string>
+</resources>

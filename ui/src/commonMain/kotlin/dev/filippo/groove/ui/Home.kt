@@ -80,7 +80,8 @@ fun HomeScreen() {
     val nowState = app.core.nowPlaying.collectAsState()
     val remote by remember { derivedStateOf { nowState.value.let { n -> n.current?.takeIf { n.remote != null }?.let { Triple(it, n.remoteDeviceName.orEmpty(), n.playing) } } } }
     val elsewhere by app.core.elsewhere.collectAsState()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(34.dp)) {
+    AndroidPullToRefresh(enabled = !app.offline, onRefresh = { app.refresh() }, modifier = Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(34.dp)) {
         item {
             PageHeader(todayLabel(), greeting(), Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) {
                 if (!app.offline) CircleIconButton(Icons.Default.Refresh, "Refresh library", size = 36.dp, modifier = Modifier.align(Alignment.Bottom).padding(bottom = 4.dp)) { app.refresh() }
@@ -138,6 +139,7 @@ fun HomeScreen() {
                     }
                 }
             }
+        }
         }
     }
 }

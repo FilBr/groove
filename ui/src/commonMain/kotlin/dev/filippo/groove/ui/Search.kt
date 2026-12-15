@@ -255,20 +255,29 @@ private fun Shelf(title: String, content: androidx.compose.foundation.lazy.LazyL
 
 @Composable
 fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "What do you want to play?", focus: FocusRequester? = null) {
+    val expressive = LocalExpressive.current
+    val scheme = androidx.compose.material3.MaterialTheme.colorScheme
     Row(
-        modifier.fillMaxWidth().height(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.28f)).border(1.dp, Ink.stroke, CircleShape).padding(horizontal = 16.dp),
+        modifier
+            .fillMaxWidth()
+            .height(if (expressive) 56.dp else 48.dp)
+            .clip(CircleShape)
+            .background(if (expressive) scheme.surfaceContainerHigh else Color.Black.copy(alpha = 0.28f))
+            .then(if (expressive) Modifier else Modifier.border(1.dp, Ink.stroke, CircleShape))
+            .padding(horizontal = if (expressive) 20.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(Icons.Default.Search, null, Modifier.size(18.dp), tint = Ink.secondary)
+        Icon(Icons.Default.Search, null, Modifier.size(if (expressive) 22.dp else 18.dp), tint = if (expressive) scheme.onSurfaceVariant else Ink.secondary)
         Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) Text(placeholder, style = body(15.sp, color = Ink.tertiary))
+            if (value.isEmpty()) Text(placeholder, style = body(if (expressive) 16.sp else 15.sp, color = if (expressive) scheme.onSurfaceVariant else Ink.tertiary))
             BasicTextField(
                 value, onChange, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier), singleLine = true,
-                textStyle = body(15.sp), cursorBrush = SolidColor(Color.White),
+                textStyle = body(if (expressive) 16.sp else 15.sp, color = if (expressive) scheme.onSurface else Ink.primary),
+                cursorBrush = SolidColor(if (expressive) scheme.primary else Color.White),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             )
         }
-        if (value.isNotEmpty()) Icon(Icons.Default.Close, "Clear", Modifier.size(18.dp).tap { onChange("") }, tint = Ink.secondary)
+        if (value.isNotEmpty()) Icon(Icons.Default.Close, "Clear", Modifier.size(20.dp).tap { onChange("") }, tint = if (expressive) scheme.onSurfaceVariant else Ink.secondary)
     }
 }

@@ -371,6 +371,14 @@ internal fun StyleAndLayoutGroup() {
             { it.label },
             detail = prefs.visualStyle.summary,
         ) { prefs.visualStyle = it }
+        if (isAndroidPlatform()) {
+            RowDivider()
+            ToggleRow(
+                "Material 3 Expressive",
+                "Native Android floating navigation, tonal surfaces, wavy seek bar and spring motion.",
+                prefs.materialExpressive,
+            ) { prefs.materialExpressive = it }
+        }
     }
     if (presetOpen) ChoiceDialog(
         "Layout preset", "", { presetOpen = false },
@@ -388,24 +396,38 @@ internal fun LookAndPlayerGroup() {
     val app = LocalApp.current
     val prefs = app.prefs
     val wide = LocalWide.current
+    val expressiveDynamic = isAndroidPlatform() && prefs.materialExpressive && supportsDynamicColor()
+    val usingMaterialYou = expressiveDynamic && prefs.dynamicColor
     SettingsGroup(
         "Look & player",
-        "From album art follows the cover of what's playing. Choose Minimal above for a plain dark backdrop.",
+        if (expressiveDynamic) "Material You follows your Android wallpaper. Pick From album art or a colour swatch to tint Material 3 Expressive with your music instead."
+        else "From album art follows the cover of what's playing. Choose Minimal above for a plain dark backdrop.",
     ) {
         GroupContent {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Accent colour", Modifier.weight(1f), style = body(15.sp, FontWeight.Medium))
-                Text(prefs.accent.label, style = body(13.sp, color = Ink.secondary))
+                Text(if (usingMaterialYou) "Material You" else prefs.accent.label, style = body(13.sp, color = Ink.secondary))
             }
-            FilterChip(AccentChoice.Art.label, prefs.accent == AccentChoice.Art) { prefs.accent = AccentChoice.Art }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (expressiveDynamic) {
+                    FilterChip("Material You", usingMaterialYou) { prefs.dynamicColor = true }
+                }
+                FilterChip(AccentChoice.Art.label, !usingMaterialYou && prefs.accent == AccentChoice.Art) {
+                    prefs.dynamicColor = false
+                    prefs.accent = AccentChoice.Art
+                }
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 AccentChoice.entries.forEach { choice ->
                     val color = choice.color ?: return@forEach
-                    val on = prefs.accent == choice
+                    val on = !usingMaterialYou && prefs.accent == choice
                     Box(
                         Modifier.size(34.dp).clip(CircleShape).background(color)
                             .border(if (on) 2.dp else 1.dp, if (on) Color.White else Ink.stroke, CircleShape)
-                            .tap { prefs.accent = choice },
+                            .tap {
+                                prefs.dynamicColor = false
+                                prefs.accent = choice
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         if (on) Icon(Icons.Default.Check, choice.label, Modifier.size(16.dp), tint = Color.Black.copy(alpha = 0.7f))
@@ -504,7 +526,7 @@ internal fun AppearanceReset() {
     val app = LocalApp.current
     val prefs = app.prefs
     val wide = LocalWide.current
-    val page = listOf(prefs.visualStylePref, prefs.sectionStylesPref, prefs.accentPref, prefs.compactPref, prefs.lyricsPreviewPref, prefs.homeSectionsPref)
+    val page = listOf(prefs.visualStylePref, prefs.materialExpressivePref, prefs.dynamicColorPref, prefs.sectionStylesPref, prefs.accentPref, prefs.compactPref, prefs.lyricsPreviewPref, prefs.homeSectionsPref)
     val waveformChanged = app.waveform != null && !wide && !app.waveformSeekBar
     HeaderResetButton(waveformChanged || page.any { !it.isDefault }) {
         if (app.waveform != null && !wide) app.waveformSeekBar = true

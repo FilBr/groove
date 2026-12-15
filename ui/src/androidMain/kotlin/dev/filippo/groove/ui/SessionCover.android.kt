@@ -16,6 +16,7 @@ suspend fun loadSessionCover(context: Context, core: GrooveCore, coverArt: Strin
     val src = core.downloads.coverPath(coverArt, sid) ?: core.coverUrl(coverArt, size, sid) ?: client?.coverUrl(coverArt, size) ?: return null
     val key = "cover:${core.coverCacheKey(coverArt, sid)}:$size"
     val headers = core.coverAuthHeaders(coverArt, sid).ifEmpty { client?.credentials?.headers.orEmpty() }
+    val loader = SingletonImageLoader.get(context)
     val request = ImageRequest.Builder(context)
         .data(src)
         .withHeaders(headers)
@@ -23,7 +24,21 @@ suspend fun loadSessionCover(context: Context, core: GrooveCore, coverArt: Strin
         .diskCacheKey(key)
         .allowHardware(false)
         .build()
-    val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return null
+    var result = loader.execute(request) as? SuccessResult ?: return null
+    val backoffs = listOf(1200L, 3000L)
+    var attempt = 0
+    while (size in 1..960 && isNavidromePlaceholder(result.image) && attempt < backoffs.size) {
+        val fromNetwork = result.dataSource == coil3.decode.DataSource.NETWORK
+        loader.memoryCache?.remove(coil3.memory.MemoryCache.Key(key))
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { loader.diskCache?.remove(key) } }
+        if (fromNetwork) kotlinx.coroutines.delay(backoffs[attempt])
+        attempt++
+        val fresh = request.newBuilder()
+            .memoryCachePolicy(coil3.request.CachePolicy.WRITE_ONLY)
+            .diskCachePolicy(coil3.request.CachePolicy.WRITE_ONLY)
+            .build()
+        (loader.execute(fresh) as? SuccessResult)?.let { result = it } ?: break
+    }
     return result.image.toBitmap()
 }
 

@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,6 +33,25 @@ private val meshPoints = listOf(
 /** Drifting colour wash built from a palette; follows VisualStyle (drifting / static / plain dark). */
 @Composable
 fun AmbientBackground(palette: Palette, modifier: Modifier = Modifier, drifting: Boolean = true) {
+    if (LocalExpressive.current) {
+        val scheme = MaterialTheme.colorScheme
+        val surface by animateColorAsState(scheme.surface, tween(420), label = "m3BgSurface")
+        val glow by animateColorAsState(scheme.primaryContainer, tween(420), label = "m3BgGlow")
+        Box(
+            Modifier.fillMaxSize().then(modifier).drawWithCache {
+                val wash = Brush.radialGradient(
+                    colors = listOf(glow.copy(alpha = 0.24f), surface.copy(alpha = 0f)),
+                    center = Offset(size.width * 0.5f, size.height * 0.12f),
+                    radius = max(size.width, size.height) * 0.78f,
+                )
+                onDrawBehind {
+                    drawRect(surface)
+                    drawRect(wash)
+                }
+            },
+        )
+        return
+    }
     val style = activePrefs?.visualStyle ?: VisualStyle.Editorial
     if (style == VisualStyle.Minimal) {
         Box(Modifier.fillMaxSize().then(modifier).drawWithCache { onDrawBehind { drawRect(Color(0xFF141418)) } })

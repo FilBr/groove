@@ -198,6 +198,8 @@ class Prefs(private val core: GrooveCore) {
     val lyricsPreviewPref = flag("lyricsPreview", true)
     val accentPref = choice("accent", AccentChoice.Art, AccentChoice.entries) { it.id }
     val visualStylePref = choice("visualStyle", VisualStyle.Editorial, VisualStyle.entries) { it.id }
+    val materialExpressivePref = flag("materialExpressive", false)
+    val dynamicColorPref = flag("dynamicColor", true)
     val sectionStylesPref = styleMap("sectionStyles")
     val homeSectionsPref = Pref(
         core, "homeSections", HomeSection.entries,
@@ -231,6 +233,8 @@ class Prefs(private val core: GrooveCore) {
     var lyricsPreview by lyricsPreviewPref
     var accent by accentPref
     var visualStyle by visualStylePref
+    var materialExpressive by materialExpressivePref
+    var dynamicColor by dynamicColorPref
     var sectionStyles by sectionStylesPref
     var homeSections by homeSectionsPref
     var albumSort by albumSortPref

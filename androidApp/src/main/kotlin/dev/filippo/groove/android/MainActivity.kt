@@ -10,15 +10,22 @@ import android.os.Bundle
 import android.os.PowerManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import dev.filippo.groove.ui.App
 import dev.filippo.groove.ui.AppColors
+import dev.filippo.groove.ui.Tab
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var started = false
@@ -69,12 +76,57 @@ class MainActivity : ComponentActivity() {
             pendingQrCallback = onResult
             scanQrLauncher.launch(Intent(this, QrScannerActivity::class.java))
         }
+        handleShortcutIntent(intent, app)
         setContent {
-            BackHandler(enabled = app.canGoBack) { app.back() }
+            var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+            PredictiveBackHandler(enabled = app.canGoBack) { events ->
+                try {
+                    events.collect { event -> predictiveBackProgress = event.progress }
+                    predictiveBackProgress = 0f
+                    app.back()
+                } catch (_: CancellationException) {
+                    predictiveBackProgress = 0f
+                }
+            }
             Box(Modifier.fillMaxSize().background(AppColors.background)) {
-                App(app)
+                App(app, predictiveBackProgress = predictiveBackProgress)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleShortcutIntent(intent, (application as GrooveApplication).app)
+    }
+
+    private fun handleShortcutIntent(intent: Intent?, app: dev.filippo.groove.ui.AppState) {
+        when (intent?.action) {
+            ACTION_SEARCH -> {
+                app.playerOpen = false
+                app.select(Tab.Search)
+                app.focusSearch = true
+            }
+            ACTION_LIBRARY -> {
+                app.playerOpen = false
+                app.select(Tab.Library)
+            }
+            ACTION_SHUFFLE -> {
+                app.playerOpen = false
+                val core = app.core
+                if (app.offline) {
+                    core.playSongs(core.downloads.allSongs(), shuffle = true)
+                } else {
+                    val client = core.client.value ?: return
+                    core.scope.launch { runCatching { core.playSongs(client.randomSongs(100)) } }
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_SEARCH = "dev.filippo.groove.action.SEARCH"
+        const val ACTION_LIBRARY = "dev.filippo.groove.action.LIBRARY"
+        const val ACTION_SHUFFLE = "dev.filippo.groove.action.SHUFFLE"
     }
 
     override fun onStart() {

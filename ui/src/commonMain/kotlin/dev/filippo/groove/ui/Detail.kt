@@ -175,10 +175,12 @@ private fun CollectionPage(
                         info(Alignment.Start)
                     }
                 } else {
+                    val expressive = LocalExpressive.current
+                    val corner = if (expressive) 24.dp else 14.dp
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         Cover(
-                            coverArt, Modifier.fillMaxWidth(0.72f).shadow(28.dp, RoundedCornerShape(14.dp), ambientColor = p.accent, spotColor = Color.Black),
-                            size = 600, corner = 14.dp, serverId = serverId,
+                            coverArt, Modifier.fillMaxWidth(0.72f).shadow(if (expressive) 16.dp else 28.dp, RoundedCornerShape(corner), clip = expressive, ambientColor = p.accent, spotColor = Color.Black),
+                            size = 600, corner = corner, serverId = serverId,
                         )
                         Box(Modifier.padding(top = 24.dp)) { info(Alignment.CenterHorizontally) }
                     }

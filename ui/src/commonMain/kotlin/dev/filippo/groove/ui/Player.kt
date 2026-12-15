@@ -4,6 +4,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,6 +15,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -68,6 +72,7 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.TabletMac
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -150,35 +155,87 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
     val p = rememberNowPalette() ?: Palette.Fallback
     val position = rememberPosition(now, 1000)
     val progress = if (now.durationMs > 0) (position.toFloat() / now.durationMs).coerceIn(0f, 1f) else 0f
+    val expressive = LocalExpressive.current
+    val scheme = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    val corner = if (expressive) 24.dp else 18.dp
+    val shape = RoundedCornerShape(corner)
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var draggingX by remember { mutableStateOf(false) }
+    val animX by animateFloatAsState(
+        if (draggingX) dragX else 0f,
+        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "miniSwipe",
+    )
 
     Box(
         modifier
             .fillMaxWidth()
-            .shadow(18.dp, RoundedCornerShape(18.dp))
-            .clip(RoundedCornerShape(18.dp))
-            .background(p.background.copy(alpha = 0.92f))
-            .border(1.dp, Ink.stroke, RoundedCornerShape(18.dp))
+            .graphicsLayer { translationX = (if (draggingX) dragX else animX).coerceIn(-68f, 68f) }
+            .shadow(if (expressive) 12.dp else 18.dp, shape)
+            .clip(shape)
+            .background(if (expressive) scheme.surfaceContainerHigh else p.background.copy(alpha = 0.92f))
+            .then(if (expressive) Modifier else Modifier.border(1.dp, Ink.stroke, shape))
             .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (dy < -12) app.playerOpen = true } }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { draggingX = true; dragX = 0f },
+                    onDragEnd = {
+                        if (dragX < -100f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            app.core.next()
+                        } else if (dragX > 100f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            app.core.previous()
+                        }
+                        draggingX = false
+                        dragX = 0f
+                    },
+                    onDragCancel = { draggingX = false; dragX = 0f },
+                ) { _, dx -> dragX += dx }
+            }
             .tap { app.playerOpen = true },
     ) {
         Row(
-            Modifier.padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 10.dp),
+            Modifier.padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Cover(song.coverArt, Modifier.size(44.dp), size = 120, corner = 8.dp, serverId = app.core.serverIdOf(song.id))
+            Cover(song.coverArt, Modifier.size(44.dp), size = 120, corner = if (expressive) 12.dp else 8.dp, serverId = app.core.serverIdOf(song.id))
             Column(Modifier.weight(1f)) {
-                Text(song.title, style = body(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(song.title, style = body(14.sp, FontWeight.SemiBold, if (expressive) scheme.onSurface else Ink.primary), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val elsewhere = playingOn()
                 val sub = elsewhere?.let { "Playing on $it" } ?: song.artist.orEmpty()
-                Text(sub, style = body(12.sp, color = if (elsewhere != null) p.accent else Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val subColor = when {
+                    elsewhere != null -> if (expressive) scheme.primary else p.accent
+                    expressive -> scheme.onSurfaceVariant
+                    else -> Ink.secondary
+                }
+                Text(sub, style = body(12.sp, color = subColor), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             DeviceButton(size = 40.dp)
-            CircleIconButton(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", size = 40.dp) { app.core.toggle() }
+            if (expressive) {
+                ExpressivePlayButton(
+                    if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    "Play/pause",
+                    playing = now.playing,
+                    size = 40.dp,
+                ) { app.core.toggle() }
+            } else {
+                CircleIconButton(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", size = 40.dp) { app.core.toggle() }
+            }
             CircleIconButton(Icons.Default.SkipNext, "Next", size = 40.dp) { app.core.next() }
         }
-        Box(Modifier.align(Alignment.BottomStart).padding(horizontal = 14.dp, vertical = 3.dp).fillMaxWidth().height(2.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.15f))) {
-            Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(Color.White))
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = if (expressive) 18.dp else 14.dp, vertical = 3.dp)
+                .fillMaxWidth()
+                .height(if (expressive) 3.dp else 2.dp)
+                .clip(CircleShape)
+                .background(if (expressive) scheme.surfaceContainerHighest else Color.White.copy(alpha = 0.15f)),
+        ) {
+            Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(CircleShape).background(if (expressive) scheme.primary else Color.White))
         }
     }
 }
@@ -194,13 +251,37 @@ fun NowPlayingScreen(modifier: Modifier = Modifier) {
         LaunchedEffect(Unit) { app.playerOpen = false }
         return
     }
-    var dragTotal by remember { mutableStateOf(0f) }
-    val swipeDown = Modifier.pointerInput(Unit) {
-        detectVerticalDragGestures(
-            onDragStart = { dragTotal = 0f },
-            onDragEnd = { if (dragTotal > 160) app.playerOpen = false },
-        ) { _, dy -> dragTotal += dy }
-    }
+    var dragY by remember { mutableFloatStateOf(0f) }
+    var draggingDown by remember { mutableStateOf(false) }
+    val smoothDragY by animateFloatAsState(
+        if (draggingDown) dragY else 0f,
+        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "playerDragY",
+    )
+    val offsetY = (if (draggingDown) dragY else smoothDragY).coerceAtLeast(0f)
+    val swipeDown = Modifier
+        .graphicsLayer {
+            if (offsetY > 0.5f) {
+                translationY = offsetY
+                val f = (offsetY / 1800f).coerceIn(0f, 0.10f)
+                scaleX = 1f - f
+                scaleY = 1f - f
+                shape = RoundedCornerShape((28f * (offsetY / 240f).coerceIn(0f, 1f)).dp)
+                clip = true
+            }
+        }
+        .pointerInput(Unit) {
+            detectVerticalDragGestures(
+                onDragStart = { draggingDown = true; dragY = 0f },
+                onDragEnd = {
+                    val dismiss = dragY > 170f
+                    draggingDown = false
+                    dragY = 0f
+                    if (dismiss) app.playerOpen = false
+                },
+                onDragCancel = { draggingDown = false; dragY = 0f },
+            ) { _, dy -> dragY = (dragY + dy).coerceAtLeast(0f) }
+        }
     BoxWithConstraints(modifier.fillMaxSize().then(swipeDown)) {
         if (maxWidth > maxHeight && maxHeight < 560.dp) {
             Row(Modifier.fillMaxSize().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
@@ -240,16 +321,29 @@ private fun PlayerHeader(song: Song, p: Palette) {
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             val elsewhere = playingOn()
             Kicker(elsewhere?.let { "Playing on $it" } ?: "Now playing", color = if (elsewhere != null) p.accent else Ink.secondary)
-            song.album?.let {
-                Text(
-                    it,
-                    Modifier.padding(top = 2.dp).tap(enabled = song.albumId != null) { song.albumId?.let { id -> app.select(Tab.Library); app.navigate(Screen.Album(id)) } },
-                    style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                song.album.orEmpty(),
+                Modifier.padding(top = 2.dp).tap(enabled = song.albumId != null) { song.albumId?.let { id -> app.select(Tab.Library); app.navigate(Screen.Album(id)) } },
+                style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
         DeviceButton()
     }
+}
+
+/** Debounces brief buffering pauses on track change so cover scale and morphing Play/Pause don't flicker mid-skip. */
+@Composable
+private fun rememberVisuallyPlaying(playing: Boolean): Boolean {
+    var visual by remember { mutableStateOf(playing) }
+    LaunchedEffect(playing) {
+        if (playing) {
+            visual = true
+        } else {
+            delay(280)
+            visual = false
+        }
+    }
+    return visual
 }
 
 /** Cover, lyrics or queue, whichever page is open. */
@@ -260,18 +354,29 @@ private fun PlayerPages(song: Song, p: Palette, modifier: Modifier) {
         AnimatedContent(app.playerPage, transitionSpec = { fadeIn(tween(220, 60)) togetherWith fadeOut(tween(120)) }, label = "page") { page ->
             when (page) {
                 PlayerPage.Cover -> BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val expressive = LocalExpressive.current
+                    val now by app.core.nowPlaying.collectAsState()
+                    val visuallyPlaying = rememberVisuallyPlaying(now.playing)
+                    val artScale by animateFloatAsState(
+                        if (expressive && !visuallyPlaying) 0.92f else 1f,
+                        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
+                        label = "artScale",
+                    )
+                    val corner = if (expressive) 26.dp else 16.dp
                     val side = minOf(maxWidth, maxHeight)
                     Cover(
                         song.coverArt,
                         Modifier.size(side)
-                            .shadow(36.dp, RoundedCornerShape(16.dp), ambientColor = p.accent, spotColor = Color.Black)
+                            .graphicsLayer { scaleX = artScale; scaleY = artScale }
+                            .shadow(if (expressive) 18.dp else 36.dp, RoundedCornerShape(corner), clip = expressive, ambientColor = p.accent, spotColor = Color.Black)
                             .pointerInput(song.id) {
                                 var dx = 0f
                                 detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
                                     if (dx < -120) app.core.next() else if (dx > 120) app.core.previous()
                                 }) { _, d -> dx += d }
                             },
-                        size = 900, corner = 16.dp, serverId = app.core.serverIdOf(song.id),
+                        // Unify on size=600 (matches Album Detail & MediaSession) to prevent Navidrome cover-resize stampedes.
+                        size = 600, corner = corner, serverId = app.core.serverIdOf(song.id),
                     )
                 }
                 PlayerPage.Lyrics -> LyricsPane(Modifier.fillMaxSize())
@@ -306,7 +411,13 @@ private fun PlayerTitle(song: Song, compact: Boolean = false) {
     val starred = app.isStarred(song)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(song.title, style = display(if (compact) 22.sp else 26.sp, FontWeight.Black), maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                song.title,
+                Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                style = display(if (compact) 22.sp else 26.sp, FontWeight.Black),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     song.artist.orEmpty(),
@@ -335,11 +446,29 @@ private fun PlayerTitle(song: Song, compact: Boolean = false) {
 @Composable
 internal fun PlayerTransport(now: NowPlaying, p: Palette, modifier: Modifier = Modifier) {
     val app = LocalApp.current
+    val expressive = LocalExpressive.current
+    val haptics = LocalHapticFeedback.current
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         ShuffleButton(now, p.accent)
-        CircleIconButton(Icons.Default.SkipPrevious, "Previous", size = 52.dp) { app.core.previous() }
-        PlayCircle(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", size = 72.dp, glow = p.accent) { app.core.toggle() }
-        CircleIconButton(Icons.Default.SkipNext, "Next", size = 52.dp) { app.core.next() }
+        CircleIconButton(Icons.Default.SkipPrevious, "Previous", size = 52.dp) {
+            if (expressive) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            app.core.previous()
+        }
+        if (expressive) {
+            val visuallyPlaying = rememberVisuallyPlaying(now.playing)
+            ExpressivePlayButton(
+                if (visuallyPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                "Play/pause",
+                playing = visuallyPlaying,
+                size = 76.dp,
+            ) { app.core.toggle() }
+        } else {
+            PlayCircle(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", size = 72.dp, glow = p.accent) { app.core.toggle() }
+        }
+        CircleIconButton(Icons.Default.SkipNext, "Next", size = 52.dp) {
+            if (expressive) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            app.core.next()
+        }
         RepeatButton(now, p.accent)
     }
 }
@@ -379,33 +508,50 @@ private fun RepeatButton(now: NowPlaying, accent: Color) {
 @Composable
 internal fun SeekBar(now: NowPlaying, modifier: Modifier = Modifier, waveform: FloatArray? = null) {
     val app = LocalApp.current
+    val expressive = LocalExpressive.current
     val position = rememberPosition(now, 250)
     var drag by remember { mutableStateOf<Float?>(null) }
     val duration = now.durationMs.coerceAtLeast(1)
     val fraction = drag ?: (position.toFloat() / duration).coerceIn(0f, 1f)
+    val visuallyPlaying = rememberVisuallyPlaying(now.playing)
     Column(modifier.fillMaxWidth()) {
-        BoxWithConstraints(
-            Modifier
-                .fillMaxWidth()
-                .height(if (waveform != null) 44.dp else 24.dp)
-                .pointerInput(duration) {
-                    detectTapGestures { o -> app.core.seekTo((o.x / size.width * duration).toLong()) }
-                }
-                .pointerInput(duration) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { o -> drag = (o.x / size.width).coerceIn(0f, 1f) },
-                        onDragEnd = { drag?.let { app.core.seekTo((it * duration).toLong()) }; drag = null },
-                        onDragCancel = { drag = null },
-                    ) { change, _ -> drag = (change.position.x / size.width).coerceIn(0f, 1f) }
-                },
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (waveform != null) {
-                WaveformBars(waveform, fraction, dragging = drag != null)
+        // Constant 44dp height so switching between plain/wavy bar and loaded waveform never shifts layout vertically.
+        Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
+            if (expressive && waveform == null) {
+                WavySeekBar(
+                    fraction = fraction,
+                    playing = visuallyPlaying,
+                    dragging = drag != null,
+                    onFractionChange = { drag = it },
+                    onScrubEnd = { f -> app.core.seekTo((f * duration).toLong()); drag = null },
+                    onScrubCancel = { drag = null },
+                    onTap = { f -> app.core.seekTo((f * duration).toLong()) },
+                )
             } else {
-                val h = if (drag != null) 6.dp else 4.dp
-                Box(Modifier.fillMaxWidth().height(h).clip(CircleShape).background(Color.White.copy(alpha = 0.18f))) {
-                    Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.White))
+                BoxWithConstraints(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .pointerInput(duration) {
+                            detectTapGestures { o -> app.core.seekTo((o.x / size.width * duration).toLong()) }
+                        }
+                        .pointerInput(duration) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { o -> drag = (o.x / size.width).coerceIn(0f, 1f) },
+                                onDragEnd = { drag?.let { app.core.seekTo((it * duration).toLong()) }; drag = null },
+                                onDragCancel = { drag = null },
+                            ) { change, _ -> drag = (change.position.x / size.width).coerceIn(0f, 1f) }
+                        },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (waveform != null) {
+                        WaveformBars(waveform, fraction, dragging = drag != null)
+                    } else {
+                        val h = if (drag != null) 6.dp else 4.dp
+                        Box(Modifier.fillMaxWidth().height(h).clip(CircleShape).background(Color.White.copy(alpha = 0.18f))) {
+                            Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.White))
+                        }
+                    }
                 }
             }
         }
@@ -433,6 +579,10 @@ internal fun rememberWaveform(song: Song): FloatArray? {
 /** Rounded bars for each slice of the song; played ones white. */
 @Composable
 private fun WaveformBars(wave: FloatArray, fraction: Float, dragging: Boolean) {
+    val expressive = LocalExpressive.current
+    val scheme = MaterialTheme.colorScheme
+    val playedColor = if (expressive) scheme.primary else Color.White
+    val unplayedColor = if (expressive) scheme.onSurface.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.26f)
     val appear = remember(wave) { Animatable(0f) }
     LaunchedEffect(wave) { appear.animateTo(1f, tween(500)) }
     Canvas(Modifier.fillMaxWidth().height(if (dragging) 40.dp else 34.dp)) {
@@ -448,7 +598,7 @@ private fun WaveformBars(wave: FloatArray, fraction: Float, dragging: Boolean) {
             val h = maxOf(bar, size.height * (0.12f + 0.88f * level) * appear.value)
             val played = (i + 0.5f) / count <= fraction
             drawRoundRect(
-                if (played) Color.White else Color.White.copy(alpha = 0.26f),
+                if (played) playedColor else unplayedColor,
                 topLeft = Offset(i * step, (size.height - h) / 2),
                 size = Size(bar, h),
                 cornerRadius = CornerRadius(bar / 2),
@@ -464,22 +614,25 @@ private fun LyricsPeek(song: Song, now: NowPlaying, modifier: Modifier = Modifie
     val client = LocalClient.current
     val lyrics by load(client, song.id, cached = { if (app.core.serverIdOf(song.id) == null) client.cachedLyrics(song) else null }) { app.core.lyrics(song) }
     val lines = (lyrics as? Load.Ok)?.value?.let { l -> l.lines.filter { it.value.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { l.synced to it } }
-    AnimatedVisibility(lines != null && app.playerPage == PlayerPage.Cover, modifier, enter = fadeIn(tween(250, 100)), exit = ExitTransition.None) {
-        val (synced, list) = lines ?: return@AnimatedVisibility
-        val position = rememberPosition(now, 300)
-        val active = if (synced) list.indexOfLast { it.start <= position } else -1
-        AnimatedContent(
-            active,
-            Modifier.fillMaxWidth().tap { app.playerPage = PlayerPage.Lyrics },
-            transitionSpec = { (fadeIn() + slideInVertically { it / 4 }) togetherWith (fadeOut() + slideOutVertically { -it / 4 }) },
-            label = "line",
-        ) { i ->
-            val current = if (synced && i < 0) null else list[i.coerceAtLeast(0)]
-            val next = list.getOrNull(if (current == null) 0 else i.coerceAtLeast(0) + 1)
-            // Room for a two-line current line and the next one, so the cover doesn't jump between lines.
-            Column(Modifier.fillMaxWidth().heightIn(min = 84.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(current?.value ?: "♪", style = display(19.sp, FontWeight.Bold), color = Color.White, textAlign = TextAlign.Center)
-                next?.let { Text(it.value, Modifier.padding(top = 6.dp), style = display(19.sp, FontWeight.Bold), color = Ink.tertiary, textAlign = TextAlign.Center) }
+    if (app.playerPage != PlayerPage.Cover) return
+    // Fixed height reserves space while lyrics load or change length so the cover never jumps on track change.
+    Box(modifier.fillMaxWidth().height(88.dp), contentAlignment = Alignment.Center) {
+        AnimatedVisibility(lines != null, enter = fadeIn(tween(220)), exit = fadeOut(tween(150))) {
+            val (synced, list) = lines ?: return@AnimatedVisibility
+            val position = rememberPosition(now, 300)
+            val active = if (synced) list.indexOfLast { it.start <= position } else -1
+            AnimatedContent(
+                active,
+                Modifier.fillMaxWidth().tap { app.playerPage = PlayerPage.Lyrics },
+                transitionSpec = { (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 5 }) togetherWith (fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 5 }) },
+                label = "line",
+            ) { i ->
+                val current = if (synced && i < 0) null else list[i.coerceAtLeast(0)]
+                val next = list.getOrNull(if (current == null) 0 else i.coerceAtLeast(0) + 1)
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Text(current?.value ?: "♪", style = display(18.sp, FontWeight.Bold), color = Color.White, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    next?.let { Text(it.value, Modifier.padding(top = 4.dp), style = display(17.sp, FontWeight.Bold), color = Ink.tertiary, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
             }
         }
     }

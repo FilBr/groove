@@ -64,12 +64,12 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
 import coil3.compose.LocalPlatformContext
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
@@ -125,6 +126,24 @@ fun ImageRequest.Builder.withHeaders(headers: Map<String, String>): ImageRequest
     if (headers.isEmpty()) this
     else httpHeaders(NetworkHeaders.Builder().apply { headers.forEach { (k, v) -> set(k, v) } }.build())
 
+/** True when [img] is Navidrome's unresized 1024x1024 blue vinyl fallback PNG (transparent corners + royal blue disc). */
+internal fun isNavidromePlaceholder(img: coil3.Image): Boolean {
+    if (img.width != 1024 || img.height != 1024) return false
+    return runCatching {
+        val bmp = img.toImageBitmap()
+        if (bmp.width < 16 || bmp.height < 16) return@runCatching false
+        val corner = IntArray(1)
+        val groove = IntArray(1)
+        bmp.readPixels(corner, startX = 4, startY = 4, width = 1, height = 1)
+        bmp.readPixels(groove, startX = bmp.width / 4, startY = bmp.height / 2, width = 1, height = 1)
+        val alpha = (corner[0] ushr 24) and 0xFF
+        val r = (groove[0] ushr 16) and 0xFF
+        val g = (groove[0] ushr 8) and 0xFF
+        val b = groove[0] and 0xFF
+        alpha < 16 && r < 30 && g in 55..135 && b > 175
+    }.getOrDefault(true)
+}
+
 /** Cover art with the server's auth headers, a placeholder note while loading, and rounded corners. */
 @Composable
 fun Cover(
@@ -157,16 +176,81 @@ fun Cover(
     ) {
         Icon(Icons.Default.MusicNote, null, Modifier.size(22.dp), tint = Ink.tertiary)
         if (src != null) {
-            val request = remember(src, headers, sid, app.libraryVersion) {
+            val coverIdKey = if (direct == null) cover?.let { app.core.coverCacheKey(it, sid) } else null
+            val cacheKey = if (coverIdKey != null) "cover:$coverIdKey:$size" else discovery?.imageKey(direct.orEmpty())
+            val fallbackMemKey = if (coverIdKey != null && size > 300) {
+                val loader = coil3.SingletonImageLoader.get(context)
+                val k300 = coil3.memory.MemoryCache.Key("cover:$coverIdKey:300")
+                val k120 = coil3.memory.MemoryCache.Key("cover:$coverIdKey:120")
+                when {
+                    loader.memoryCache?.get(k300) != null -> k300
+                    loader.memoryCache?.get(k120) != null -> k120
+                    else -> null
+                }
+            } else null
+            var retryCount by remember(src, app.libraryVersion) { mutableStateOf(0) }
+            var hidingPlaceholder by remember(src, app.libraryVersion) { mutableStateOf(false) }
+            val request = remember(src, headers, sid, app.libraryVersion, retryCount) {
                 ImageRequest.Builder(context).data(src).withHeaders(headers).crossfade(true)
                     // Scopes cache keys per server so identical remote cover IDs never collide.
                     .apply {
-                        val key = if (direct == null) cover?.let { "cover:${app.core.coverCacheKey(it, sid)}:$size" } else discovery?.imageKey(direct)
-                        key?.let { memoryCacheKey(it); diskCacheKey(it) }
+                        if (direct == null && size in 1..960) size(coil3.size.Size.ORIGINAL)
+                        cacheKey?.let { memoryCacheKey(it); diskCacheKey(it) }
+                        fallbackMemKey?.let { placeholderMemoryCacheKey(it) }
+                        if (retryCount > 0) {
+                            memoryCachePolicy(coil3.request.CachePolicy.WRITE_ONLY)
+                            diskCachePolicy(coil3.request.CachePolicy.WRITE_ONLY)
+                        }
                     }
                     .build()
             }
-            AsyncImage(request, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            key(retryCount) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    modifier = Modifier.matchParentSize().alpha(if (hidingPlaceholder) 0f else 1f),
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { state ->
+                        val img = state.result.image
+                        // Navidrome returns its unresized 1024x1024 blue vinyl placeholder while busy extracting art; evict & retry off main thread.
+                        if (direct == null && size in 1..960 && img.width == 1024 && img.height == 1024) {
+                            val loader = coil3.SingletonImageLoader.get(context)
+                            val fromNetwork = state.result.dataSource == coil3.decode.DataSource.NETWORK
+                            val backoffMs = listOf(1000L, 2500L, 5000L, 10000L)
+                            app.core.scope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                                if (!isNavidromePlaceholder(img)) {
+                                    hidingPlaceholder = false
+                                    return@launch
+                                }
+                                hidingPlaceholder = retryCount < backoffMs.size
+                                cacheKey?.let { k ->
+                                    loader.memoryCache?.remove(coil3.memory.MemoryCache.Key(k))
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        runCatching { loader.diskCache?.remove(k) }
+                                    }
+                                }
+                                if (retryCount < backoffMs.size) {
+                                    if (fromNetwork) kotlinx.coroutines.delay(backoffMs[retryCount])
+                                    retryCount++
+                                }
+                            }
+                        } else {
+                            hidingPlaceholder = false
+                        }
+                    },
+                )
+            }
+            if (hidingPlaceholder && fallbackMemKey != null) {
+                val fallbackReq = remember(fallbackMemKey) {
+                    ImageRequest.Builder(context)
+                        .data(fallbackMemKey)
+                        .memoryCacheKey(fallbackMemKey)
+                        .networkCachePolicy(coil3.request.CachePolicy.DISABLED)
+                        .diskCachePolicy(coil3.request.CachePolicy.DISABLED)
+                        .build()
+                }
+                AsyncImage(fallbackReq, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            }
         }
     }
 }
@@ -220,8 +304,10 @@ fun rememberCoverPalette(coverArt: String?, serverId: String? = null): Palette? 
 fun AlbumTile(album: Album, modifier: Modifier = Modifier, subtitle: String? = album.artist) {
     val app = LocalApp.current
     val history = LocalSearchHistory.current
+    val expressive = LocalExpressive.current
+    val corner = if (expressive) 16.dp else 10.dp
     Column(modifier.tap { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }) {
-        Cover(album.coverArt, Modifier.fillMaxWidth().shadow(10.dp, RoundedCornerShape(10.dp)), corner = 10.dp, serverId = app.core.serverIdOf(album.id))
+        Cover(album.coverArt, Modifier.fillMaxWidth().shadow(if (expressive) 6.dp else 10.dp, RoundedCornerShape(corner), clip = expressive), corner = corner, serverId = app.core.serverIdOf(album.id))
         Spacer(Modifier.height(10.dp))
         Text(album.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (!subtitle.isNullOrEmpty()) {

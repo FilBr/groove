@@ -59,6 +59,8 @@ class Waveforms(context: Context, private val core: GrooveCore) {
             if (local != null) {
                 extractor.setDataSource(Uri.parse(local).path!!)
             } else {
+                // Let getCoverArt & stream startup clear Navidrome before triggering an ffmpeg transcode.
+                kotlinx.coroutines.delay(450L)
                 val client = core.client.value ?: return null
                 extractor.setDataSource(client.streamUrlFrom(song.id, 0, "mp3", 64), core.credentials.value?.headers.orEmpty())
             }

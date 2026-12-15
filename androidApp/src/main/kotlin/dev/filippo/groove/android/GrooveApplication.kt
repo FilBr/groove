@@ -56,13 +56,18 @@ class GrooveApplication : Application() {
         app = AppState(core, "${pkg.versionName} ($build)")
         val waveforms = Waveforms(this, core)
         app.waveform = { waveforms.get(it) }
-        app.onClearImageCache = { CoverContentProvider.clearCache(this) }
+        app.onClearImageCache = {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                CoverContentProvider.clearCache(this@GrooveApplication)
+            }
+        }
         app.updatesEnabled = BuildConfig.IN_APP_UPDATES_ENABLED
         app.updateDownloadDir = java.io.File(cacheDir, "updates").path
         app.onInstallUpdate = { path -> installUpdateApk(path) }
         if (BuildConfig.IN_APP_UPDATES_ENABLED) core.updater.checkOnLaunch(app.version)
         watchNetwork(core)
         keepAwakeWhileCasting(core)
+        watchHomeWidget(core)
         // Wi-Fi drops broadcasts without it, so other Groove devices at home couldn't find this one.
         getSystemService(WifiManager::class.java).createMulticastLock("groove:devices").apply { setReferenceCounted(false) }.acquire()
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
@@ -127,6 +132,24 @@ class GrooveApplication : Application() {
             combine(core.cast.active, core.player.state) { target, s -> target != null && s.playing }.distinctUntilChanged().collect { on ->
                 if (on) { wake.acquire(); wifi.acquire() } else { wake.release(); wifi.release() }
             }
+        }
+    }
+
+    private fun watchHomeWidget(core: GrooveCore) {
+        var lastCoverArt: String? = null
+        var lastBitmap: android.graphics.Bitmap? = null
+        MainScope().launch {
+            core.nowPlaying
+                .distinctUntilChanged { a, b -> a.current?.id == b.current?.id && a.current?.coverArt == b.current?.coverArt && a.playing == b.playing }
+                .collect { now ->
+                    if (!GrooveWidgetProvider.hasActiveWidgets(this@GrooveApplication)) return@collect
+                    val cover = now.current?.coverArt
+                    if (cover != lastCoverArt) {
+                        lastCoverArt = cover
+                        lastBitmap = cover?.let { runCatching { dev.filippo.groove.ui.loadSessionCover(this@GrooveApplication, core, it, 300) }.getOrNull() }
+                    }
+                    GrooveWidgetProvider.updateAll(this@GrooveApplication, now, lastBitmap)
+                }
         }
     }
 

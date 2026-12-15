@@ -3,6 +3,7 @@ package dev.filippo.groove.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import dev.filippo.groove.discover.AcquireBackend
 import androidx.compose.material3.SliderDefaults
@@ -100,20 +102,30 @@ internal fun SettingsGroup(
     trailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val expressive = LocalExpressive.current
+    val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth()) {
         if (title != null || trailing != null) Row(
-            Modifier.padding(start = 6.dp, end = 2.dp, bottom = 6.dp),
+            Modifier.padding(start = if (expressive) 10.dp else 6.dp, end = 2.dp, bottom = if (expressive) 8.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (title != null) Kicker(title, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+            if (title != null) {
+                if (expressive) {
+                    Text(title, Modifier.weight(1f), style = body(13.sp, FontWeight.SemiBold, scheme.primary))
+                } else {
+                    Kicker(title, Modifier.weight(1f))
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
             trailing?.invoke()
         }
         Column(
-            Modifier.fillMaxWidth().glassCard(radius = 18.dp).padding(horizontal = 14.dp, vertical = 4.dp),
+            Modifier.fillMaxWidth().glassCard(radius = if (expressive) 24.dp else 18.dp).padding(horizontal = if (expressive) 16.dp else 14.dp, vertical = if (expressive) 6.dp else 4.dp),
             content = content,
         )
-        if (footer != null) Text(footer, Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp), style = body(12.sp, color = Ink.secondary))
+        if (footer != null) Text(footer, Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp), style = body(12.sp, color = Ink.secondary))
     }
 }
 
@@ -123,13 +135,23 @@ internal fun GroupContent(content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 
 @Composable
-internal fun RowDivider() = Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.hairline))
+internal fun RowDivider() {
+    val color = if (LocalExpressive.current) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f) else Ink.hairline
+    Box(Modifier.fillMaxWidth().height(1.dp).background(color))
+}
 
 @Composable
 internal fun RowShell(onClick: (() -> Unit)?, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
+    val expressive = LocalExpressive.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
-            .then(if (onClick != null) Modifier.tap(enabled = enabled, onClick = onClick) else Modifier)
+        Modifier.fillMaxWidth().heightIn(min = if (expressive) 48.dp else 44.dp).clip(RoundedCornerShape(if (expressive) 14.dp else 10.dp))
+            .then(
+                when {
+                    onClick == null -> Modifier
+                    expressive -> Modifier.clickable(enabled = enabled, onClick = onClick)
+                    else -> Modifier.tap(enabled = enabled, onClick = onClick)
+                },
+            )
             .alpha(if (enabled) 1f else 0.45f).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -147,11 +169,19 @@ internal fun RowLabel(label: String, detail: String?, modifier: Modifier, color:
 /** Building block 2a: Toggle row. */
 @Composable
 internal fun ToggleRow(label: String, detail: String? = null, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    val expressive = LocalExpressive.current
+    val scheme = MaterialTheme.colorScheme
     RowShell({ onChange(!checked) }, enabled) {
         RowLabel(label, detail, Modifier.weight(1f))
         Switch(
             checked, onChange, enabled = enabled,
-            colors = SwitchDefaults.colors(
+            colors = if (expressive) SwitchDefaults.colors(
+                checkedTrackColor = scheme.primary,
+                checkedThumbColor = scheme.onPrimary,
+                uncheckedTrackColor = scheme.surfaceContainerHighest,
+                uncheckedBorderColor = scheme.outline,
+                uncheckedThumbColor = scheme.outline,
+            ) else SwitchDefaults.colors(
                 checkedTrackColor = Color.White, checkedThumbColor = Color.Black,
                 uncheckedTrackColor = Ink.fill, uncheckedBorderColor = Ink.stroke, uncheckedThumbColor = Ink.secondary,
             ),

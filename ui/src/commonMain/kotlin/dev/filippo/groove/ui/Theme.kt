@@ -92,11 +92,20 @@ object Ink {
     val fill = Color.White.copy(alpha = 0.1f)
 }
 
-/** Display face for headlines: serif in Editorial style, crisp sans in Modern and Minimal. */
+/** Display face for headlines: expressive sans in Material 3 Expressive, serif in Editorial, crisp sans in Modern and Minimal. */
 @Composable
 fun display(size: TextUnit, weight: FontWeight = FontWeight.Bold): TextStyle {
-    val family = if ((activePrefs?.visualStyle ?: VisualStyle.Editorial) == VisualStyle.Editorial) serifFamily() else FontFamily.SansSerif
-    return TextStyle(fontFamily = family, fontWeight = weight, fontSize = size, lineHeight = size * 1.1f, letterSpacing = (-0.01).em, color = Ink.primary)
+    val expressive = LocalExpressive.current
+    val family = if (!expressive && (activePrefs?.visualStyle ?: VisualStyle.Editorial) == VisualStyle.Editorial) serifFamily() else FontFamily.SansSerif
+    val color = if (expressive) MaterialTheme.colorScheme.onSurface else Ink.primary
+    return TextStyle(
+        fontFamily = family,
+        fontWeight = if (expressive && weight == FontWeight.Bold) FontWeight.ExtraBold else weight,
+        fontSize = size,
+        lineHeight = size * 1.1f,
+        letterSpacing = if (expressive) (-0.02).em else (-0.01).em,
+        color = color,
+    )
 }
 
 @Composable
@@ -119,9 +128,10 @@ fun Kicker(text: String, modifier: Modifier = Modifier, size: TextUnit = 10.sp, 
     Text(text.uppercase(), modifier, style = kicker(size), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
-/** Short white bar used under headlines. */
+/** Short white bar used under headlines (omitted in Material 3 Expressive for cleaner Android 16 headers). */
 @Composable
 fun TitleRule(modifier: Modifier = Modifier, width: Dp = 48.dp) {
+    if (LocalExpressive.current) return
     Box(modifier.width(width).height(3.dp).background(Color.White))
 }
 
@@ -144,25 +154,43 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, size: TextUnit =
     }
 }
 
-/** Frosted card: a dark translucent fill with a hairline border, floating over the ambient backdrop. */
-fun Modifier.glassCard(radius: Dp = 22.dp, tint: Color = Color.Transparent, shadow: Boolean = false): Modifier {
-    val shape = RoundedCornerShape(radius)
-    return this
-        .then(if (shadow) Modifier.shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f)) else Modifier)
-        .clip(shape)
-        .background(Color(0x40150F1C))
-        .background(Brush.horizontalGradient(listOf(tint.copy(alpha = tint.alpha * 0.16f), Color.Transparent)))
-        .border(1.dp, Ink.stroke, shape)
+/** Frosted card in glass mode; clean tonal Material 3 Expressive container when M3 Expressive is enabled. */
+fun Modifier.glassCard(radius: Dp = 22.dp, tint: Color = Color.Transparent, shadow: Boolean = false): Modifier = composed {
+    if (LocalExpressive.current) {
+        val scheme = MaterialTheme.colorScheme
+        val shape = RoundedCornerShape(maxOf(radius, 22.dp))
+        Modifier
+            .then(if (shadow) Modifier.shadow(10.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f)) else Modifier)
+            .clip(shape)
+            .background(scheme.surfaceContainer)
+            .then(if (tint.alpha > 0f) Modifier.background(Brush.horizontalGradient(listOf(tint.copy(alpha = tint.alpha * 0.14f), Color.Transparent))) else Modifier)
+    } else {
+        val shape = RoundedCornerShape(radius)
+        Modifier
+            .then(if (shadow) Modifier.shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f)) else Modifier)
+            .clip(shape)
+            .background(Color(0x40150F1C))
+            .background(Brush.horizontalGradient(listOf(tint.copy(alpha = tint.alpha * 0.16f), Color.Transparent)))
+            .border(1.dp, Ink.stroke, shape)
+    }
 }
 
 /** Opaque card for dialogs, which have no page behind them to frost. */
-fun Modifier.dialogCard(): Modifier {
-    val shape = RoundedCornerShape(24.dp)
-    return this
-        .shadow(24.dp, shape, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))
-        .clip(shape)
-        .background(Color(0xFF1B1A21))
-        .border(1.dp, Ink.stroke, shape)
+fun Modifier.dialogCard(): Modifier = composed {
+    if (LocalExpressive.current) {
+        val shape = RoundedCornerShape(28.dp)
+        Modifier
+            .shadow(20.dp, shape, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.45f))
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+    } else {
+        val shape = RoundedCornerShape(24.dp)
+        Modifier
+            .shadow(24.dp, shape, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))
+            .clip(shape)
+            .background(Color(0xFF1B1A21))
+            .border(1.dp, Ink.stroke, shape)
+    }
 }
 
 /** Runs [action] on a right-click (mouse or trackpad); touch screens use long-press instead. */
@@ -218,71 +246,126 @@ private fun Pill(
     }
 }
 
-/** Solid white pill, the primary action. */
+/** Solid white pill (or M3 primary pill in Expressive mode), the primary action. */
 @Composable
-fun AccentButton(title: String, icon: ImageVector?, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) =
-    Pill(title, icon, Color.Black, Color.White.copy(alpha = if (enabled || busy) 1f else 0.4f), null, 40.dp, modifier, true, enabled && !busy, onClick, busy)
+fun AccentButton(title: String, icon: ImageVector?, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
+    val expressive = LocalExpressive.current
+    val scheme = MaterialTheme.colorScheme
+    val fg = if (expressive) scheme.onPrimary else Color.Black
+    val bg = (if (expressive) scheme.primary else Color.White).copy(alpha = if (enabled || busy) 1f else 0.4f)
+    Pill(title, icon, fg, bg, null, if (expressive) 44.dp else 40.dp, modifier, !expressive, enabled && !busy, onClick, busy)
+}
 
-/** Translucent pill, the secondary action. */
+/** Translucent pill (or M3 tonal button in Expressive mode), the secondary action. */
 @Composable
-fun OutlineButton(title: String, icon: ImageVector?, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
-    Pill(title, icon, Color.White, Ink.fill, Color.White.copy(alpha = 0.2f), 40.dp, modifier, true, enabled, onClick)
+fun OutlineButton(title: String, icon: ImageVector?, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val expressive = LocalExpressive.current
+    val scheme = MaterialTheme.colorScheme
+    Pill(
+        title, icon,
+        if (expressive) scheme.onSecondaryContainer else Color.White,
+        if (expressive) scheme.secondaryContainer else Ink.fill,
+        if (expressive) null else Color.White.copy(alpha = 0.2f),
+        if (expressive) 44.dp else 40.dp,
+        modifier, !expressive, enabled, onClick,
+    )
+}
 
 /** Small sentence-case pill for section actions. */
 @Composable
-fun PillButton(title: String, icon: ImageVector? = null, filled: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
-    Pill(
-        title, icon, if (filled) Color.Black else Color.White,
-        if (filled) Color.White.copy(alpha = if (enabled) 1f else 0.4f) else Ink.fill, null, 34.dp, modifier, false, enabled, onClick,
-    )
+fun PillButton(title: String, icon: ImageVector? = null, filled: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val expressive = LocalExpressive.current
+    val scheme = MaterialTheme.colorScheme
+    val fg = when {
+        expressive && filled -> scheme.onPrimary
+        expressive -> scheme.onSecondaryContainer
+        filled -> Color.Black
+        else -> Color.White
+    }
+    val bg = when {
+        expressive && filled -> scheme.primary.copy(alpha = if (enabled) 1f else 0.4f)
+        expressive -> scheme.secondaryContainer
+        filled -> Color.White.copy(alpha = if (enabled) 1f else 0.4f)
+        else -> Ink.fill
+    }
+    Pill(title, icon, fg, bg, null, if (expressive) 36.dp else 34.dp, modifier, false, enabled, onClick)
+}
 
 @Composable
 fun FilterChip(title: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val expressive = LocalExpressive.current
+    val scheme = MaterialTheme.colorScheme
+    val shape = if (expressive) RoundedCornerShape(14.dp) else CircleShape
+    val bg = when {
+        expressive && selected -> scheme.secondaryContainer
+        expressive -> scheme.surfaceContainerHigh
+        selected -> Color.White
+        else -> Ink.fill
+    }
+    val fg = when {
+        expressive && selected -> scheme.onSecondaryContainer
+        expressive -> scheme.onSurfaceVariant
+        selected -> Color.Black
+        else -> Color.White
+    }
     Box(
         modifier
-            .height(34.dp)
-            .clip(CircleShape)
-            .background(if (selected) Color.White else Ink.fill)
+            .height(if (expressive) 36.dp else 34.dp)
+            .clip(shape)
+            .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 15.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(title, style = body(13.sp, FontWeight.SemiBold), color = if (selected) Color.Black else Color.White, maxLines = 1)
+        Text(title, style = body(13.sp, FontWeight.SemiBold), color = fg, maxLines = 1)
     }
 }
 
-/** Round glass icon button. */
+/** Round glass icon button (or M3 tonal icon button in Expressive mode). */
 @Composable
 fun CircleIconButton(icon: ImageVector, description: String?, modifier: Modifier = Modifier, size: Dp = 40.dp, tint: Color = Color.White, onClick: () -> Unit) {
+    val expressive = LocalExpressive.current
+    val scheme = MaterialTheme.colorScheme
     Box(
-        modifier.size(size).clip(CircleShape).background(Color.Black.copy(alpha = 0.25f)).border(1.dp, Ink.stroke, CircleShape).clickable(onClick = onClick),
+        modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(if (expressive) scheme.surfaceContainerHigh else Color.Black.copy(alpha = 0.25f))
+            .then(if (expressive) Modifier else Modifier.border(1.dp, Ink.stroke, CircleShape))
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, description, Modifier.size(size * 0.45f), tint = tint) }
+    ) { Icon(icon, description, Modifier.size(size * 0.45f), tint = if (expressive && tint == Color.White) scheme.onSurface else tint) }
 }
 
 /** Plain icon button with a soft circular highlight when on. */
 @Composable
 fun BarIcon(icon: ImageVector, description: String?, on: Boolean = false, accent: Color = Color.White, size: Dp = 40.dp, enabled: Boolean = true, onClick: () -> Unit) {
+    val expressive = LocalExpressive.current
+    val scheme = MaterialTheme.colorScheme
+    val activeBg = if (expressive) scheme.secondaryContainer else accent.copy(alpha = 0.18f)
+    val activeTint = if (expressive) scheme.onSecondaryContainer else accent
     Box(
-        Modifier.size(size).clip(CircleShape).background(if (on) accent.copy(alpha = 0.18f) else Color.Transparent).clickable(enabled = enabled, onClick = onClick),
+        Modifier.size(size).clip(CircleShape).background(if (on) activeBg else Color.Transparent).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, description, Modifier.size(size * 0.5f), tint = if (on) accent else if (enabled) Ink.secondary else Ink.tertiary)
+        Icon(icon, description, Modifier.size(size * 0.5f), tint = if (on) activeTint else if (enabled) Ink.secondary else Ink.tertiary)
     }
 }
 
-/** Round white play button. */
+/** Round white play button (or M3 expressive primary button). */
 @Composable
 fun PlayCircle(icon: ImageVector, description: String?, size: Dp = 44.dp, glow: Color = Color.Transparent, onClick: () -> Unit) {
+    val expressive = LocalExpressive.current
+    val scheme = MaterialTheme.colorScheme
     Box(
         Modifier
             .size(size)
-            .shadow(14.dp, CircleShape, ambientColor = glow, spotColor = glow)
+            .then(if (expressive) Modifier else Modifier.shadow(14.dp, CircleShape, ambientColor = glow, spotColor = glow))
             .clip(CircleShape)
-            .background(Color.White)
+            .background(if (expressive) scheme.primary else Color.White)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, description, Modifier.size(size * 0.46f), tint = Color.Black) }
+    ) { Icon(icon, description, Modifier.size(size * 0.46f), tint = if (expressive) scheme.onPrimary else Color.Black) }
 }
 
 /** Soft light sweep across placeholder shapes while content loads. */

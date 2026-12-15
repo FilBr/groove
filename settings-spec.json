@@ -226,6 +226,20 @@
           "composePattern": "visualStylePref"
         },
         {
+          "id": "materialExpressive",
+          "prefKey": { "compose": "materialExpressive" },
+          "platforms": ["android"],
+          "synced": false,
+          "composePattern": "materialExpressivePref"
+        },
+        {
+          "id": "dynamicColor",
+          "prefKey": { "compose": "dynamicColor" },
+          "platforms": ["android"],
+          "synced": false,
+          "composePattern": "dynamicColorPref"
+        },
+        {
           "id": "sectionStyles",
           "prefKey": { "macos": "ui.sectionStyles", "ios": "ui.sectionStyles", "compose": "sectionStyles" },
           "platforms": ["macos", "ios", "android", "windows", "linux"],

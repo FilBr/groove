@@ -3,9 +3,12 @@ package dev.filippo.groove.ui
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -64,6 +67,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -83,53 +87,67 @@ private val Tab.icon: ImageVector
     }
 
 @Composable
-fun App(app: AppState) {
-    MaterialTheme(colorScheme = AppColors) {
-        val platformContext = coil3.compose.LocalPlatformContext.current
-        LaunchedEffect(app.libraryVersion) {
-            if (app.libraryVersion > 0) {
-                val loader = coil3.SingletonImageLoader.get(platformContext)
-                loader.memoryCache?.clear()
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    runCatching { loader.diskCache?.clear() }
-                }
+fun App(app: AppState, predictiveBackProgress: Float = 0f) {
+    val client by app.core.client.collectAsState()
+    val now by app.core.nowPlaying.collectAsState()
+    val expressive = isAndroidPlatform() && app.prefs.materialExpressive
+    val c = client
+    val platformContext = coil3.compose.LocalPlatformContext.current
+    LaunchedEffect(app, platformContext) {
+        app.onClearCoilCache = {
+            val loader = coil3.SingletonImageLoader.get(platformContext)
+            loader.memoryCache?.clear()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { loader.diskCache?.clear() }
             }
         }
-        val client by app.core.client.collectAsState()
-        val now by app.core.nowPlaying.collectAsState()
-        val c = client
-        LaunchedEffect(app.tabs) { if (app.tab !in app.tabs && app.tabs.isNotEmpty()) app.select(app.tabs.first()) }
-        CompositionLocalProvider(LocalApp provides app) {
-            Box(Modifier.fillMaxSize().background(AppColors.background)) {
-                if (c == null) {
+    }
+    LaunchedEffect(app.tabs) { if (app.tab !in app.tabs && app.tabs.isNotEmpty()) app.select(app.tabs.first()) }
+    CompositionLocalProvider(
+        LocalApp provides app,
+        LocalExpressive provides expressive,
+        LocalPredictiveBackProgress provides predictiveBackProgress,
+    ) {
+        if (c == null) {
+            val scheme = if (expressive) rememberExpressiveColorScheme(Palette.Fallback, app.prefs.dynamicColor) else AppColors
+            MaterialTheme(colorScheme = scheme) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     AmbientBackground(Palette.Fallback)
                     LoginScreen(app)
-                } else if (!app.setupDone) {
-                    AmbientBackground(Palette.Fallback)
-                    SetupScreen(app)
-                } else {
-                    CompositionLocalProvider(LocalClient provides c) {
-                        val nowPalette = rememberCoverPalette(now.current?.coverArt, app.core.serverIdOf(now.current?.id))
-                        val haze = rememberHazeState()
-                        AmbientBackground(
-                            app.pagePalette ?: nowPalette ?: Palette.Fallback,
-                            Modifier.hazeSource(haze),
-                            // Still while paused or covered by the player: every step re-blurs the frosted bars.
-                            drifting = now.playing && !app.playerOpen && app.visible,
-                        )
-                        BoxWithConstraints(Modifier.fillMaxSize()) {
-                            when {
-                                // A phone on its side: too short for the wide layout's player bar and side panel.
-                                maxWidth > maxHeight && maxHeight < 560.dp -> RailLayout(app, haze)
-                                maxWidth >= 840.dp -> WideLayout(app)
-                                // Small tablets, unfolded foldables and split screen.
-                                maxWidth >= 600.dp -> RailLayout(app, haze)
-                                else -> PhoneLayout(app, haze)
+                }
+            }
+        } else {
+            CompositionLocalProvider(LocalClient provides c) {
+                val nowPalette = rememberCoverPalette(now.current?.coverArt, app.core.serverIdOf(now.current?.id))
+                val activePalette = app.pagePalette ?: nowPalette ?: Palette.Fallback
+                val scheme = if (expressive) rememberExpressiveColorScheme(activePalette, app.prefs.dynamicColor) else AppColors
+                MaterialTheme(colorScheme = scheme) {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                        if (!app.setupDone) {
+                            AmbientBackground(Palette.Fallback)
+                            SetupScreen(app)
+                        } else {
+                            val haze = rememberHazeState()
+                            AmbientBackground(
+                                activePalette,
+                                if (expressive) Modifier else Modifier.hazeSource(haze),
+                                // Still while paused or covered by the player: every step re-blurs the frosted bars.
+                                drifting = now.playing && !app.playerOpen && app.visible,
+                            )
+                            BoxWithConstraints(Modifier.fillMaxSize()) {
+                                when {
+                                    // A phone on its side: too short for the wide layout's player bar and side panel.
+                                    maxWidth > maxHeight && maxHeight < 560.dp -> RailLayout(app, haze)
+                                    maxWidth >= 840.dp -> WideLayout(app)
+                                    // Small tablets, unfolded foldables and split screen.
+                                    maxWidth >= 600.dp -> RailLayout(app, haze)
+                                    else -> PhoneLayout(app, haze)
+                                }
+                                MessageToast(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
                             }
-                            MessageToast(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
+                            PlaylistPicker()
+                            ArtistPicker()
                         }
-                        PlaylistPicker()
-                        ArtistPicker()
                     }
                 }
             }
@@ -140,10 +158,24 @@ fun App(app: AppState) {
 @Composable
 internal fun ScreenContent(app: AppState) {
     val holder = rememberSaveableStateHolder()
-    val key = "${app.tab}-${app.stack.size}-${app.screen}"
-    AnimatedContent(key, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "screen") { k ->
-        holder.SaveableStateProvider(k) {
-            val screen = app.stack.lastOrNull() ?: return@SaveableStateProvider
+    val expressive = LocalExpressive.current
+    val stateKey = Triple(app.tab, app.stack.size, app.screen)
+    AnimatedContent(
+        stateKey,
+        transitionSpec = {
+            if (!expressive || initialState.first != targetState.first) {
+                fadeIn(tween(160)) togetherWith fadeOut(tween(110))
+            } else if (targetState.second > initialState.second) {
+                (fadeIn(tween(200)) + slideInHorizontally(tween(220)) { it / 12 }) togetherWith
+                    (fadeOut(tween(140)) + slideOutHorizontally(tween(200)) { -it / 18 })
+            } else {
+                (fadeIn(tween(180)) + slideInHorizontally(tween(200)) { -it / 18 }) togetherWith
+                    (fadeOut(tween(140)) + slideOutHorizontally(tween(200)) { it / 12 })
+            }
+        },
+        label = "screen",
+    ) { (tab, depth, screen) ->
+        holder.SaveableStateProvider("$tab-$depth-$screen") {
             when (screen) {
                 is Screen.Root -> when (screen.tab) {
                     Tab.Home -> HomeScreen()
@@ -170,42 +202,79 @@ internal fun ScreenContent(app: AppState) {
 private fun PhoneLayout(app: AppState, haze: HazeState) {
     val now by app.core.nowPlaying.collectAsState()
     val hasSong = now.current != null
+    val expressive = LocalExpressive.current
+    val backProgress = LocalPredictiveBackProgress.current
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val chrome = 64.dp + (if (hasSong) 72.dp else 0.dp) + bottom + 16.dp
+    val navHeight = if (expressive) 84.dp else 64.dp
+    val chrome = navHeight + (if (hasSong) 74.dp else 0.dp) + bottom + 16.dp
+    val screenBack = if (!app.playerOpen && app.stack.size > 1) backProgress else 0f
 
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().hazeSource(haze, zIndex = 1f)) {
+        Box(
+            Modifier.fillMaxSize()
+                .then(if (expressive) Modifier else Modifier.hazeSource(haze, zIndex = 1f))
+                .graphicsLayer {
+                    if (screenBack > 0f) {
+                        val s = 1f - 0.06f * screenBack
+                        scaleX = s
+                        scaleY = s
+                        translationX = 28.dp.toPx() * screenBack
+                        shape = RoundedCornerShape(24.dp * screenBack)
+                        clip = true
+                    }
+                },
+        ) {
             CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = top, bottom = chrome), LocalBackInset provides if (app.stack.size > 1) 36.dp else 0.dp) {
                 ScreenContent(app)
             }
         }
         if (app.stack.size > 1) {
             Box(Modifier.statusBarsPadding().padding(start = 12.dp, top = 6.dp)) {
-                Box(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.35f))) {
+                if (expressive) {
                     CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { app.back() }
+                } else {
+                    Box(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.35f))) {
+                        CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { app.back() }
+                    }
                 }
             }
         }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             OfflineBanner(Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 10.dp).padding(bottom = 8.dp))
             SelectionBar(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp))
-            MiniPlayer(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp))
-            Box(
-                Modifier.fillMaxWidth()
-                    .hazeBlur(HazeInput.Sources(haze), frosted)
-                    .background(Color.Black.copy(alpha = 0.32f))
-                    .drawBehind { drawLine(Ink.hairline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
-                    .navigationBarsPadding()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            ) { BottomTabs(app) }
+            MiniPlayer(Modifier.padding(horizontal = if (expressive) 14.dp else 10.dp).padding(bottom = if (expressive) 2.dp else 8.dp))
+            if (expressive) {
+                ExpressiveFloatingNavBar(app)
+            } else {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .hazeBlur(HazeInput.Sources(haze), frosted)
+                        .background(Color.Black.copy(alpha = 0.32f))
+                        .drawBehind { drawLine(Ink.hairline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
+                        .navigationBarsPadding()
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) { BottomTabs(app) }
+            }
         }
         AnimatedVisibility(
             app.playerOpen && hasSong,
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
         ) {
-            Box(Modifier.fillMaxSize()) {
+            val playerBack = if (app.playerOpen) backProgress else 0f
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
+                    if (playerBack > 0f) {
+                        val s = 1f - 0.10f * playerBack
+                        scaleX = s
+                        scaleY = s
+                        translationY = 120.dp.toPx() * playerBack
+                        shape = RoundedCornerShape(28.dp * playerBack)
+                        clip = true
+                    }
+                },
+            ) {
                 AmbientBackground(rememberNowPalette() ?: Palette.Fallback, drifting = now.playing && app.visible)
                 NowPlayingScreen(Modifier.systemBarsPadding())
             }
@@ -213,51 +282,75 @@ private fun PhoneLayout(app: AppState, haze: HazeState) {
     }
 }
 
-/** Phone in landscape or a medium-width screen: a frosted rail of tabs on the side, the mini player under the content. */
+/** Phone in landscape or a medium-width screen: a frosted rail (or M3 NavigationRail) on the side, mini player under content. */
 @Composable
 private fun RailLayout(app: AppState, haze: HazeState) {
     val now by app.core.nowPlaying.collectAsState()
     val hasSong = now.current != null
+    val expressive = LocalExpressive.current
+    val backProgress = LocalPredictiveBackProgress.current
     val top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
-    val chrome = (if (hasSong) 72.dp else 0.dp) + bottom + 16.dp
+    val chrome = (if (hasSong) 74.dp else 0.dp) + bottom + 16.dp
 
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
-            Column(
-                Modifier.fillMaxHeight()
-                    .hazeBlur(HazeInput.Sources(haze), frosted)
-                    .background(Color.Black.copy(alpha = 0.32f))
-                    .drawBehind { drawLine(Ink.hairline, Offset(size.width, 0f), Offset(size.width, size.height), 1.dp.toPx()) }
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
-                    .width(76.dp)
-                    .padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                app.tabs.forEach { t ->
-                    val on = app.tab == t
-                    Column(
-                        Modifier.width(64.dp).clip(RoundedCornerShape(14.dp))
-                            .background(if (on) Color.White.copy(alpha = 0.12f) else Color.Transparent)
-                            .tap { app.select(t) }.padding(vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Icon(t.icon, t.label, Modifier.size(22.dp), tint = if (on) Color.White else Ink.tertiary)
-                        Text(t.label, Modifier.padding(top = 2.dp), style = body(10.sp, if (on) FontWeight.SemiBold else FontWeight.Medium, if (on) Color.White else Ink.tertiary), maxLines = 1)
+            if (expressive) {
+                ExpressiveNavRail(app)
+            } else {
+                Column(
+                    Modifier.fillMaxHeight()
+                        .hazeBlur(HazeInput.Sources(haze), frosted)
+                        .background(Color.Black.copy(alpha = 0.32f))
+                        .drawBehind { drawLine(Ink.hairline, Offset(size.width, 0f), Offset(size.width, size.height), 1.dp.toPx()) }
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
+                        .width(76.dp)
+                        .padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    app.tabs.forEach { t ->
+                        val on = app.tab == t
+                        Column(
+                            Modifier.width(64.dp).clip(RoundedCornerShape(14.dp))
+                                .background(if (on) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+                                .tap { app.select(t) }.padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Icon(t.icon, t.label, Modifier.size(22.dp), tint = if (on) Color.White else Ink.tertiary)
+                            Text(t.label, Modifier.padding(top = 2.dp), style = body(10.sp, if (on) FontWeight.SemiBold else FontWeight.Medium, if (on) Color.White else Ink.tertiary), maxLines = 1)
+                        }
                     }
                 }
             }
             Box(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))) {
-                Box(Modifier.fillMaxSize().hazeSource(haze, zIndex = 1f)) {
+                val screenBack = if (!app.playerOpen && app.stack.size > 1) backProgress else 0f
+                Box(
+                    Modifier.fillMaxSize()
+                        .then(if (expressive) Modifier else Modifier.hazeSource(haze, zIndex = 1f))
+                        .graphicsLayer {
+                            if (screenBack > 0f) {
+                                val s = 1f - 0.06f * screenBack
+                                scaleX = s
+                                scaleY = s
+                                translationX = 28.dp.toPx() * screenBack
+                                shape = RoundedCornerShape(24.dp * screenBack)
+                                clip = true
+                            }
+                        },
+                ) {
                     CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = top, bottom = chrome), LocalBackInset provides if (app.stack.size > 1) 36.dp else 0.dp) {
                         ScreenContent(app)
                     }
                 }
                 if (app.stack.size > 1) {
                     Box(Modifier.padding(start = 12.dp, top = top + 6.dp)) {
-                        Box(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.35f))) {
+                        if (expressive) {
                             CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { app.back() }
+                        } else {
+                            Box(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.35f))) {
+                                CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { app.back() }
+                            }
                         }
                     }
                 }
@@ -276,7 +369,19 @@ private fun RailLayout(app: AppState, haze: HazeState) {
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
         ) {
-            Box(Modifier.fillMaxSize()) {
+            val playerBack = if (app.playerOpen) backProgress else 0f
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
+                    if (playerBack > 0f) {
+                        val s = 1f - 0.10f * playerBack
+                        scaleX = s
+                        scaleY = s
+                        translationY = 120.dp.toPx() * playerBack
+                        shape = RoundedCornerShape(28.dp * playerBack)
+                        clip = true
+                    }
+                },
+            ) {
                 AmbientBackground(rememberNowPalette() ?: Palette.Fallback, drifting = now.playing && app.visible)
                 NowPlayingScreen(Modifier.safeDrawingPadding())
             }
