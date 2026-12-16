@@ -14,7 +14,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$(swift build -c release --arch arm64 --show-bin-path)/Groove" "$app/Contents/MacOS/"
 # SwiftPM records the deployment target as the SDK version, which puts the app in old-style compatibility mode
-vtool -set-build-version macos 15.0 "$(xcrun --show-sdk-version)" -replace -output "$app/Contents/MacOS/Groove" "$app/Contents/MacOS/Groove"
+vtool -set-build-version macos 15.0 "$(xcrun --sdk macosx --show-sdk-version)" -replace -output "$app/Contents/MacOS/Groove" "$app/Contents/MacOS/Groove"
 cp Info.plist "$app/Contents/"
 [[ -f AppIcon.icns ]] && cp AppIcon.icns "$app/Contents/Resources/"
 cp Resources/*.jpg "$app/Contents/Resources/"

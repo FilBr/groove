@@ -748,7 +748,7 @@ private fun WideLyrics(app: AppState, modifier: Modifier) {
                             song.coverArt,
                             Modifier.size(if (showLyricsCol) coverSize else soloCoverSize)
                                 .shadow(28.dp, RoundedCornerShape(18.dp)),
-                            size = 900, corner = 18.dp, serverId = sid,
+                            size = 600, corner = 18.dp, serverId = sid,
                         )
                         Spacer(Modifier.height(if (threeColumns) 16.dp else 22.dp))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -79,20 +79,23 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
 
     private fun eventLoop() {
         while (running) {
-            val event = mpv.mpv_wait_event(handle, -1.0)
+            val event = mpv.mpv_wait_event(handle, -1.0) ?: continue
             val id = event.getInt(0)
             val data = event.getPointer(16)
             when (id) {
                 Mpv.EVENT_SHUTDOWN -> return
-                Mpv.EVENT_START_FILE -> { val entry = data.getLong(0); scope.launch { started(entry) } }
+                Mpv.EVENT_START_FILE -> if (data != null) {
+                    val entry = data.getLong(0)
+                    scope.launch { started(entry) }
+                }
                 Mpv.EVENT_FILE_LOADED -> scope.launch { loaded = true; publish() }
-                Mpv.EVENT_END_FILE -> {
+                Mpv.EVENT_END_FILE -> if (data != null) {
                     val reason = data.getInt(0)
                     val entry = data.getLong(8)
                     scope.launch { finished(entry, reason) }
                 }
-                Mpv.EVENT_PROPERTY_CHANGE -> {
-                    val name = data.getPointer(0).getString(0)
+                Mpv.EVENT_PROPERTY_CHANGE -> if (data != null) {
+                    val name = data.getPointer(0)?.getString(0) ?: continue
                     val value = data.getInt(8) == Mpv.FORMAT_FLAG && data.getPointer(16)?.getInt(0) == 1
                     scope.launch {
                         when (name) {
@@ -112,12 +115,12 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
 
     /** Output volume, 0..1. */
     fun setVolume(level: Float) {
-        mpv.mpv_set_property_string(handle, "volume", (level.coerceIn(0f, 1f) * 100).toString())
+        scope.launch { mpv.mpv_set_property_string(handle, "volume", (level.coerceIn(0f, 1f) * 100).toString()) }
     }
 
     /** ReplayGain mode: "no", "track", or "album". */
     fun setReplayGain(mode: String) {
-        mpv.mpv_set_property_string(handle, "replaygain", mode)
+        scope.launch { mpv.mpv_set_property_string(handle, "replaygain", mode) }
     }
 
     private fun command(vararg args: String) = mpv.mpv_command(handle, arrayOf(*args, null))
@@ -243,14 +246,15 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
     }
 
     override fun seekTo(positionMs: Long) {
+        val target = positionMs.coerceAtLeast(0L)
         scope.launch {
             val s = _state.value
             when {
                 s.index < 0 -> Unit
-                ended || !loaded -> start(s.index, positionMs, play = !paused && !ended)
-                else -> command("seek", "${positionMs / 1000.0}", "absolute+exact")
+                ended || !loaded -> start(s.index, target, play = !paused && !ended)
+                else -> command("seek", "${target / 1000.0}", "absolute")
             }
-            _state.update { it.copy(positionMs = positionMs) }
+            _state.update { it.copy(positionMs = target) }
         }
     }
 

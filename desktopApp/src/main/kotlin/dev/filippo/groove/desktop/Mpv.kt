@@ -19,7 +19,7 @@ internal interface Mpv : Library {
     fun mpv_free(data: Pointer)
     fun mpv_command(handle: Pointer, args: Array<String?>): Int
     fun mpv_observe_property(handle: Pointer, replyUserdata: Long, name: String, format: Int): Int
-    fun mpv_wait_event(handle: Pointer, timeout: Double): Pointer
+    fun mpv_wait_event(handle: Pointer, timeout: Double): Pointer?
     fun mpv_wakeup(handle: Pointer)
     fun mpv_error_string(error: Int): String
 

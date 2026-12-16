@@ -212,17 +212,14 @@ fun Cover(
                     contentScale = ContentScale.Crop,
                     onSuccess = { state ->
                         val img = state.result.image
-                        // Navidrome returns its unresized 1024x1024 blue vinyl placeholder while busy extracting art; evict & retry off main thread.
-                        if (direct == null && size in 1..960 && img.width == 1024 && img.height == 1024) {
+                        // Navidrome returns its unresized 1024x1024 blue vinyl placeholder while busy extracting art; evict & retry.
+                        // Check pixels on main thread (Skia Bitmap isn't thread-safe across threads on Desktop) before dispatching disk I/O.
+                        if (direct == null && size in 1..960 && isNavidromePlaceholder(img)) {
                             val loader = coil3.SingletonImageLoader.get(context)
                             val fromNetwork = state.result.dataSource == coil3.decode.DataSource.NETWORK
                             val backoffMs = listOf(1000L, 2500L, 5000L, 10000L)
-                            app.core.scope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                                if (!isNavidromePlaceholder(img)) {
-                                    hidingPlaceholder = false
-                                    return@launch
-                                }
-                                hidingPlaceholder = retryCount < backoffMs.size
+                            hidingPlaceholder = retryCount < backoffMs.size
+                            app.core.scope.launch {
                                 cacheKey?.let { k ->
                                     loader.memoryCache?.remove(coil3.memory.MemoryCache.Key(k))
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

@@ -59,6 +59,13 @@ fun main(args: Array<String>) {
     val os = DesktopOs.detect()
     val platform = os.platformName
     val paths = DesktopPaths.current
+    Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+        runCatching {
+            val log = java.io.File(paths.cacheDir, "crash.log").apply { parentFile?.mkdirs() }
+            log.appendText("${java.time.Instant.now()} [${thread.name}] ${error.stackTraceToString()}\n")
+        }
+        error.printStackTrace()
+    }
     // `Groove --quit` (used by the installer) closes the running copy, saving the session.
     if (!SingleInstance.claim("--quit" in args, ::showWindow, { javax.swing.SwingUtilities.invokeLater { quitApp?.invoke() } }, paths.runtimeDir)) return
     val demo = "--demo" in args || System.getenv("GROOVE_DEMO") == "1"
