@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -105,7 +106,7 @@ fun SearchScreen() {
                         val focus = remember { FocusRequester() }
                         val keyboard = LocalSoftwareKeyboardController.current
                         SearchField(app.searchQuery, { app.searchQuery = it }, Modifier.padding(top = 20.dp), focus = focus)
-                        LaunchedEffect(app.focusSearch) {
+                        LaunchedEffect(app.focusSearch, app.searchFocusNonce) {
                             if (app.focusSearch) {
                                 delay(100)
                                 runCatching { focus.requestFocus() }
@@ -255,6 +256,9 @@ private fun Shelf(title: String, content: androidx.compose.foundation.lazy.LazyL
 
 @Composable
 fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "What do you want to play?", focus: FocusRequester? = null) {
+    val app = LocalApp.current
+    val inputToken = remember { Any() }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { app.setTextInputFocused(inputToken, false) } }
     val expressive = LocalExpressive.current
     val scheme = androidx.compose.material3.MaterialTheme.colorScheme
     Row(
@@ -272,7 +276,12 @@ fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = 
         Box(Modifier.weight(1f)) {
             if (value.isEmpty()) Text(placeholder, style = body(if (expressive) 16.sp else 15.sp, color = if (expressive) scheme.onSurfaceVariant else Ink.tertiary))
             BasicTextField(
-                value, onChange, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier), singleLine = true,
+                value,
+                onChange,
+                Modifier.fillMaxWidth()
+                    .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+                    .onFocusChanged { app.setTextInputFocused(inputToken, it.isFocused) },
+                singleLine = true,
                 textStyle = body(if (expressive) 16.sp else 15.sp, color = if (expressive) scheme.onSurface else Ink.primary),
                 cursorBrush = SolidColor(if (expressive) scheme.primary else Color.White),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

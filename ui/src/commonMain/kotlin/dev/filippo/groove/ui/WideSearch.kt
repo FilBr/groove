@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -156,13 +157,16 @@ private fun showAllResults(app: AppState) {
 internal fun TopSearchField(app: AppState, entries: List<SearchEntry>, modifier: Modifier) {
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
+    val inputToken = remember { Any() }
     var focused by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { app.setTextInputFocused(inputToken, false) } }
     val fill by animateColorAsState(Color.White.copy(alpha = if (focused) 0.14f else 0.08f), tween(150))
     val stroke by animateColorAsState(Color.White.copy(alpha = if (focused) 0.45f else 0.12f), tween(150))
-    LaunchedEffect(app.focusSearch) {
+    LaunchedEffect(app.focusSearch, app.searchFocusNonce) {
         if (app.focusSearch) {
-            runCatching { focus.requestFocus() }
             app.openSearch()
+            delay(16)
+            runCatching { focus.requestFocus() }
             app.focusSearch = false
         }
     }
@@ -203,6 +207,7 @@ internal fun TopSearchField(app: AppState, entries: List<SearchEntry>, modifier:
                     .onFocusChanged {
                         if (it.isFocused && !focused && !app.searchOpen) app.openSearch()
                         focused = it.isFocused
+                        app.setTextInputFocused(inputToken, it.isFocused)
                     }
                     .onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

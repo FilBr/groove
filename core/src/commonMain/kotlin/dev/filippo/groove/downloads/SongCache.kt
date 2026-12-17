@@ -70,7 +70,14 @@ internal class SongCache(
             val file = Path(directory, "index.json")
             if (SystemFileSystem.exists(file)) index = json.decodeFromString<CacheIndex>(SystemFileSystem.source(file).buffered().use { it.readString() })
         }
-        index = index.copy(songs = index.songs.filter { SystemFileSystem.exists(Path(directory, it.value.file)) })
+        // Drop missing, poisoned JSON/HTML error payloads, or extensionless .audio files that AVFoundation cannot open.
+        val bad = index.songs.filterValues { entry ->
+            val p = Path(directory, entry.file)
+            entry.file.endsWith(".audio") || !isValidAudioFile(p)
+        }
+        bad.values.forEach { runCatching { SystemFileSystem.delete(Path(directory, it.file), mustExist = false) } }
+        index = index.copy(songs = index.songs - bad.keys)
+        if (bad.isNotEmpty()) scope.launch { lock.withLock { write() } }
         // Leftovers from fetches cut off by quitting.
         runCatching { SystemFileSystem.list(directory).filter { it.name.endsWith(".part") }.forEach { SystemFileSystem.delete(it, mustExist = false) } }
         publish()
@@ -150,12 +157,17 @@ internal class SongCache(
         val target = resolveDownload?.invoke(song.id)
             ?: client()?.let { it.downloadUrl(song.id) to it.credentials.headers }
             ?: throw Dropped()
-        val name = trackFileName(song.id, song.suffix)
+        var name = trackFileName(song.id, song.suffix)
         val part = Path(base, "$name.part")
         withContext(Dispatchers.Default) {
             try {
                 http.prepareGet(target.first) { target.second.forEach { (k, v) -> header(k, v) } }.execute { response ->
                     if (!response.status.isSuccess()) error("HTTP ${response.status.value}")
+                    val ct = response.headers["Content-Type"]
+                    if (isRejectedAudioContentType(ct)) error("Server returned $ct instead of audio")
+                    if (song.suffix.isNullOrBlank()) {
+                        audioExtensionFromContentType(ct)?.let { ext -> name = trackFileName(song.id, ext) }
+                    }
                     val body = response.bodyAsChannel()
                     SystemFileSystem.sink(part).buffered().use { sink ->
                         while (!body.isClosedForRead) {

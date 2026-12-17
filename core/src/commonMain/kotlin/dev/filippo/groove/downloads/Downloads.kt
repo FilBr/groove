@@ -51,6 +51,43 @@ internal fun trackFileName(songId: String, suffix: String?): String {
     return "${safeFileStem(songId)}.$ext"
 }
 
+/** Rejects Subsonic HTTP 200 JSON error bodies and reverse-proxy HTML/XML error pages before caching them as audio. */
+internal fun isRejectedAudioContentType(contentType: String?): Boolean {
+    val mime = contentType?.substringBefore(';')?.trim()?.lowercase() ?: return false
+    return mime.startsWith("application/json") ||
+        mime.startsWith("text/") ||
+        mime.startsWith("application/xml") ||
+        mime.startsWith("application/xhtml")
+}
+
+/** Derives a real audio extension from Content-Type when song.suffix is missing (required by Apple AVFoundation). */
+internal fun audioExtensionFromContentType(contentType: String?): String? =
+    when (contentType?.substringBefore(';')?.trim()?.lowercase()) {
+        "audio/mpeg", "audio/mp3" -> "mp3"
+        "audio/flac", "audio/x-flac" -> "flac"
+        "audio/mp4", "audio/x-m4a", "audio/m4a", "audio/aac" -> "m4a"
+        "audio/ogg", "application/ogg" -> "ogg"
+        "audio/opus" -> "opus"
+        "audio/wav", "audio/x-wav", "audio/wave" -> "wav"
+        "audio/aiff", "audio/x-aiff" -> "aiff"
+        "audio/webm" -> "webm"
+        else -> null
+    }
+
+/** Verifies an on-disk cached track exists, is non-empty, and does not start with a JSON/HTML/XML error payload. */
+internal fun isValidAudioFile(path: Path): Boolean {
+    val size = SystemFileSystem.metadataOrNull(path)?.size ?: return false
+    if (size <= 0L) return false
+    return runCatching {
+        SystemFileSystem.source(path).buffered().use { src ->
+            val buf = ByteArray(minOf(size, 64L).toInt())
+            val n = src.readAtMostTo(buf)
+            val first = (0 until n).map { buf[it].toInt().toChar() }.firstOrNull { !it.isWhitespace() } ?: return@use false
+            first != '{' && first != '<'
+        }
+    }.getOrDefault(false)
+}
+
 /** A file:// URI for an absolute path, with forward slashes and spaces and other specials percent-encoded. */
 internal fun fileUri(path: String): String {
     val unix = path.replace('\\', '/').let { if (it.startsWith("/")) it else "/$it" }
@@ -190,8 +227,10 @@ class Downloads internal constructor(
         for (folder in listOf("tracks", "covers")) runCatching {
             SystemFileSystem.list(Path(base, folder)).filter { it.name.endsWith(".part") }.forEach { SystemFileSystem.delete(it, mustExist = false) }
         }
-        // Drops entries whose file went missing, e.g. after the OS cleared storage.
-        index = index.copy(files = index.files.filter { SystemFileSystem.exists(Path(base, "tracks", it.value)) })
+        // Drops missing or poisoned (JSON/HTML error payload) track files from prior runs.
+        val invalidTracks = index.files.filterValues { !isValidAudioFile(Path(base, "tracks", it)) }
+        invalidTracks.values.forEach { runCatching { SystemFileSystem.delete(Path(base, "tracks", it), mustExist = false) } }
+        index = index.copy(files = index.files - invalidTracks.keys)
         index.files.forEach { (id, name) -> sizes[id] = SystemFileSystem.metadataOrNull(Path(base, "tracks", name))?.size ?: 0 }
         covers = runCatching { SystemFileSystem.list(Path(base, "covers")).map { it.name }.filterNot { it.endsWith(".part") }.toSet() }.getOrDefault(emptySet())
         publish()
@@ -453,7 +492,7 @@ class Downloads internal constructor(
             ?: client()?.let { it.downloadUrl(songId) to it.credentials.headers }
             ?: error("Not signed in")
         val song = index.songs[songId]
-        val name = trackFileName(songId, song?.suffix)
+        var name = trackFileName(songId, song?.suffix)
         val part = Path(base, "tracks", "$name.part")
         withContext(Dispatchers.Default) {
             try {
@@ -461,6 +500,11 @@ class Downloads internal constructor(
                     target.second.forEach { (k, v) -> header(k, v) }
                 }.execute { response ->
                     if (!response.status.isSuccess()) error("HTTP ${response.status.value}")
+                    val ct = response.headers["Content-Type"]
+                    if (isRejectedAudioContentType(ct)) error("Server returned $ct instead of audio")
+                    if (song?.suffix.isNullOrBlank()) {
+                        audioExtensionFromContentType(ct)?.let { ext -> name = trackFileName(songId, ext) }
+                    }
                     val body = response.bodyAsChannel()
                     val total = response.headers["Content-Length"]?.toLongOrNull() ?: 0L
                     var received = 0L

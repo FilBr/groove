@@ -669,7 +669,7 @@ class GrooveContinuity internal constructor(
         return senderAge + localAge
     }
 
-    private fun Song.slim() = Song(id, title, artist, album, albumId, coverArt, duration, artistId = artistId)
+    private fun Song.slim() = Song(id, title, artist, album, albumId, coverArt, duration, suffix = suffix, artistId = artistId)
 
     private fun now() = Clock.System.now().toEpochMilliseconds()
 

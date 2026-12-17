@@ -117,6 +117,35 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
 
     /** Set to open the keyboard on the search field; the field clears it once focused. */
     var focusSearch by mutableStateOf(false)
+    var searchFocusNonce by mutableStateOf(0)
+        private set
+    private val focusedInputs = mutableSetOf<Any>()
+    var textInputFocused by mutableStateOf(false)
+        private set
+
+    fun setTextInputFocused(owner: Any, focused: Boolean) {
+        if (focused) focusedInputs += owner else focusedInputs -= owner
+        textInputFocused = focusedInputs.isNotEmpty()
+    }
+
+    fun triggerSearchFocus() {
+        lyricsOpen = false
+        playerOpen = false
+        openSearch()
+        focusSearch = true
+        searchFocusNonce++
+    }
+
+    /** Closes the topmost overlay or pops one screen; returns true if anything was handled. */
+    fun handleEscape(): Boolean = when {
+        searchOpen -> { closeSearch(); true }
+        lyricsOpen -> { lyricsOpen = false; true }
+        playerOpen -> { playerOpen = false; true }
+        selection.isNotEmpty() -> { selection.clear(); true }
+        queueOpen -> { queueOpen = false; true }
+        stack.size > 1 -> { goBack(); true }
+        else -> false
+    }
 
     /** Offline copies, as Compose state so rows can derive just their own song's status. */
     var downloads by mutableStateOf(core.downloads.state.value)

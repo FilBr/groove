@@ -64,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -365,7 +366,12 @@ fun GlassField(
             contentAlignment = Alignment.CenterStart,
         ) {
             if (state.text.isEmpty()) Text(placeholder, style = body(15.sp, color = Ink.tertiary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val field = Modifier.fillMaxWidth().then(if (contentType != null) Modifier.semantics { this.contentType = contentType } else Modifier)
+            val app = LocalApp.current
+            val inputToken = remember { Any() }
+            androidx.compose.runtime.DisposableEffect(Unit) { onDispose { app.setTextInputFocused(inputToken, false) } }
+            val field = Modifier.fillMaxWidth()
+                .onFocusChanged { app.setTextInputFocused(inputToken, it.isFocused) }
+                .then(if (contentType != null) Modifier.semantics { this.contentType = contentType } else Modifier)
             val style = body(15.sp)
             if (secret) {
                 BasicSecureTextField(

@@ -1,8 +1,10 @@
 import AVFoundation
 import GrooveCore
+import os
 
 /// Plays the queue with AVPlayer; reports state back to the Kotlin core.
 public final class AVEngine: NSObject, AudioEngine {
+    private static let log = Logger(subsystem: "dev.filippo.groove", category: "AVEngine")
     private let player = AVPlayer()
     public var avPlayer: AVPlayer { player }
     private var items: [EngineItem] = []
@@ -11,10 +13,13 @@ public final class AVEngine: NSObject, AudioEngine {
     private var listener: EngineListener?
     /// Reported as the position until AVPlayer finishes seeking, so a pending seek never reads as 0.
     private var pendingSeekMs: Int64?
+    /// URL string currently loaded into `player.currentItem`, so `play()` reloads if network switching refreshed URLs while paused.
+    private var loadedUrl: String?
     private let headers: () -> [String: String]
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
     private var readyObservation: NSKeyValueObservation?
+    private var itemErrorObservation: NSKeyValueObservation?
     /// Play was requested while a start position waits for the item to load.
     private var playAfterSeek = false
     private var endObservers: [NSObjectProtocol] = []
@@ -107,14 +112,17 @@ public final class AVEngine: NSObject, AudioEngine {
     }
 
     public func play() {
-        guard index >= 0 else { return }
+        let itemFailed = player.currentItem?.status == .failed
+        let staleUrl = items.indices.contains(Int(index)) && loadedUrl != items[Int(index)].url
+        guard index >= 0, items.indices.contains(Int(index)) else { return }
         #if os(iOS)
         activateAudioSession()
         #endif
-        if readyObservation != nil {
+        if readyObservation != nil && !itemFailed && !staleUrl {
             playAfterSeek = true
-        } else if player.currentItem == nil || atEnd {
-            start(index, positionMs: 0, play: true)
+        } else if player.currentItem == nil || itemFailed || staleUrl || atEnd {
+            let resumeMs: Int64 = atEnd ? 0 : currentPositionMs
+            start(index, positionMs: resumeMs, play: true)
         } else {
             player.play()
         }
@@ -183,17 +191,47 @@ public final class AVEngine: NSObject, AudioEngine {
         return item.currentTime() >= item.duration
     }
 
+    private var currentPositionMs: Int64 {
+        if let pending = pendingSeekMs { return max(0, pending) }
+        let t = player.currentTime()
+        return t.isNumeric ? max(0, Int64(t.seconds * 1000)) : 0
+    }
+
     private func start(_ newIndex: Int32, positionMs: Int64, play: Bool) {
         guard items.indices.contains(Int(newIndex)) else { return }
         let engineItem = items[Int(newIndex)]
-        guard let url = URL(string: engineItem.url) else { return }
+        let url: URL? = engineItem.url.hasPrefix("/")
+            ? URL(fileURLWithPath: engineItem.url)
+            : URL(string: engineItem.url)
+        guard let url else {
+            Self.log.error("AVEngine skipped item with unparseable URL")
+            return
+        }
         index = newIndex
+        loadedUrl = engineItem.url
         let itemHeaders = engineItem.headers.isEmpty ? headers() : engineItem.headers
         // Without precise timing, seeks in FLAC land seconds off, so songs end early or never post their end.
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": itemHeaders, AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        var options: [String: Any] = [AVURLAssetPreferPreciseDurationAndTimingKey: true]
+        if !url.isFileURL && !itemHeaders.isEmpty {
+            options["AVURLAssetHTTPHeaderFieldsKey"] = itemHeaders
+        }
+        let asset = AVURLAsset(url: url, options: options)
         let item = AVPlayerItem(asset: asset)
         player.replaceCurrentItem(with: item)
         readyObservation = nil
+        itemErrorObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            DispatchQueue.main.async {
+                if let err = item.error as NSError? {
+                    Self.log.error("AVPlayerItem failed: \(err.domain, privacy: .public) (\(err.code))")
+                }
+                guard let self, self.player.currentItem === item else { return }
+                self.readyObservation = nil
+                self.playAfterSeek = false
+                self.pendingSeekMs = nil
+                self.report()
+            }
+        }
         pendingSeekMs = nil
         playAfterSeek = false
         guard positionMs > 0 else {
@@ -215,9 +253,14 @@ public final class AVEngine: NSObject, AudioEngine {
         readyObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             guard item.status != .unknown else { return }
             DispatchQueue.main.async {
-                if let error = item.error { print("GrooveEngine item failed: \(error.localizedDescription)") }
                 guard let self, self.player.currentItem === item, self.readyObservation != nil else { return }
                 self.readyObservation = nil
+                if item.status == .failed {
+                    self.playAfterSeek = false
+                    self.pendingSeekMs = nil
+                    self.report()
+                    return
+                }
                 self.seek(self.pendingSeekMs ?? positionMs)
             }
         }

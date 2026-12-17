@@ -8,13 +8,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -178,19 +171,12 @@ fun main(args: Array<String>) {
             title = "Groove",
             icon = remember { BitmapPainter(Image.makeFromEncoded(object {}.javaClass.getResourceAsStream("/groove.png")!!.readBytes()).toComposeImageBitmap()) },
             state = rememberWindowState(width = 1200.dp, height = 800.dp),
-            onPreviewKeyEvent = { e ->
-                val command = if (mac) e.isMetaPressed else e.isCtrlPressed
-                val alt = !mac && e.isAltPressed
-                when {
-                    e.type != KeyEventType.KeyDown -> false
-                    command && e.key == Key.LeftBracket || alt && e.key == Key.DirectionLeft -> { app.goBack(); true }
-                    command && e.key == Key.RightBracket || alt && e.key == Key.DirectionRight -> { app.goForward(); true }
-                    command && e.key == Key.F -> { app.focusSearch = true; true }
-                    else -> false
-                }
-            },
         ) {
             LaunchedEffect(Unit) { darkTitleBar(window); mainWindow = window }
+            androidx.compose.runtime.DisposableEffect(window) {
+                val uninstall = installDesktopShortcuts({ window }, app, mac, ::quit)
+                onDispose { uninstall() }
+            }
             val focused = LocalWindowInfo.current.isWindowFocused
             LaunchedEffect(focused) { core.focused = focused }
             App(app)
