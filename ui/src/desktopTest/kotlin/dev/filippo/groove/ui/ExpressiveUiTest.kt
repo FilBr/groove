@@ -110,6 +110,13 @@ class ExpressiveUiTest {
         val core = GrooveCore(MemoryStore(), FakeEngine(), "android", "Pixel", scope, null, dev.filippo.groove.library.LibraryDatabase.IN_MEMORY_PATH)
         core.downloads.enable(tmpDownloads.path)
         core.enterDemoMode()
+        System.getenv("GROOVE_DEMO_COVERS_DIR")?.takeIf { it.isNotBlank() }?.let { coversPath ->
+            java.io.File(coversPath).listFiles()?.filter { it.isFile }?.forEach { file ->
+                val stem = file.nameWithoutExtension
+                val key = stem.replace("__", ":")
+                core.downloads.seedCover(key, null, file.readBytes())
+            }
+        }
         // Play Currents -> Let It Happen at 1:32 so WavySeekBar + morphing Pause squircle + synced lyrics show cleanly.
         core.player.load(dev.filippo.groove.demo.DemoFixtures.defaultQueueSongs(), startIndex = 0, positionMs = 92_000L, play = true)
         val app = AppState(core, version = "0.3.4")
