@@ -123,4 +123,41 @@ class MultiProviderVerifierTest {
             CompositeVerifier.fromEnv(mockHttp) { null }
         }
     }
+
+    @Test
+    fun webDavLmsAndEmbyVerifiersAuthenticateAgainstTheirServers() = runBlocking {
+        val http = HttpClient(MockEngine { request ->
+            when {
+                request.url.host == "webdav.test" -> {
+                    val auth = request.headers[HttpHeaders.Authorization]
+                    if (auth == "Basic YWxpY2U6c2VjcmV0") respond("", HttpStatusCode.OK)
+                    else respond("", HttpStatusCode.Unauthorized)
+                }
+                request.url.host == "lms.test" && request.url.encodedPath == "/jsonrpc.js" -> {
+                    respond("""{"id":1,"result":{"version":"9.0.0"}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+                request.url.host == "emby.test" && request.url.encodedPath == "/Users/Me" -> {
+                    if (request.headers["X-Emby-Token"] == "emby-tok") {
+                        respond("""{"Name":"carol","Id":"u-3"}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    } else {
+                        respond("", HttpStatusCode.Unauthorized)
+                    }
+                }
+                else -> respond("", HttpStatusCode.NotFound)
+            }
+        })
+        val env = mapOf(
+            "GROOVE_EMBY_URL" to "https://emby.test",
+            "GROOVE_WEBDAV_URL" to "https://webdav.test/music",
+            "GROOVE_LMS_URL" to "http://lms.test:9000",
+        )
+        val verifier = CompositeVerifier.fromEnv(http) { env[it] }
+
+        assertEquals("carol", verifier.username(Auth(provider = "emby", accessToken = "emby-tok")))
+        assertNull(verifier.username(Auth(provider = "jellyfin", accessToken = "emby-tok")))
+        assertEquals("alice", verifier.username(Auth(provider = "webdav", authorization = "Basic YWxpY2U6c2VjcmV0")))
+        assertNull(verifier.username(Auth(provider = "webdav", authorization = "Basic YmFkOmJhZA==")))
+        assertEquals("lms", verifier.username(Auth(provider = "lms")))
+        assertEquals("filippo", verifier.username(Auth(provider = "lms", username = "filippo")))
+    }
 }

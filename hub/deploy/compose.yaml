@@ -1,4 +1,4 @@
-# Joins the network the reverse proxy and Navidrome share; no port is published.
+# Optional Continuity sidecar (works with Navidrome/OpenSubsonic, Jellyfin, Emby, Plex, WebDAV, and LMS).
 services:
   groove-sidecar:
     image: ghcr.io/filbr/groove-sidecar:latest
@@ -7,8 +7,17 @@ services:
     container_name: groove-sidecar
     restart: unless-stopped
     environment:
+      # Configure at least one provider (you can enable multiple at the same time):
       NAVIDROME_URL: http://navidrome:4533
+      # GROOVE_JELLYFIN_URL: http://jellyfin:8096
+      # GROOVE_EMBY_URL: http://emby:8096
+      # GROOVE_PLEX_ENABLED: "true"
+      # GROOVE_WEBDAV_URL: https://webdav.example.com/music
+      # GROOVE_LMS_URL: http://lms:9000
       JAVA_TOOL_OPTIONS: -Xmx96m
+    # For local-IP / Tailscale setups without a reverse proxy, publish port 8090:
+    # ports:
+    #   - "8090:8090"
     volumes:
       - groove-sidecar:/data
     networks:

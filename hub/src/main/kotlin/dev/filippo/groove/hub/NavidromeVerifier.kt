@@ -10,7 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** Credentials an app presents: Subsonic API key or token/salt, or a provider access token (Jellyfin/Plex). */
+/** Credentials an app presents: Subsonic API key or token/salt, provider access token (Jellyfin/Emby/Plex), or HTTP auth (WebDAV/LMS). */
 data class Auth(
     val username: String? = null,
     val token: String? = null,
@@ -18,6 +18,7 @@ data class Auth(
     val apiKey: String? = null,
     val provider: String? = null,
     val accessToken: String? = null,
+    val authorization: String? = null,
 ) {
     val complete get() = apiKey != null || (username != null && token != null && salt != null)
     val hasAccessToken get() = !accessToken.isNullOrBlank()

@@ -66,6 +66,8 @@ private fun Route.verified(verifier: Verifier, sidecar: Sidecar) {
                 val accessToken = call.request.header("X-Groove-Access-Token")?.takeIf { it.isNotBlank() }
                     ?: embyToken
                     ?: plexToken
+                val authorization = call.request.header("X-Groove-Authorization")?.takeIf { it.isNotBlank() }
+                    ?: call.request.header("Authorization")?.takeIf { it.isNotBlank() }
                 val auth = Auth(
                     username = call.request.header("X-Groove-User"),
                     token = call.request.header("X-Groove-Token"),
@@ -73,6 +75,7 @@ private fun Route.verified(verifier: Verifier, sidecar: Sidecar) {
                     apiKey = call.request.header("X-Groove-Key"),
                     provider = provider,
                     accessToken = accessToken,
+                    authorization = authorization,
                 )
                 val device = call.request.header("X-Groove-Device")?.takeIf { it.isNotBlank() && it.length <= 128 }
                 val user = if (device != null) verifier.username(auth) else null

@@ -438,11 +438,13 @@ class GrooveCore internal constructor(
     fun addServer(config: ServerConfig, auth: ServerAuth) {
         serverManager.upsert(config, auth)
         serverManager.get(config.id)?.let { libraryDb.upsertServer(it) }
+        if (!demoMode && config.enabled && config.type != ProviderType.LOCAL && _continuity.value == null) restartContinuity()
     }
 
     fun updateServer(config: ServerConfig, auth: ServerAuth? = null) {
         serverManager.upsert(config, auth)
         serverManager.get(config.id)?.let { libraryDb.upsertServer(it) }
+        if (!demoMode && config.enabled && config.type != ProviderType.LOCAL && _continuity.value == null) restartContinuity()
     }
 
     fun removeServer(id: String) {
@@ -2104,11 +2106,45 @@ class GrooveCore internal constructor(
         _continuity.value?.transferTo(targetDeviceId)
     }
 
-    /** Who this device is signed in as, so Continuity only pairs up with the same user's devices. */
+    /** Who this device is signed in as, across Navidrome or any other enabled network provider. */
     private fun identity(): Identity {
-        val creds = _credentials.value ?: return Identity()
-        return Identity.of(creds.username, creds.serverUrl, _localServer.value)
+        val creds = _credentials.value
+        if (creds != null) return Identity.of(creds.username, creds.serverUrl, _localServer.value)
+        val srv = serverManager.list().firstOrNull { it.enabled && it.type != ProviderType.LOCAL } ?: return Identity()
+        return Identity.of(srv.username.ifBlank { srv.type.name.lowercase() }, srv.url, srv.localUrl)
     }
+
+    /** Builds ordered sidecar probe/auth targets across every enabled network server (Navidrome, Jellyfin, Emby, Plex, WebDAV, LMS). */
+    private fun sidecarTargets(): List<dev.filippo.groove.continuity.SidecarTarget> {
+        val explicitHub = _hub.value.url.trim()
+        val seen = LinkedHashSet<String>()
+        val out = mutableListOf<dev.filippo.groove.continuity.SidecarTarget>()
+        fun addUnique(items: List<dev.filippo.groove.continuity.SidecarTarget>) {
+            for (item in items) {
+                if (item.authHeaders.isEmpty()) continue
+                if (seen.add(item.baseUrl)) out += item
+            }
+        }
+        addUnique(
+            dev.filippo.groove.continuity.sidecarTargetsForCredentials(
+                _credentials.value,
+                localUrl = _localServer.value,
+                explicitHubUrl = explicitHub,
+            ),
+        )
+        for (cfg in serverManager.list()) {
+            if (!cfg.enabled || cfg.type == ProviderType.LOCAL) continue
+            val auth = serverManager.auth(cfg.id)
+            val headers = dev.filippo.groove.continuity.sidecarAuthHeaders(cfg, auth)
+            if (headers.isEmpty()) continue
+            val bases = dev.filippo.groove.continuity.sidecarCandidateBases(cfg.url, cfg.localUrl, if (out.isEmpty()) explicitHub else "")
+            addUnique(bases.map { base -> dev.filippo.groove.continuity.SidecarTarget(base, cfg.headers, headers) })
+        }
+        return out
+    }
+
+    private fun hasNetworkServer(): Boolean =
+        _credentials.value != null || serverManager.list().any { it.enabled && it.type != ProviderType.LOCAL }
 
     private fun restartContinuity() {
         _continuity.value?.stop()
@@ -2118,8 +2154,8 @@ class GrooveCore internal constructor(
             scope.launch { delay(3_000); old.stop() }
         }
         _sidecar.value = null
-        if (_credentials.value == null) return
-        val sidecar = SidecarLink(http, scope, { _credentials.value }, deviceId, sidecarWanted).apply {
+        if (!hasNetworkServer()) return
+        val sidecar = SidecarLink(http, scope, ::sidecarTargets, deviceId, sidecarWanted).apply {
             onDoc = { name, body -> if (name == SEARCH_HISTORY_DOC) receiveSidecarHistory(body) }
             onReady = ::pushSidecarHistory
             start()

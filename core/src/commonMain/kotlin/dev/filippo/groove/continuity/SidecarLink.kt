@@ -1,5 +1,8 @@
 package dev.filippo.groove.continuity
 
+import dev.filippo.groove.provider.ProviderType
+import dev.filippo.groove.provider.ServerAuth
+import dev.filippo.groove.provider.ServerConfig
 import dev.filippo.groove.subsonic.Credentials
 import dev.filippo.groove.subsonic.redact
 import io.ktor.client.HttpClient
@@ -7,7 +10,9 @@ import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.Url
 import io.ktor.http.isSuccess
+import io.ktor.util.encodeBase64
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
@@ -40,14 +45,140 @@ internal data class SidecarWire(
     val user: String? = null,
 )
 
+/** One candidate sidecar endpoint + the headers needed to probe `/health` and authenticate `/ws`. */
+internal data class SidecarTarget(
+    val baseUrl: String,
+    val probeHeaders: Map<String, String> = emptyMap(),
+    val authHeaders: Map<String, String> = emptyMap(),
+)
+
+/** Builds candidate sidecar base URLs: optional explicit hub URL, reverse-proxy `<server>/groove`, and private-host `:8090`. */
+internal fun sidecarCandidateBases(
+    serverUrl: String,
+    localUrl: String = "",
+    explicitHubUrl: String = "",
+): List<String> = buildList {
+    explicitHubUrl.trim().trimEnd('/').takeIf { it.isNotBlank() }?.let(::add)
+    val urls = listOf(serverUrl, localUrl).map { it.trim().trimEnd('/') }.filter { it.isNotBlank() }.distinct()
+    for (u in urls) add("$u/groove")
+    for (u in urls) {
+        val parsed = runCatching { Url(u) }.getOrNull() ?: continue
+        if (parsed.specifiedPort != 0 && parsed.specifiedPort != 80 && parsed.specifiedPort != 443 && isPrivateSidecarHost(parsed.host)) {
+            add("${parsed.protocol.name}://${parsed.host}:8090")
+        }
+    }
+}.distinct()
+
+/** True for RFC1918 LAN IPs, Tailscale CGNAT (100.64.0.0/10), loopback, and `.local` hostnames. */
+internal fun isPrivateSidecarHost(host: String): Boolean {
+    val h = host.trim().lowercase().removeSurrounding("[", "]")
+    if (h == "localhost" || h == "::1" || h.endsWith(".local")) return true
+    val parts = h.split('.')
+    if (parts.size != 4) return false
+    val nums = parts.map { it.toIntOrNull() ?: return false }
+    if (nums.any { it !in 0..255 }) return false
+    val (a, b) = nums[0] to nums[1]
+    return a == 10 ||
+        a == 127 ||
+        (a == 192 && b == 168) ||
+        (a == 172 && b in 16..31) ||
+        (a == 100 && b in 64..127)
+}
+
+/** Builds sidecar auth headers for a configured music server across all supported providers. */
+internal fun sidecarAuthHeaders(config: ServerConfig, auth: ServerAuth): Map<String, String> = buildMap {
+    when (config.type) {
+        ProviderType.OPENSUBSONIC -> {
+            put("X-Groove-Provider", "opensubsonic")
+            when (auth) {
+                is ServerAuth.ApiKey -> put("X-Groove-Key", auth.key)
+                is ServerAuth.SubsonicToken -> {
+                    put("X-Groove-User", config.username)
+                    put("X-Groove-Token", auth.token)
+                    put("X-Groove-Salt", auth.salt)
+                }
+                else -> Unit
+            }
+        }
+        ProviderType.JELLYFIN, ProviderType.EMBY -> {
+            put("X-Groove-Provider", if (config.type == ProviderType.EMBY) "emby" else "jellyfin")
+            val tok = when (auth) {
+                is ServerAuth.AccessToken -> auth.token
+                is ServerAuth.ApiKey -> auth.key
+                else -> ""
+            }.trim()
+            if (tok.isNotEmpty()) {
+                put("X-Emby-Token", tok)
+                put("X-Groove-Access-Token", tok)
+            }
+        }
+        ProviderType.PLEX -> {
+            put("X-Groove-Provider", "plex")
+            val tok = (auth as? ServerAuth.AccessToken)?.token?.trim().orEmpty()
+            if (tok.isNotEmpty()) {
+                put("X-Plex-Token", tok)
+                put("X-Groove-Access-Token", tok)
+            }
+        }
+        ProviderType.WEBDAV -> {
+            put("X-Groove-Provider", "webdav")
+            when (auth) {
+                is ServerAuth.Basic -> {
+                    put("X-Groove-Authorization", "Basic " + "${auth.username}:${auth.password}".encodeBase64())
+                    if (auth.username.isNotBlank()) put("X-Groove-User", auth.username)
+                }
+                is ServerAuth.AccessToken -> {
+                    put("X-Groove-Authorization", "Bearer ${auth.token}")
+                    if (config.username.isNotBlank()) put("X-Groove-User", config.username)
+                }
+                else -> Unit
+            }
+        }
+        ProviderType.LMS -> {
+            put("X-Groove-Provider", "lms")
+            when (auth) {
+                is ServerAuth.Basic -> {
+                    put("X-Groove-Authorization", "Basic " + "${auth.username}:${auth.password}".encodeBase64())
+                    if (auth.username.isNotBlank()) put("X-Groove-User", auth.username)
+                }
+                is ServerAuth.AccessToken -> {
+                    put("X-Groove-Authorization", "Bearer ${auth.token}")
+                    if (config.username.isNotBlank()) put("X-Groove-User", config.username)
+                }
+                else -> {
+                    put("X-Groove-User", config.username.ifBlank { "lms" })
+                }
+            }
+        }
+        ProviderType.LOCAL -> Unit
+    }
+}
+
+internal fun sidecarTargetsForCredentials(c: Credentials?, localUrl: String = "", explicitHubUrl: String = ""): List<SidecarTarget> {
+    if (c == null) return emptyList()
+    val auth = buildMap {
+        put("X-Groove-Provider", "opensubsonic")
+        if (c.usesApiKey) {
+            put("X-Groove-Key", c.apiKey)
+        } else {
+            put("X-Groove-User", c.username)
+            put("X-Groove-Token", c.token)
+            put("X-Groove-Salt", c.salt)
+        }
+    }
+    return sidecarCandidateBases(c.serverUrl, localUrl, explicitHubUrl).map { base ->
+        SidecarTarget(baseUrl = base, probeHeaders = c.headers, authHeaders = auth)
+    }
+}
+
 /**
- * Connection to the optional Groove sidecar at `<server>/groove/`, which relays Continuity between this user's devices
- * wherever they are and keeps their search history. Found on its own; without it nothing changes.
+ * Connection to the optional Groove sidecar (at `<server>/groove/` behind a reverse proxy or `<local-ip>:8090` on a
+ * local-IP setup), relaying Continuity between this user's devices across any provider and keeping search history.
  */
 internal class SidecarLink(
     private val http: HttpClient,
     private val scope: CoroutineScope,
-    private val credentials: () -> Credentials?,
+    private val targets: () -> List<SidecarTarget>,
     private val deviceId: String,
     /** Whether to stay connected (app in front, or playing). */
     private val wanted: StateFlow<Boolean>,
@@ -95,16 +226,17 @@ internal class SidecarLink(
         var backoff = MIN_BACKOFF_MS
         while (true) {
             wanted.first { it }
-            val c = credentials() ?: return
-            val base = c.serverUrl.trimEnd('/') + "/groove"
-            if (!available(base, c)) {
+            val candidates = targets()
+            if (candidates.isEmpty()) return
+            val target = candidates.firstOrNull { available(it) }
+            if (target == null) {
                 // Most servers have no sidecar: check again now and then, or when the app comes back to the front.
                 withTimeoutOrNull(PROBE_EVERY_MS) { wanted.first { !it }; wanted.first { it } }
                 continue
             }
             val started = TimeSource.Monotonic.markNow()
             try {
-                session(base, c)
+                session(target)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -118,23 +250,19 @@ internal class SidecarLink(
         }
     }
 
-    private suspend fun available(base: String, c: Credentials): Boolean = runCatching {
-        val reply = http.get("$base/health") { c.headers.forEach { (k, v) -> header(k, v) } }
-        reply.status.isSuccess() && reply.bodyAsText().trim() == HEALTH
+    private suspend fun available(target: SidecarTarget): Boolean = runCatching {
+        withTimeoutOrNull(3_000) {
+            val reply = http.get("${target.baseUrl}/health") { target.probeHeaders.forEach { (k, v) -> header(k, v) } }
+            reply.status.isSuccess() && reply.bodyAsText().trim() == HEALTH
+        } ?: false
     }.getOrDefault(false)
 
-    private suspend fun session(base: String, c: Credentials) {
-        val url = base.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/ws"
+    private suspend fun session(target: SidecarTarget) {
+        val url = target.baseUrl.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/ws"
         http.webSocket(url, request = {
-            c.headers.forEach { (k, v) -> header(k, v) }
+            target.probeHeaders.forEach { (k, v) -> header(k, v) }
             // Headers, not the URL, so the credentials stay out of proxy logs.
-            if (c.usesApiKey) {
-                header("X-Groove-Key", c.apiKey)
-            } else {
-                header("X-Groove-User", c.username)
-                header("X-Groove-Token", c.token)
-                header("X-Groove-Salt", c.salt)
-            }
+            target.authHeaders.forEach { (k, v) -> header(k, v) }
             header("X-Groove-Device", deviceId)
         }) {
             while (queue.tryReceive().isSuccess) Unit

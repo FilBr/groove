@@ -122,7 +122,7 @@ class GrooveContinuityTest {
         val client = SubsonicClient(http, creds)
         val engine = Engine()
         val player = PlayerController(engine, { client }, scope)
-        val link = if (sidecar) SidecarLink(http, scope, { creds }, id, MutableStateFlow(true)).also { it.start() } else null
+        val link = if (sidecar) SidecarLink(http, scope, { sidecarTargetsForCredentials(creds) }, id, MutableStateFlow(true)).also { it.start() } else null
         val continuity = GrooveContinuity(
             scope, player, QueueMemory(store, player, { client }, scope, isLocalOnlySong), { client }, store, sync,
             { Identity.of(user, server) }, id, id, "test", MutableStateFlow(true), sidecar = link,
@@ -385,6 +385,72 @@ class GrooveContinuityTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun handoverPullAndEnqueueWorkWithoutNavidromeForNonSubsonicProviders() = runBlocking(Dispatchers.Default) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // Canonical Jellyfin/Plex IDs and NO Subsonic client (client = { null }) at all.
+        val jfTracks = listOf(
+            Song("jf-1:track1", "Let It Happen", artist = "Tame Impala", duration = 466, suffix = "flac"),
+            Song("jf-1:track2", "Nangs", artist = "Tame Impala", duration = 107, suffix = "flac"),
+        )
+        val extraTrack = Song("plex-1:track3", "Instant Crush", artist = "Daft Punk", duration = 337, suffix = "mp3")
+        val (sa, sb) = listOf("A", "B").map { SettingsSync(SyncedStore(Memory()), it, { it }, scope, { true }, NON_SUBSONIC_PORT) {} }
+        sa.startPairing()
+        delay(500)
+        sb.join(sa.state.value.code!!)
+
+        fun nonSubsonicDevice(id: String, sync: SettingsSync): Device {
+            val engine = Engine()
+            val player = PlayerController(
+                engine,
+                { null },
+                scope,
+                resolveItem = { song, _ ->
+                    dev.filippo.groove.player.EngineItem(song.id, "https://jf.test/${song.id}", song.title, song.artist, song.album, song.coverArt, song.duration * 1000L, song.suffix)
+                },
+            )
+            val store = Memory()
+            val continuity = GrooveContinuity(
+                scope, player, QueueMemory(store, player, { null }, scope), { null }, store, sync,
+                { Identity.of("alice", "https://jf.test") }, id, id, "test", MutableStateFlow(true),
+                stopHere = { player.pause() },
+            )
+            return Device(id, player, engine, continuity)
+        }
+
+        val a = nonSubsonicDevice("A", sa)
+        val b = nonSubsonicDevice("B", sb)
+        a.continuity.start()
+        b.continuity.start()
+        try {
+            a.player.load(jfTracks, 0, play = true)
+            waitFor("B to see A playing Jellyfin queue") {
+                b.continuity.activeDeviceId.value == "A" &&
+                    b.continuity.remote.value?.state?.queue?.map { it.id } == listOf("jf-1:track1", "jf-1:track2")
+            }
+
+            // Hand off from A -> B with zero Navidrome server involved.
+            a.continuity.transferTo("B")
+            waitFor("B to take over Jellyfin queue") {
+                b.engine.playing && b.song == "jf-1:track1" && b.player.state.value.queue.size == 2
+            }
+            assertFalse(a.engine.playing)
+
+            // Enqueue a Plex track onto B from A without Navidrome.
+            a.continuity.command("B", RemoteCommand("enqueue", 0, queue = listOf(extraTrack)))
+            waitFor("B to enqueue Plex track") { b.player.state.value.queue.map { it.id }.contains("plex-1:track3") }
+
+            // Pull playback back from B -> A without Navidrome.
+            a.continuity.transferTo("A")
+            waitFor("A to pull full Jellyfin+Plex queue") {
+                a.engine.playing && a.song == "jf-1:track1" && a.player.state.value.queue.map { it.id } == listOf("jf-1:track1", "jf-1:track2", "plex-1:track3")
+            }
+            waitFor("B to stop") { !b.engine.playing }
+        } finally {
+            scope.cancel()
+        }
+    }
 }
 
 private const val TEST_PORT = 47924
@@ -393,5 +459,6 @@ private const val LAN_PORT = 47926
 private const val LOCAL_HANDOFF_PORT = 47927
 private const val RESTART_CLAIM_PORT = 47928
 private const val CLOCK_SKEW_PORT = 47929
+private const val NON_SUBSONIC_PORT = 47930
 
 private fun md5Hex(text: String) = MessageDigest.getInstance("MD5").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }

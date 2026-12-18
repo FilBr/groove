@@ -67,6 +67,8 @@ internal data class DeviceStatus(
     val bye: Boolean = false,
     /** Current track comes from a device-local folder unavailable to remote devices. */
     val localOnly: Boolean = false,
+    /** Slimmed queue snapshot carried directly for non-Subsonic / multi-server peers and release handoffs. */
+    val queue: List<Song>? = null,
     val cmds: List<ServerCommand> = emptyList(),
 )
 
@@ -104,8 +106,10 @@ internal data class ServerCommand(
     val target: String? = null,
     val shuffle: Boolean? = null,
     val repeat: Int? = null,
-    /** Songs for "enqueue". */
+    /** Songs for "enqueue" (IDs for backward compatibility with older peers). */
     val songIds: List<String>? = null,
+    /** Inline slimmed songs for provider-agnostic "load", "takeover", and "enqueue" without needing Subsonic playQueue. */
+    val songs: List<Song>? = null,
     /** Destination for "move". */
     val index: Int? = null,
 )
@@ -262,20 +266,30 @@ class GrooveContinuity internal constructor(
                 val index = queue.indexOfFirst { it.id == chosen.id }.takeIf { it >= 0 }
                     ?: rawQueue.drop(rawIndex + 1).firstNotNullOfOrNull { s -> queue.indexOfFirst { it.id == s.id }.takeIf { it >= 0 } }
                     ?: 0
-                runCatching { saveQueue(queue, index) }.onFailure { _lastError.value = redact(it.message); return@launch }
-                send(ServerCommand(newId(), target, "load", now(), songId = queue[index].id))
+                // Save to Navidrome playQueue best-effort for legacy peers; inline songs carry the queue for every provider.
+                if (client() != null && queue.all { dev.filippo.groove.provider.CanonicalId.parse(it.id) == null }) {
+                    runCatching { saveQueue(queue, index) }
+                }
+                send(ServerCommand(newId(), target, "load", now(), songId = queue[index].id, songs = queueWindow(queue, index)))
             }
             "skipTo" -> {
                 val songId = command.value?.let { session?.state?.queue?.getOrNull(it.toInt())?.id }
                 send(ServerCommand(newId(), target, "skipTo", now(), command.value, songId))
             }
             "enqueue" -> {
-                val remoteIds = command.queue?.filterNot { isLocalOnlySong(it.id) }?.map { it.id }
+                val remoteSongs = command.queue?.filterNot { isLocalOnlySong(it.id) }
+                val remoteIds = remoteSongs?.map { it.id }
                 if (command.queue != null && remoteIds.isNullOrEmpty()) {
                     _lastError.value = "Local folder tracks can't be queued on another device"
                     return
                 }
-                send(ServerCommand(newId(), target, "enqueue", now(), command.value, songIds = remoteIds))
+                send(
+                    ServerCommand(
+                        newId(), target, "enqueue", now(), command.value,
+                        songIds = remoteIds,
+                        songs = remoteSongs?.take(INLINE_QUEUE_MAX)?.map { it.slim() },
+                    ),
+                )
             }
             "move", "remove" -> {
                 val songId = command.value?.let { session?.state?.queue?.getOrNull(it.toInt())?.id }
@@ -326,9 +340,19 @@ class GrooveContinuity internal constructor(
         scope.launch {
             stopHere()
             val pos = if (currentIsLocal) 0L else player.positionNow()
-            runCatching { queueMemory.handOver(pos) }.onFailure { player.play(); _lastError.value = redact(it.message); return@launch }
+            // Save to Navidrome playQueue best-effort when signed in; inline songs carry takeover for every provider.
+            if (client() != null && remoteQueue.all { dev.filippo.groove.provider.CanonicalId.parse(it.id) == null }) {
+                runCatching { queueMemory.handOver(pos) }
+            }
             val s = player.state.value
-            send(ServerCommand(newId(), target, "takeover", now(), pos, targetSong.id, shuffle = s.shuffle, repeat = s.repeat))
+            val targetIdx = remoteQueue.indexOfFirst { it.id == targetSong.id }.coerceAtLeast(0)
+            send(
+                ServerCommand(
+                    newId(), target, "takeover", now(), pos, targetSong.id,
+                    shuffle = s.shuffle, repeat = s.repeat,
+                    songs = queueWindow(remoteQueue, targetIdx),
+                ),
+            )
         }
     }
 
@@ -346,8 +370,9 @@ class GrooveContinuity internal constructor(
         val stopped = if (from.playing) awaitStopped(from.id) else null
         val effective = stopped ?: from
         val targetSong = effective.song ?: fallbackSong
-        val saved = runCatching { client()?.playQueue() }.getOrNull()
-        val queue = saved?.songs.orEmpty()
+        val inlineQueue = stopped?.queue?.takeIf { it.isNotEmpty() } ?: effective.queue?.takeIf { it.isNotEmpty() }
+        val saved = if (inlineQueue == null) runCatching { client()?.playQueue() }.getOrNull() else null
+        val queue = inlineQueue ?: saved?.songs.orEmpty()
         if (effective.localOnly && queue.isEmpty()) {
             _lastError.value = "Local folder tracks can't be played on this device"
             return
@@ -487,7 +512,11 @@ class GrooveContinuity internal constructor(
         // A device under direct control isn't "elsewhere".
         _elsewhere.value = null
         val song = active.song ?: return
-        if (active.queueRev > 0 && queueCache != active.id to active.queueRev) {
+        val inlineQueue = active.queue?.takeIf { it.isNotEmpty() }
+        if (inlineQueue != null) {
+            queueSongs = inlineQueue
+            queueCache = active.id to active.queueRev
+        } else if (active.queueRev > 0 && queueCache != active.id to active.queueRev) {
             queueSongs = runCatching { client()?.playQueue()?.songs }.getOrNull().orEmpty()
             queueCache = active.id to active.queueRev
         }
@@ -506,7 +535,7 @@ class GrooveContinuity internal constructor(
             "release" -> scope.launch {
                 stopHere()
                 runCatching { queueMemory.saveNow() }
-                runCatching { publish() }
+                runCatching { publish(includeQueue = true) }
             }
             "toggle" -> player.toggle()
             "next" -> player.next()
@@ -522,8 +551,12 @@ class GrooveContinuity internal constructor(
             "shuffle" -> player.setShuffle(command.value == 1L)
             "repeat" -> command.value?.let { player.setRepeat(it.toInt()) }
             "enqueue" -> scope.launch {
-                val c = client() ?: return@launch
-                val songs = command.songIds.orEmpty().map { id -> async { runCatching { c.song(id) }.getOrNull() } }.awaitAll().filterNotNull()
+                val inline = command.songs?.takeIf { it.isNotEmpty() }
+                val songs = inline ?: run {
+                    val c = client() ?: return@launch
+                    command.songIds.orEmpty().map { id -> async { runCatching { c.song(id) }.getOrNull() } }.awaitAll().filterNotNull()
+                }
+                if (songs.isEmpty()) return@launch
                 if (command.value == 1L) player.playNext(songs) else player.enqueue(songs)
             }
             "move", "remove" -> {
@@ -532,9 +565,10 @@ class GrooveContinuity internal constructor(
                 if (command.action == "remove") player.remove(from) else command.index?.let { player.move(from, it) }
             }
             "load", "takeover" -> scope.launch {
-                val saved = runCatching { client()?.playQueue() }.getOrNull() ?: return@launch
-                queueMemory.adopt(saved)
-                val queue = saved.songs
+                val inline = command.songs?.takeIf { it.isNotEmpty() }
+                val saved = if (inline == null) runCatching { client()?.playQueue() }.getOrNull() else null
+                saved?.let(queueMemory::adopt)
+                val queue = inline ?: saved?.songs ?: return@launch
                 val index = queue.indexOfFirst { it.id == command.songId }
                 if (index < 0) return@launch
                 updateClaim()
@@ -608,11 +642,17 @@ class GrooveContinuity internal constructor(
         withTimeoutOrNull(2_000) { runCatching { publish(bye = true) } }
     }
 
-    private suspend fun publish(bye: Boolean = false) {
+    private suspend fun publish(bye: Boolean = false, includeQueue: Boolean = false) {
         if (sync == null && sidecar == null) return
         val s = player.state.value
         val now = now()
         outbox = outbox.filter { now - it.at < COMMAND_TTL_MS }
+        val nonSubsonicQueue = s.queue.isNotEmpty() && (client() == null || s.queue.any { dev.filippo.groove.provider.CanonicalId.parse(it.id) != null })
+        val inlineQueue = if (!bye && (includeQueue || nonSubsonicQueue) && s.queue.isNotEmpty()) {
+            val remote = s.queue.filterNot { isLocalOnlySong(it.id) }
+            val idx = s.current?.id?.let { id -> remote.indexOfFirst { it.id == id } }?.coerceAtLeast(0) ?: 0
+            queueWindow(remote, idx, if (includeQueue) INLINE_QUEUE_MAX else INLINE_STATUS_QUEUE_MAX).takeIf { it.isNotEmpty() }
+        } else null
         val status = DeviceStatus(
             id = deviceId,
             name = deviceName,
@@ -630,11 +670,23 @@ class GrooveContinuity internal constructor(
             speaker = speaker.value.takeIf { !bye },
             bye = bye,
             localOnly = s.current?.let { isLocalOnlySong(it.id) } == true,
+            queue = inlineQueue,
             cmds = outbox,
         )
         val text = json.encodeToString(DeviceStatus.serializer(), status)
         sidecar?.send(KIND, text)
         sync?.sendToPeers(KIND, text)
+    }
+
+    /** Slices a queue window around [index] and strips heavy fields so LAN/sidecar frames stay compact. */
+    private fun queueWindow(queue: List<Song>, index: Int, limit: Int = INLINE_QUEUE_MAX): List<Song> {
+        if (queue.isEmpty()) return emptyList()
+        if (queue.size <= limit) return queue.map { it.slim() }
+        val safeIdx = index.coerceIn(queue.indices)
+        val before = (limit / 3).coerceAtMost(safeIdx)
+        val start = (safeIdx - before).coerceAtLeast(0)
+        val end = (start + limit).coerceAtMost(queue.size)
+        return queue.subList(start, end).map { it.slim() }
     }
 
     /** Older builds kept a hidden "Groove · <device>" playlist per device: remove this user's. */
@@ -692,5 +744,7 @@ class GrooveContinuity internal constructor(
         const val ELSEWHERE_POLL_MS = 15_000L
         const val ELSEWHERE_MS = 2 * 60_000L
         const val PLAYING_SAVE_MS = 20_000L
+        const val INLINE_QUEUE_MAX = 150
+        const val INLINE_STATUS_QUEUE_MAX = 60
     }
 }

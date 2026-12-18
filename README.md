@@ -1,32 +1,57 @@
-![Groove](desktopApp/src/main/resources/groove.png)
+<p align="center">
+  <img src="desktopApp/src/main/resources/groove.png" alt="Groove" width="96" />
+</p>
 
-# Groove
+<h1 align="center">Groove</h1>
 
-A fast, native, cross-platform music player for self-hosted libraries — built on a shared Kotlin Multiplatform core with native SwiftUI on Apple platforms and Compose Multiplatform on Android, Windows, and Linux.
+<p align="center">
+  A fast, native, cross-platform music player for self-hosted libraries — built on a shared Kotlin Multiplatform core with native SwiftUI on Apple platforms and Compose Multiplatform on Android, Windows, and Linux.
+</p>
 
-![Groove Desktop — Home & Up Next](docs/screenshots/desktop-home.webp)![Groove Desktop — 3-Column Now Playing with Synced Lyrics](docs/screenshots/desktop-now-playing.webp)
+<p align="center">
+  <img src="docs/screenshots/desktop-home.webp" alt="Groove Desktop — Home & Up Next" width="49%" />
+  <img src="docs/screenshots/desktop-now-playing.webp" alt="Groove Desktop — 3-Column Now Playing with Synced Lyrics" width="49%" />
+</p>
 
-**More screenshots — Desktop (Windows & Linux)**
+<details>
+<summary><strong>More screenshots — Desktop (Windows &amp; Linux)</strong></summary>
+<br />
+<p align="center">
+  <img src="docs/screenshots/desktop-home.webp" alt="Desktop — Home" width="32%" />
+  <img src="docs/screenshots/desktop-artist.webp" alt="Desktop — Artist" width="32%" />
+  <img src="docs/screenshots/desktop-now-playing.webp" alt="Desktop — Now Playing" width="32%" />
+</p>
+</details>
 
-![Desktop — Home](docs/screenshots/desktop-home.webp)![Desktop — Artist](docs/screenshots/desktop-artist.webp)![Desktop — Now Playing](docs/screenshots/desktop-now-playing.webp)
+<details>
+<summary><strong>More screenshots — iPadOS (Native SwiftUI + Liquid Glass)</strong></summary>
+<br />
+<p align="center">
+  <img src="docs/screenshots/ipados-home.webp" alt="iPadOS — Home" width="32%" />
+  <img src="docs/screenshots/ipados-artist.webp" alt="iPadOS — Artist" width="32%" />
+  <img src="docs/screenshots/ipados-now-playing.webp" alt="iPadOS — Now Playing" width="32%" />
+</p>
+</details>
 
+<details>
+<summary><strong>More screenshots — iOS (Native SwiftUI + Liquid Glass)</strong></summary>
+<br />
+<p align="center">
+  <img src="docs/screenshots/ios-home.webp" alt="iOS — Home" width="30%" />
+  <img src="docs/screenshots/ios-artist.webp" alt="iOS — Artist" width="30%" />
+  <img src="docs/screenshots/ios-now-playing.webp" alt="iOS — Now Playing" width="30%" />
+</p>
+</details>
 
-
-**More screenshots — iPadOS (Native SwiftUI + Liquid Glass)**
-
-![iPadOS — Home](docs/screenshots/ipados-home.webp)![iPadOS — Artist](docs/screenshots/ipados-artist.webp)![iPadOS — Now Playing](docs/screenshots/ipados-now-playing.webp)
-
-
-
-**More screenshots — iOS (Native SwiftUI + Liquid Glass)**
-
-![iOS — Home](docs/screenshots/ios-home.webp)![iOS — Artist](docs/screenshots/ios-artist.webp)![iOS — Now Playing](docs/screenshots/ios-now-playing.webp)
-
-
-
-**More screenshots — Android**
-
-![Android — Home](docs/screenshots/android-home.webp)![Android — Artist](docs/screenshots/android-artist.webp)![Android — Now Playing](docs/screenshots/android-now-playing.webp)
+<details>
+<summary><strong>More screenshots — Android</strong></summary>
+<br />
+<p align="center">
+  <img src="docs/screenshots/android-home.webp" alt="Android — Home" width="30%" />
+  <img src="docs/screenshots/android-artist.webp" alt="Android — Artist" width="30%" />
+  <img src="docs/screenshots/android-now-playing.webp" alt="Android — Now Playing" width="30%" />
+</p>
+</details>
 
 
 
@@ -54,7 +79,7 @@ All platforms share the same Kotlin Multiplatform core and feature set (unified 
 
 ## Highlights
 
-- **Spotify-Connect-style Continuity:** see and control playback on your other Groove devices, hand off playback cleanly without overlap, or cast to DLNA and Music Assistant speakers. Works zero-config on your home LAN via encrypted peer discovery, plus an optional tiny Docker sidecar (`hub/deploy/`) for away-from-home control and E2E-encrypted search history sync.
+- **Spotify-Connect-style Continuity:** see and control playback on your other Groove devices, hand off full queues cleanly across any music provider without overlap, or cast to DLNA and Music Assistant speakers. Works zero-config on your home LAN via encrypted peer discovery, plus an optional tiny Docker sidecar (`hub/deploy/`) for away-from-home control and E2E-encrypted search history sync across Navidrome/OpenSubsonic, Jellyfin, Emby, Plex, WebDAV, and LMS (behind a reverse proxy or directly on port `8090` for local-IP / Tailscale setups).
 - **Song Radio & Autoplay:** 20-song incremental `AutoRadio` top-up (`getSimilarSongs` / `getSimilarSongs2` / Instant Mix / Sonic Analysis), **Start Radio** in every track menu, and configurable tap/double-click behavior.
 - **Discovery & Missing Music (Aurral & SoulSync):** browse Discover mixes and New Releases, see tracks missing from your albums and artist discographies, and request missing songs or albums directly from Groove.
 - **Synced Lyrics & Full-Window Now Playing:** live synced lyrics across every client, 2- and 3-column Now Playing (Player + Lyrics + Up Next), and drag-reordering / swipe or hover removal in the queue.
@@ -73,7 +98,7 @@ Prebuilt binaries for every release are on the [GitHub Releases](https://github.
 - **Windows:** Run `Groove-*-setup.exe` (bundles audio-only `libmpv-2.dll`).
 - **Linux:** Install `Groove-*-amd64.deb` (`sudo apt install ./Groove-*-amd64.deb`) or make `Groove-*-x86_64.AppImage` executable and run it.
 - **iOS / iPadOS:** Sideload `Groove-*-ios-unsigned.ipa` with [SideStore](https://sidestore.io/), [AltStore](https://altstore.io/), or TrollStore, or build directly from `iosApp/Groove.xcodeproj` in Xcode.
-- **Continuity Sidecar (optional):** Docker image at `ghcr.io/filbr/groove-sidecar` — see [`hub/deploy/README.md`](hub/deploy/README.md).
+- **Continuity Sidecar (optional):** Docker image at `ghcr.io/filbr/groove-sidecar` supporting Navidrome/OpenSubsonic, Jellyfin, Emby, Plex, WebDAV, and LMS (reverse proxy or direct local-IP port `8090`) — see [`hub/deploy/README.md`](hub/deploy/README.md).
 
 ## Project Layout
 
