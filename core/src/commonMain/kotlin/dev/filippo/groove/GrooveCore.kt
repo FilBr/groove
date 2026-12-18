@@ -438,13 +438,17 @@ class GrooveCore internal constructor(
     fun addServer(config: ServerConfig, auth: ServerAuth) {
         serverManager.upsert(config, auth)
         serverManager.get(config.id)?.let { libraryDb.upsertServer(it) }
-        if (!demoMode && config.enabled && config.type != ProviderType.LOCAL && _continuity.value == null) restartContinuity()
+        if (!demoMode && (resuming || backgroundStarted) && config.enabled && config.type != ProviderType.LOCAL && _continuity.value == null) {
+            restartContinuity()
+        }
     }
 
     fun updateServer(config: ServerConfig, auth: ServerAuth? = null) {
         serverManager.upsert(config, auth)
         serverManager.get(config.id)?.let { libraryDb.upsertServer(it) }
-        if (!demoMode && config.enabled && config.type != ProviderType.LOCAL && _continuity.value == null) restartContinuity()
+        if (!demoMode && (resuming || backgroundStarted) && config.enabled && config.type != ProviderType.LOCAL && _continuity.value == null) {
+            restartContinuity()
+        }
     }
 
     fun removeServer(id: String) {
@@ -559,8 +563,11 @@ class GrooveCore internal constructor(
 
     /** Watches configured servers and online state, syncing libraries in the background without blocking startup. */
     private var backgroundSyncJob: Job? = null
+    private var backgroundStarted: Boolean = false
 
     fun startBackgroundSync() {
+        backgroundStarted = true
+        if (!demoMode && _continuity.value == null && hasNetworkServer()) restartContinuity()
         backgroundSyncJob?.cancel()
         backgroundSyncJob = scope.launch {
             // Skip automatic full-library crawls for single-Navidrome setups (which query live) and on metered mobile data.

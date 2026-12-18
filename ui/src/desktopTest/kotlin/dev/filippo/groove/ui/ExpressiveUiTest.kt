@@ -35,8 +35,12 @@ class ExpressiveUiTest {
     }
 
     private class FakeEngine : AudioEngine {
-        override fun setListener(listener: EngineListener) {}
-        override fun setQueue(items: List<EngineItem>, startIndex: Int, startPositionMs: Long, playWhenReady: Boolean) {}
+        private var listener: EngineListener? = null
+        override fun setListener(listener: EngineListener) { this.listener = listener }
+        override fun setQueue(items: List<EngineItem>, startIndex: Int, startPositionMs: Long, playWhenReady: Boolean) {
+            val dur = items.getOrNull(startIndex)?.durationMs ?: 0L
+            listener?.onStateChanged(EngineState(index = startIndex, positionMs = startPositionMs, durationMs = dur, playing = playWhenReady))
+        }
         override fun play() {}
         override fun pause() {}
         override fun seekTo(positionMs: Long) {}
@@ -95,6 +99,69 @@ class ExpressiveUiTest {
         } finally {
             scene.close()
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun expressiveFullAppRendersDemoHomeNowPlayingAndSettings() {
+        val outDir = System.getenv("GROOVE_SCREENSHOTS_DIR")?.takeIf { it.isNotBlank() }?.let { java.io.File(it) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val tmpDownloads = java.nio.file.Files.createTempDirectory("groove-expressive-demo").toFile()
+        val core = GrooveCore(MemoryStore(), FakeEngine(), "android", "Pixel", scope, null, dev.filippo.groove.library.LibraryDatabase.IN_MEMORY_PATH)
+        core.downloads.enable(tmpDownloads.path)
+        core.enterDemoMode()
+        // Play Currents -> Let It Happen at 1:32 so WavySeekBar + morphing Pause squircle + synced lyrics show cleanly.
+        core.player.load(dev.filippo.groove.demo.DemoFixtures.defaultQueueSongs(), startIndex = 0, positionMs = 92_000L, play = true)
+        val app = AppState(core, version = "0.3.4")
+        app.prefs.materialExpressive = true
+        app.prefs.dynamicColor = false
+
+        val width = if (outDir != null) 1236 else 412
+        val height = if (outDir != null) 2676 else 892
+        val density = Density(if (outDir != null) 3f else 1f)
+        val scene = ImageComposeScene(width = width, height = height, density = density) {
+            App(app, expressiveOverride = true)
+        }
+        fun pump(frames: Int = 18): org.jetbrains.skia.Image {
+            var img: org.jetbrains.skia.Image? = null
+            var t = 0L
+            repeat(frames) {
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                img = scene.render(t)
+                t += 16_000_000L
+                Thread.sleep(25)
+            }
+            return img!!
+        }
+        fun savePng(name: String, img: org.jetbrains.skia.Image) {
+            if (outDir == null) return
+            outDir.mkdirs()
+            val data = img.encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG) ?: return
+            java.io.File(outDir, "$name.png").writeBytes(data.bytes)
+        }
+        try {
+            // 1. Home
+            val homeImg = pump(24)
+            savePng("android-expressive-home", homeImg)
+
+            // 2. Now Playing (WavySeekBar + morphing Pause squircle + synced lyrics)
+            app.playerOpen = true
+            val npImg = pump(24)
+            savePng("android-expressive-now-playing", npImg)
+
+            // 3. Settings (Android 16 segmented tiles)
+            app.playerOpen = false
+            app.select(Tab.Settings)
+            val settingsImg = pump(20)
+            savePng("android-expressive-settings", settingsImg)
+
+            val labels = mutableListOf<String>()
+            scene.semanticsOwners.forEach { collectLabels(it.unmergedRootSemanticsNode, labels) }
+            assertTrue("Settings" in labels, "Expected Settings screen in semantics: $labels")
+        } finally {
+            scene.close()
+            scope.cancel()
+            tmpDownloads.deleteRecursively()
         }
     }
 }

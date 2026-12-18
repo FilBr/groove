@@ -87,10 +87,10 @@ private val Tab.icon: ImageVector
     }
 
 @Composable
-fun App(app: AppState, predictiveBackProgress: Float = 0f) {
+fun App(app: AppState, predictiveBackProgress: Float = 0f, expressiveOverride: Boolean? = null) {
     val client by app.core.client.collectAsState()
     val now by app.core.nowPlaying.collectAsState()
-    val expressive = isAndroidPlatform() && app.prefs.materialExpressive
+    val expressive = expressiveOverride ?: (isAndroidPlatform() && app.prefs.materialExpressive)
     val c = client
     val platformContext = coil3.compose.LocalPlatformContext.current
     LaunchedEffect(app, platformContext) {

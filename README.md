@@ -44,12 +44,22 @@
 </details>
 
 <details>
-<summary><strong>More screenshots — Android</strong></summary>
+<summary><strong>More screenshots — Android (Glass)</strong></summary>
 <br />
 <p align="center">
   <img src="docs/screenshots/android-home.webp" alt="Android — Home" width="30%" />
   <img src="docs/screenshots/android-artist.webp" alt="Android — Artist" width="30%" />
   <img src="docs/screenshots/android-now-playing.webp" alt="Android — Now Playing" width="30%" />
+</p>
+</details>
+
+<details>
+<summary><strong>More screenshots — Android (Material 3 Expressive)</strong></summary>
+<br />
+<p align="center">
+  <img src="docs/screenshots/android-expressive-home.webp" alt="Android Material 3 Expressive — Home" width="30%" />
+  <img src="docs/screenshots/android-expressive-now-playing.webp" alt="Android Material 3 Expressive — Now Playing with Wavy Seek Bar" width="30%" />
+  <img src="docs/screenshots/android-expressive-settings.webp" alt="Android Material 3 Expressive — Segmented Settings" width="30%" />
 </p>
 </details>
 
@@ -73,7 +83,7 @@ All platforms share the same Kotlin Multiplatform core and feature set (unified 
 | --- | --- | --- |
 | **macOS** | Native SwiftUI + `AVPlayer` | Keychain, media keys & Now Playing, AirPlay, `.dmg` (Apple Silicon) |
 | **iOS & iPadOS** | Native SwiftUI + `AVPlayer` | iOS 26 Liquid Glass, Keychain, AirPlay, Apple CarPlay & SiriKit, unsigned `.ipa` |
-| **Android** | Jetpack Compose + Media3 / ExoPlayer | Android Auto (4-tab visual browse, voice search, Coolwalk), system media output switcher, `.apk` |
+| **Android** | Jetpack Compose + Media3 / ExoPlayer | Optional Material 3 Expressive + Material You theme, Predictive Back, Home Screen widget, Android Auto (4-tab visual browse, voice search, Coolwalk), system media output switcher, `.apk` |
 | **Windows** | Compose Desktop + bundled `libmpv` | DPAPI credential store, system tray, hardware back/forward mouse buttons, `.exe` installer |
 | **Linux** | Compose Desktop + `libmpv` | XDG paths, Freedesktop Secret Service keyring, MPRIS2 D-Bus controls, Wayland/X11 tray, `.deb` & AppImage |
 
