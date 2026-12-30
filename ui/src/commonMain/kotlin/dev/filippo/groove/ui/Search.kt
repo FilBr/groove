@@ -498,7 +498,7 @@ private fun WideTopResultAndSongs(
                     }
                 }
                 Box(Modifier.fillMaxWidth().heightIn(min = 236.dp)) {
-                    TrackCard(songs.take(4), RowStyle.Artwork, Palette.Fallback.accent) { i ->
+                    TrackCard(songs.take(4), RowStyle.Artwork, Palette.Fallback.accent, details = false) { i ->
                         history.addSong(songs[i])
                         app.core.playSongs(songs, i)
                     }

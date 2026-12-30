@@ -41,4 +41,23 @@ class DesktopPolishTest {
 
         assertNull(SearchTopResult.pick("anything", SearchResult()))
     }
+
+    @Test
+    fun audioFormatBadgeAndPlayCountMatchMacFormatting() {
+        val hiResFlac = Song("s1", "A", suffix = "flac", bitDepth = 24, samplingRate = 96000)
+        assertEquals(AudioFormatLabel("FLAC 24/96", lossless = true), formatAudioBadge(hiResFlac))
+
+        val cdFlac = Song("s2", "B", suffix = "flac", bitDepth = 16, samplingRate = 44100)
+        assertEquals(AudioFormatLabel("FLAC 16/44.1", lossless = true), formatAudioBadge(cdFlac))
+
+        val mp3 = Song("s3", "C", suffix = "mp3", bitRate = 320)
+        assertEquals(AudioFormatLabel("MP3 320", lossless = false), formatAudioBadge(mp3))
+
+        assertNull(formatAudioBadge(Song("s4", "D")))
+
+        assertEquals("—", formatPlayCount(null))
+        assertEquals("—", formatPlayCount(0))
+        assertEquals("1 play", formatPlayCount(1))
+        assertEquals("14 plays", formatPlayCount(14))
+    }
 }

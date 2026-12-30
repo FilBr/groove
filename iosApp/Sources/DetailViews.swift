@@ -8,6 +8,7 @@ struct IOSAlbumDetailView: View {
     let id: String
     @State private var detail: AlbumDetail?
     @State private var loading = true
+    @State private var revealVariants = false
     @State private var paletteOwner = UUID()
 
     var body: some View {
@@ -20,12 +21,27 @@ struct IOSAlbumDetailView: View {
                         .listRowSeparator(.hidden)
                 }
 
-                let hiddenIds = model.core.variantDisplay == .hide ? model.variantIds(album.song) : []
-                let dimmedIds = model.core.variantDisplay == .dim ? model.variantIds(album.song) : []
-                let visibleSongs = album.song.filter { !hiddenIds.contains($0.id) }
+                let variantIds = model.variantIds(album.song)
+                let hideMode = model.core.variantDisplay == .hide && !variantIds.isEmpty
+                let visibleSongs = (hideMode && !revealVariants) ? album.song.filter { !variantIds.contains($0.id) } : album.song
+                let dimmedIds = (hideMode && !revealVariants) ? Set<String>() : variantIds
+                let discNums = visibleSongs.map { Int($0.discNumber?.int32Value ?? 1) }
+                let multiDisc = Set(discNums).count > 1
 
                 Section {
                     ForEach(Array(visibleSongs.enumerated()), id: \.element.id) { idx, song in
+                        if multiDisc && (idx == 0 || discNums[idx - 1] != discNums[idx]) {
+                            let d = discNums[idx]
+                            let label = ["Disc \(d)", album.discTitle(disc: Int32(d))].compactMap { $0 }.joined(separator: " · ")
+                            HStack(spacing: 6) {
+                                Image(systemName: "opticaldisc").font(.caption)
+                                Text(label).font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(.secondary)
+                            .padding(.top, idx == 0 ? 0 : 8)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                        }
                         IOSSongRow(
                             song: song,
                             context: visibleSongs,
@@ -33,6 +49,18 @@ struct IOSAlbumDetailView: View {
                             trackNumber: Int(song.track?.int32Value ?? Int32(idx + 1)),
                             dimmed: dimmedIds.contains(song.id)
                         )
+                        .listRowBackground(Color.clear)
+                    }
+                    if hideMode {
+                        let countLabel = variantIds.count == 1 ? "1 version" : "\(variantIds.count) versions"
+                        Button {
+                            withAnimation(.snappy(duration: 0.25)) { revealVariants.toggle() }
+                        } label: {
+                            Text(revealVariants ? "Hide \(countLabel)" : "\(countLabel) hidden · Show")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
                         .listRowBackground(Color.clear)
                     }
                 } footer: {
@@ -82,6 +110,20 @@ struct IOSAlbumDetailView: View {
             }
             if let year = album.year?.int32Value, year > 0 {
                 Text("\(year)").font(.caption).foregroundStyle(.secondary)
+            }
+            let currentRating = model.rating(id: album.id, fallback: Int(album.userRating?.int32Value ?? 0))
+            HStack(spacing: 4) {
+                ForEach(1...5, id: \.self) { star in
+                    Button {
+                        model.setRating(id: album.id, current: currentRating, star == currentRating ? 0 : star)
+                    } label: {
+                        Image(systemName: star <= currentRating ? "star.fill" : "star")
+                            .font(.caption)
+                            .foregroundStyle(star <= currentRating ? model.palette.accentColor : .white.opacity(0.35))
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
         let actions = HStack(spacing: 12) {

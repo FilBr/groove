@@ -15,6 +15,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -65,6 +68,7 @@ import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.ViewComfy
 import androidx.compose.material.icons.filled.ViewModule
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -673,15 +677,173 @@ fun Equalizer(playing: Boolean, color: Color, modifier: Modifier = Modifier) {
 
 enum class RowStyle { Numbered, Artwork }
 
-/** A track in a list: number or artwork, title and artist, duration; long-press for more later. */
+internal enum class TrackColumns { None, Compact, Full }
+
+private object TrackColMetrics {
+    val heart = 24.dp
+    val plays = 64.dp
+    val rating = 82.dp
+    val format = 96.dp
+    val time = 44.dp
+    val headerHeight = 30.dp
+}
+
+internal data class AudioFormatLabel(val text: String, val lossless: Boolean)
+
+private val LOSSLESS_CODECS = setOf("FLAC", "ALAC", "WAV", "AIFF", "APE", "WV")
+
+/** Codec + resolution/bitrate label matching macOS FormatBadge, e.g. "FLAC 24/96" or "MP3 320". */
+internal fun formatAudioBadge(song: Song): AudioFormatLabel? {
+    val suffix = song.suffix?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: return null
+    val depth = song.bitDepth?.takeIf { it > 0 }
+    val rate = song.samplingRate?.takeIf { it > 0 }
+    val detail = when {
+        depth != null && rate != null -> {
+            val khzTenths = (rate / 100)
+            val khzText = if (khzTenths % 10 == 0) "${khzTenths / 10}" else "${khzTenths / 10}.${khzTenths % 10}"
+            "$depth/$khzText"
+        }
+        song.bitRate != null && song.bitRate!! > 0 -> "${song.bitRate}"
+        else -> null
+    }
+    return AudioFormatLabel(listOfNotNull(suffix, detail).joinToString(" "), suffix in LOSSLESS_CODECS)
+}
+
+/** Play count text matching macOS TrackRow ("—", "1 play", "12 plays"). */
+internal fun formatPlayCount(playCount: Int?): String = when (val n = playCount ?: 0) {
+    0 -> "—"
+    1 -> "1 play"
+    else -> "$n plays"
+}
+
+/** Desktop column header bar above a TrackCard matching macOS TrackHeader. */
 @Composable
-fun TrackRow(
+private fun TrackHeader(style: RowStyle, columns: TrackColumns, sourceWidth: Dp?, artWidth: Dp) {
+    val headingStyle = body(9.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.4f)).copy(letterSpacing = 1.4.sp)
+    Column {
+        Row(
+            Modifier.fillMaxWidth().height(TrackColMetrics.headerHeight).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(Modifier.width(if (style == RowStyle.Artwork) artWidth else 26.dp), contentAlignment = Alignment.Center) {
+                if (style == RowStyle.Numbered) Text("#", style = headingStyle)
+            }
+            Text("TITLE", Modifier.weight(1f), style = headingStyle, maxLines = 1)
+            if (sourceWidth != null) {
+                Text("ARTIST", Modifier.width(sourceWidth), style = headingStyle, maxLines = 1)
+                Text("ALBUM", Modifier.width(sourceWidth), style = headingStyle, maxLines = 1)
+            }
+            Spacer(Modifier.width(TrackColMetrics.heart))
+            if (columns == TrackColumns.Full) {
+                Box(Modifier.width(TrackColMetrics.plays), contentAlignment = Alignment.CenterEnd) {
+                    Text("PLAYS", style = headingStyle, maxLines = 1)
+                }
+            }
+            Text("RATING", Modifier.width(TrackColMetrics.rating), style = headingStyle, maxLines = 1)
+            if (columns == TrackColumns.Full) {
+                Box(Modifier.width(TrackColMetrics.format), contentAlignment = Alignment.CenterEnd) {
+                    Text("FORMAT", style = headingStyle, maxLines = 1)
+                }
+            }
+            Box(Modifier.width(TrackColMetrics.time), contentAlignment = Alignment.CenterEnd) {
+                Icon(Icons.Outlined.Schedule, "Duration", Modifier.size(13.dp), tint = Color.White.copy(alpha = 0.4f))
+            }
+        }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+    }
+}
+
+@Composable
+private fun TrackFavouriteButton(starred: Boolean, rowHovered: Boolean, accent: Color, onToggle: () -> Unit) {
+    Box(
+        Modifier.size(TrackColMetrics.heart).clip(CircleShape)
+            .tap(enabled = starred || rowHovered, onClick = onToggle),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (starred || rowHovered) {
+            Icon(
+                if (starred) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                if (starred) "Remove from favourites" else "Add to favourites",
+                Modifier.size(14.dp),
+                tint = if (starred) accent else Color.White.copy(alpha = 0.55f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrackRatingStars(rating: Int, rowHovered: Boolean, accent: Color, onRate: (Int) -> Unit) {
+    var preview by remember { mutableStateOf<Int?>(null) }
+    val shown = preview ?: rating
+    Row(
+        Modifier.width(TrackColMetrics.rating),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+        if (rating > 0 || rowHovered) {
+            for (n in 1..5) {
+                val starHover = remember(n) { MutableInteractionSource() }
+                val starHovered by starHover.collectIsHoveredAsState()
+                LaunchedEffect(starHovered) {
+                    if (starHovered) preview = n else if (preview == n) preview = null
+                }
+                val filled = n <= shown
+                Box(
+                    Modifier.size(15.dp, 22.dp)
+                        .hoverable(starHover)
+                        .tap { onRate(if (n == rating) 0 else n) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (filled) Icons.Default.Star else Icons.Default.StarBorder,
+                        "Rate $n of 5",
+                        Modifier.size(12.dp),
+                        tint = when {
+                            filled && preview != null -> Color.White
+                            filled -> accent
+                            else -> Color.White.copy(alpha = 0.3f)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioFormatBadge(song: Song, accent: Color) {
+    val badge = remember(song.suffix, song.bitDepth, song.samplingRate, song.bitRate) { formatAudioBadge(song) }
+    Box(Modifier.width(TrackColMetrics.format), contentAlignment = Alignment.CenterEnd) {
+        if (badge != null) {
+            val tint = if (badge.lossless) accent else Color.White.copy(alpha = 0.55f)
+            val stroke = if (badge.lossless) accent.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.18f)
+            Box(
+                Modifier.height(18.dp).border(1.dp, stroke, CircleShape).padding(horizontal = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    badge.text,
+                    style = body(8.5.sp, FontWeight.SemiBold, tint).copy(letterSpacing = 0.6.sp),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** A track in a list: compact mobile row or full desktop table row with plays, rating, favourite, and format columns. */
+@Composable
+internal fun TrackRow(
     song: Song, index: Int, style: RowStyle, accent: Color, onClick: () -> Unit, showArtist: Boolean = true, onRemove: (() -> Unit)? = null,
     swipeLeft: SwipeAction? = trackSwipe(LocalApp.current.prefs.swipeLeft, song, accent),
     swipeRight: SwipeAction? = trackSwipe(LocalApp.current.prefs.swipeRight, song, accent),
+    columns: TrackColumns = TrackColumns.None,
+    sourceWidth: Dp? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val app = LocalApp.current
+    val wide = LocalWide.current
     val now by app.core.nowPlaying.collectAsState()
     val current = now.current?.id == song.id
     var menuAt by remember { mutableStateOf<IntOffset?>(null) }
@@ -692,6 +854,13 @@ fun TrackRow(
     val compact = app.prefs.compact
     val art = if (compact) 36.dp else 44.dp
     val swipeOn = !selecting && !unavailable
+    val hoverSource = remember { MutableInteractionSource() }
+    val hovered by hoverSource.collectIsHoveredAsState()
+    val rowBg = when {
+        selected -> accent.copy(alpha = 0.18f)
+        wide && hovered -> Color.White.copy(alpha = 0.08f)
+        else -> Color.Transparent
+    }
     SwipeToAct(swipeLeft.takeIf { swipeOn }, swipeRight.takeIf { swipeOn }) {
     Box(Modifier.fillMaxWidth().onSizeChanged { rowSize = it }) {
     Row(
@@ -699,7 +868,8 @@ fun TrackRow(
             .fillMaxWidth()
             .alpha(if (unavailable) 0.38f else 1f)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) accent.copy(alpha = 0.18f) else Color.Transparent)
+            .background(rowBg)
+            .then(if (wide) Modifier.hoverable(hoverSource) else Modifier)
             .onRightClickAt { pos -> if (!selecting) menuAt = IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }
             .combinedClickable(
                 onLongClick = {
@@ -720,12 +890,21 @@ fun TrackRow(
                 )
                 style == RowStyle.Artwork -> {
                     Cover(song.coverArt, Modifier.size(art), size = 120, corner = 6.dp, serverId = app.core.serverIdOf(song.id))
-                    if (current) {
+                    if (wide && hovered) {
+                        Box(
+                            Modifier.size(art).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.52f))
+                                .tap(onClick = onClick),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Default.PlayArrow, "Play ${song.title}", Modifier.size(20.dp), tint = Color.White)
+                        }
+                    } else if (current) {
                         Box(Modifier.size(art).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                             Equalizer(now.playing, Color.White)
                         }
                     }
                 }
+                wide && hovered -> Icon(Icons.Default.PlayArrow, "Play ${song.title}", Modifier.size(18.dp).tap(onClick = onClick), tint = Color.White)
                 current -> Equalizer(now.playing, accent)
                 else -> Text(
                     (song.track ?: (index + 1)).toString().padStart(2, '0'),
@@ -735,13 +914,14 @@ fun TrackRow(
         }
         Column(Modifier.weight(1f)) {
             Text(song.title, style = body(15.sp, FontWeight.Medium, if (current) accent else Ink.primary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val sub = listOfNotNull(song.artist.takeIf { showArtist }, song.album.takeIf { style == RowStyle.Artwork }).joinToString(" · ")
+            val showInlineSub = sourceWidth == null
+            val sub = if (showInlineSub) listOfNotNull(song.artist.takeIf { showArtist }, song.album.takeIf { style == RowStyle.Artwork }).joinToString(" · ") else ""
             val download = rememberSongDownload(song.id)
             if (sub.isNotEmpty() || download != null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (download != null) SongDownloadBadge(download, accent)
                     if (sub.isNotEmpty()) {
-                        if (LocalWide.current) {
+                        if (wide) {
                             SongLinks(song, showArtist, style == RowStyle.Artwork)
                         } else {
                             Text(sub, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -750,8 +930,37 @@ fun TrackRow(
                 }
             }
         }
-        if (app.isStarred(song)) Icon(Icons.Default.Favorite, "Favourite", Modifier.size(14.dp), tint = accent)
-        Text(formatTime(song.duration * 1000L), style = body(12.sp, color = Ink.secondary))
+        if (sourceWidth != null) {
+            Box(Modifier.width(sourceWidth)) { SongLinks(song, showArtist = true, showAlbum = false) }
+            Box(Modifier.width(sourceWidth)) { SongLinks(song, showArtist = false, showAlbum = true) }
+        }
+        if (columns != TrackColumns.None) {
+            TrackFavouriteButton(app.isStarred(song), hovered, accent) { app.toggleStar(song) }
+            if (columns == TrackColumns.Full) {
+                val playCount = song.playCount ?: 0
+                Box(Modifier.width(TrackColMetrics.plays), contentAlignment = Alignment.CenterEnd) {
+                    Text(
+                        formatPlayCount(song.playCount),
+                        style = body(12.sp, color = Color.White.copy(alpha = if (playCount > 0) 0.6f else 0.25f)).copy(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                    )
+                }
+            }
+            TrackRatingStars(app.rating(song.id, song.userRating), hovered, accent) { app.setRating(song.id, song.userRating, it) }
+            if (columns == TrackColumns.Full) {
+                AudioFormatBadge(song, accent)
+            }
+            Box(Modifier.width(TrackColMetrics.time), contentAlignment = Alignment.CenterEnd) {
+                Text(
+                    formatTime(song.duration * 1000L),
+                    style = body(12.sp, color = Ink.secondary).copy(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                )
+            }
+        } else {
+            if (app.isStarred(song)) Icon(Icons.Default.Favorite, "Favourite", Modifier.size(14.dp), tint = accent)
+            Text(formatTime(song.duration * 1000L), style = body(12.sp, color = Ink.secondary).copy(fontFeatureSettings = "tnum"))
+        }
         trailing?.invoke()
     }
     TrackMenu(song, accent, menuAt, onPlay = onClick, onRemove = onRemove) { menuAt = null }
@@ -880,39 +1089,71 @@ fun <T> discsOf(items: List<T>, disc: (T) -> Int?): List<Int>? = items.map { dis
 
 /** Glass card holding a list of tracks separated by hairlines; [discTitle] adds disc headers to multi-disc albums. */
 @Composable
-fun TrackCard(songs: List<Song>, style: RowStyle, accent: Color, modifier: Modifier = Modifier, albumArtist: String? = null, onRemove: ((Int) -> Unit)? = null, variants: VariantView? = null, discTitle: ((Int) -> String?)? = null, onPlay: (Int) -> Unit) {
+fun TrackCard(
+    songs: List<Song>,
+    style: RowStyle,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    albumArtist: String? = null,
+    onRemove: ((Int) -> Unit)? = null,
+    variants: VariantView? = null,
+    discTitle: ((Int) -> String?)? = null,
+    details: Boolean = true,
+    sources: Boolean = true,
+    onPlay: (Int) -> Unit,
+) {
     val app = LocalApp.current
+    val wide = LocalWide.current
+    val compact = app.prefs.compact
+    val art = if (compact) 36.dp else 44.dp
     val discs = if (discTitle != null) discsOf(songs) { it.discNumber } else null
-    Column(modifier.fillMaxWidth().glassCard(radius = 20.dp).padding(6.dp)) {
-        songs.forEachIndexed { i, song ->
-            val disc = discs?.get(i)
-            if (disc != null && (i == 0 || discs[i - 1] != disc)) DiscHeader(disc, discTitle?.invoke(disc), i == 0)
-            else if (i > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Ink.hairline))
-            Box(Modifier.alpha(if (variants != null && song.id in variants.dimmed) 0.4f else 1f)) {
-                TrackRow(
-                    song, i, style, accent,
-                    {
-                        when (app.prefs.tapPlaysOnlySong) {
-                            SongActivateAction.List -> onPlay(i)
-                            SongActivateAction.Song -> app.core.playSongs(listOf(song))
-                            SongActivateAction.Radio -> {
-                                app.core.startSongRadio(song)
-                                app.showMessage("Starting radio from ${song.title}")
+    BoxWithConstraints(modifier.fillMaxWidth().glassCard(radius = 20.dp).padding(6.dp)) {
+        val isArtwork = style == RowStyle.Artwork
+        val columns = when {
+            !wide || !details -> TrackColumns.None
+            maxWidth > (if (isArtwork) 1040.dp else 760.dp) -> TrackColumns.Full
+            maxWidth > 480.dp -> TrackColumns.Compact
+            else -> TrackColumns.None
+        }
+        val sourceWidth: Dp? = if (wide && details && sources && isArtwork && maxWidth > 720.dp) {
+            val fixed = 20.dp + art + TrackColMetrics.heart + TrackColMetrics.rating + TrackColMetrics.time + 14.dp * 6 +
+                if (columns == TrackColumns.Full) TrackColMetrics.plays + TrackColMetrics.format + 28.dp else 0.dp
+            ((maxWidth - fixed) * 0.27f).coerceAtLeast(100.dp)
+        } else null
+        Column(Modifier.fillMaxWidth()) {
+            if (columns != TrackColumns.None) TrackHeader(style, columns, sourceWidth, art)
+            songs.forEachIndexed { i, song ->
+                val disc = discs?.get(i)
+                if (disc != null && (i == 0 || discs[i - 1] != disc)) DiscHeader(disc, discTitle?.invoke(disc), i == 0)
+                else if (i > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Ink.hairline))
+                Box(Modifier.alpha(if (variants != null && song.id in variants.dimmed) 0.4f else 1f)) {
+                    TrackRow(
+                        song, i, style, accent,
+                        {
+                            when (app.prefs.tapPlaysOnlySong) {
+                                SongActivateAction.List -> onPlay(i)
+                                SongActivateAction.Song -> app.core.playSongs(listOf(song))
+                                SongActivateAction.Radio -> {
+                                    app.core.startSongRadio(song)
+                                    app.showMessage("Starting radio from ${song.title}")
+                                }
                             }
-                        }
-                    },
-                    showArtist = albumArtist == null || song.artist != albumArtist,
-                    onRemove = onRemove?.let { { it(i) } },
+                        },
+                        showArtist = albumArtist == null || song.artist != albumArtist,
+                        onRemove = onRemove?.let { { it(i) } },
+                        columns = columns,
+                        sourceWidth = sourceWidth,
+                    )
+                }
+            }
+            variants?.footer?.let { label ->
+                Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Ink.hairline))
+                Text(
+                    label,
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { variants.toggle() }.padding(horizontal = 12.dp, vertical = 12.dp),
+                    style = body(13.sp, FontWeight.Medium, Ink.secondary),
                 )
             }
-        }
-        variants?.footer?.let { label ->
-            Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Ink.hairline))
-            Text(
-                label,
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { variants.toggle() }.padding(horizontal = 12.dp, vertical = 12.dp),
-                style = body(13.sp, FontWeight.Medium, Ink.secondary),
-            )
         }
     }
 }
