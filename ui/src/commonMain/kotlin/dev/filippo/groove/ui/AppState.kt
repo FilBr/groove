@@ -66,6 +66,17 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     var updateState by mutableStateOf(core.updater.state.value)
         private set
 
+    val showUpdateHeader: Boolean
+        get() {
+            if (!updatesEnabled) return false
+            return when (val s = updateState) {
+                is dev.filippo.groove.update.UpdateState.Available -> !s.dismissed
+                is dev.filippo.groove.update.UpdateState.Downloading -> true
+                is dev.filippo.groove.update.UpdateState.Ready -> true
+                else -> false
+            }
+        }
+
     fun checkForUpdates(manual: Boolean = true) {
         if (!updatesEnabled) return
         core.updater.check(version, preferAppImage, manual)

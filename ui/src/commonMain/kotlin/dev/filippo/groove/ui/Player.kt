@@ -684,6 +684,8 @@ private fun WaveformBars(wave: FloatArray, fraction: Float, dragging: Boolean) {
     }
 }
 
+private data class LyricSlide(val songId: String, val index: Int, val current: String?, val next: String?)
+
 /** The line being sung, highlighted, and the next one under the title; tap to open the full lyrics. */
 @Composable
 private fun LyricsPeek(song: Song, now: NowPlaying, modifier: Modifier = Modifier) {
@@ -698,17 +700,17 @@ private fun LyricsPeek(song: Song, now: NowPlaying, modifier: Modifier = Modifie
             val (synced, list) = lines ?: return@AnimatedVisibility
             val position = rememberPosition(now, 300)
             val active = if (synced) list.indexOfLast { it.start <= position } else -1
+            val current = if (synced && active < 0) null else list.getOrNull(active.coerceAtLeast(0))?.value
+            val next = list.getOrNull(if (current == null) 0 else active.coerceAtLeast(0) + 1)?.value
             AnimatedContent(
-                active,
+                LyricSlide(song.id, active, current, next),
                 Modifier.fillMaxWidth().tap { app.playerPage = PlayerPage.Lyrics },
                 transitionSpec = { (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 5 }) togetherWith (fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 5 }) },
                 label = "line",
-            ) { i ->
-                val current = if (synced && i < 0) null else list[i.coerceAtLeast(0)]
-                val next = list.getOrNull(if (current == null) 0 else i.coerceAtLeast(0) + 1)
+            ) { slide ->
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Text(current?.value ?: "♪", style = display(18.sp, FontWeight.Bold), color = Color.White, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    next?.let { Text(it.value, Modifier.padding(top = 4.dp), style = display(17.sp, FontWeight.Bold), color = Ink.tertiary, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    Text(slide.current ?: "♪", style = display(18.sp, FontWeight.Bold), color = Color.White, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    slide.next?.let { Text(it, Modifier.padding(top = 4.dp), style = display(17.sp, FontWeight.Bold), color = Ink.tertiary, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
         }
@@ -738,31 +740,33 @@ internal fun BarLyrics(song: Song, now: NowPlaying, modifier: Modifier = Modifie
     val synced = (l as Load.Ok).value?.synced == true
     val position = rememberPosition(now, 300)
     val active = if (synced) list.indexOfLast { it.start <= position } else 0
+    val current = if (active < 0) "♪" else list.getOrNull(active)?.value ?: "♪"
+    val next = if (synced) list.getOrNull(active + 1)?.value else "Open to read the lyrics"
     AnimatedContent(
-        active,
+        LyricSlide(song.id, active, current, next),
         modifier.clip(RoundedCornerShape(10.dp)).tap(onClick = onOpen),
         transitionSpec = { (fadeIn(tween(450)) + slideInVertically(tween(450)) { it / 4 }) togetherWith (fadeOut(tween(300)) + slideOutVertically(tween(450)) { -it / 4 }) },
         contentAlignment = Alignment.Center,
         label = "barLine",
-    ) { i ->
-        val current = if (i < 0) "♪" else list[i].value
-        val next = if (synced) list.getOrNull(i + 1)?.value else "Open to read the lyrics"
+    ) { slide ->
+        val currentText = slide.current ?: "♪"
+        val nextText = slide.next
         val style = display(15.sp, FontWeight.SemiBold).copy(color = Color.White.copy(alpha = 0.94f), textAlign = TextAlign.Center)
         val nextStyle = style.copy(color = Color.White.copy(alpha = 0.38f))
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             val measurer = rememberTextMeasurer()
             val fit = Constraints(maxWidth = constraints.maxWidth)
             val gap = with(LocalDensity.current) { 3.dp.roundToPx() }
-            val currentHeight = measurer.measure(current, style, constraints = fit).size.height
-            val nextHeight = next?.let { measurer.measure(it, nextStyle, constraints = fit).size.height }
+            val currentHeight = measurer.measure(currentText, style, constraints = fit).size.height
+            val nextHeight = nextText?.let { measurer.measure(it, nextStyle, constraints = fit).size.height }
             // Both lines in full when they fit, else the current one alone, shrunk if it has to be.
             when {
-                nextHeight != null && currentHeight + gap + nextHeight <= constraints.maxHeight -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(current, style = style)
-                    Text(next!!, Modifier.padding(top = 3.dp), style = nextStyle)
+                nextText != null && nextHeight != null && currentHeight + gap + nextHeight <= constraints.maxHeight -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(currentText, style = style)
+                    Text(nextText, Modifier.padding(top = 3.dp), style = nextStyle)
                 }
-                currentHeight <= constraints.maxHeight -> Text(current, style = style)
-                else -> BasicText(current, style = style, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 15.sp))
+                currentHeight <= constraints.maxHeight -> Text(currentText, style = style)
+                else -> BasicText(currentText, style = style, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 15.sp))
             }
         }
     }

@@ -74,24 +74,30 @@ struct AdaptiveMainView: View {
     @State private var pendingRoute: IOSRoute?
 
     var body: some View {
-        Group {
-            if sizeClass == .regular {
-                IPadFloatingDockShell(
-                    client: client,
-                    showNowPlaying: $showNowPlaying,
-                    openNowPlayingWithLyrics: $openNowPlayingWithLyrics,
-                    showSettings: $showSettings,
-                    pendingRoute: $pendingRoute
-                )
-            } else {
-                IPhoneNativeTabShell(
-                    client: client,
-                    showNowPlaying: $showNowPlaying,
-                    showSettings: $showSettings,
-                    pendingRoute: $pendingRoute
-                )
+        VStack(spacing: 0) {
+            IOSUpdateHeader()
+            Group {
+                if sizeClass == .regular {
+                    IPadFloatingDockShell(
+                        client: client,
+                        showNowPlaying: $showNowPlaying,
+                        openNowPlayingWithLyrics: $openNowPlayingWithLyrics,
+                        showSettings: $showSettings,
+                        pendingRoute: $pendingRoute
+                    )
+                } else {
+                    IPhoneNativeTabShell(
+                        client: client,
+                        showNowPlaying: $showNowPlaying,
+                        showSettings: $showSettings,
+                        pendingRoute: $pendingRoute
+                    )
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
+        .animation(.snappy, value: model.hasUpdateHeader)
         .fullScreenCover(isPresented: $showNowPlaying, onDismiss: { openNowPlayingWithLyrics = false }) {
             NowPlayingSheet(startWithLyrics: openNowPlayingWithLyrics) { route in
                 showNowPlaying = false
@@ -127,6 +133,54 @@ struct AdaptiveMainView: View {
         }
         if let remote = try? await client.playlists() {
             model.playlists = remote
+        }
+    }
+}
+
+private struct IOSUpdateHeader: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let avail = model.updateState as? UpdateState.Available, !avail.dismissed,
+           let url = URL(string: avail.update.htmlUrl) {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(model.palette.accentColor)
+                Text("Groove \(avail.update.version) is available")
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Link("Download", destination: url)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(model.palette.accentColor, in: Capsule())
+                    .foregroundStyle(model.palette.onAccent)
+                Button { model.dismissUpdate(avail.update.version) } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss update")
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(
+                LinearGradient(
+                    colors: [model.palette.accentColor.opacity(0.20), model.palette.accentColor.opacity(0.04)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            .glassCard(radius: 14)
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
+            .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 }
@@ -348,7 +402,6 @@ private struct IPadFloatingDockShell: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .background(AmbientBackground(palette: model.ambientPalette, still: !model.now.playing).ignoresSafeArea())
         .animation(.snappy, value: model.current?.id)
         .animation(.snappy, value: showQueue)
         .sheet(isPresented: $showDevices) {

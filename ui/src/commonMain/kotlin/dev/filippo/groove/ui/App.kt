@@ -209,52 +209,58 @@ private fun PhoneLayout(app: AppState, haze: HazeState) {
     val navHeight = if (expressive) 84.dp else 64.dp
     val chrome = navHeight + (if (hasSong) 74.dp else 0.dp) + bottom + 16.dp
     val screenBack = if (!app.playerOpen && app.stack.size > 1) backProgress else 0f
+    val showUpdate = app.showUpdateHeader
 
     Box(Modifier.fillMaxSize()) {
-        Box(
-            Modifier.fillMaxSize()
-                .then(if (expressive) Modifier else Modifier.hazeSource(haze, zIndex = 1f))
-                .graphicsLayer {
-                    if (screenBack > 0f) {
-                        val s = 1f - 0.06f * screenBack
-                        scaleX = s
-                        scaleY = s
-                        translationX = 28.dp.toPx() * screenBack
-                        shape = RoundedCornerShape(24.dp * screenBack)
-                        clip = true
-                    }
-                },
-        ) {
-            CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = top, bottom = chrome), LocalBackInset provides if (app.stack.size > 1) 36.dp else 0.dp) {
-                ScreenContent(app)
-            }
-        }
-        if (app.stack.size > 1) {
-            Box(Modifier.statusBarsPadding().padding(start = 12.dp, top = 6.dp)) {
-                if (expressive) {
-                    CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { app.back() }
-                } else {
-                    Box(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.35f))) {
-                        CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { app.back() }
+        Column(Modifier.fillMaxSize()) {
+            UpdateHeader(app, Modifier.statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp))
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .then(if (expressive) Modifier else Modifier.hazeSource(haze, zIndex = 1f))
+                        .graphicsLayer {
+                            if (screenBack > 0f) {
+                                val s = 1f - 0.06f * screenBack
+                                scaleX = s
+                                scaleY = s
+                                translationX = 28.dp.toPx() * screenBack
+                                shape = RoundedCornerShape(24.dp * screenBack)
+                                clip = true
+                            }
+                        },
+                ) {
+                    CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = if (showUpdate) 0.dp else top, bottom = chrome), LocalBackInset provides if (app.stack.size > 1) 36.dp else 0.dp) {
+                        ScreenContent(app)
                     }
                 }
-            }
-        }
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-            OfflineBanner(Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 10.dp).padding(bottom = 8.dp))
-            SelectionBar(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp))
-            MiniPlayer(Modifier.padding(horizontal = if (expressive) 14.dp else 10.dp).padding(bottom = if (expressive) 2.dp else 8.dp))
-            if (expressive) {
-                ExpressiveFloatingNavBar(app)
-            } else {
-                Box(
-                    Modifier.fillMaxWidth()
-                        .hazeBlur(HazeInput.Sources(haze), frosted)
-                        .background(Color.Black.copy(alpha = 0.32f))
-                        .drawBehind { drawLine(Ink.hairline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
-                        .navigationBarsPadding()
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                ) { BottomTabs(app) }
+                if (app.stack.size > 1) {
+                    Box((if (showUpdate) Modifier else Modifier.statusBarsPadding()).padding(start = 12.dp, top = 6.dp)) {
+                        if (expressive) {
+                            CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { app.back() }
+                        } else {
+                            Box(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.35f))) {
+                                CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { app.back() }
+                            }
+                        }
+                    }
+                }
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                    OfflineBanner(Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 10.dp).padding(bottom = 8.dp))
+                    SelectionBar(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp))
+                    MiniPlayer(Modifier.padding(horizontal = if (expressive) 14.dp else 10.dp).padding(bottom = if (expressive) 2.dp else 8.dp))
+                    if (expressive) {
+                        ExpressiveFloatingNavBar(app)
+                    } else {
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .hazeBlur(HazeInput.Sources(haze), frosted)
+                                .background(Color.Black.copy(alpha = 0.32f))
+                                .drawBehind { drawLine(Ink.hairline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
+                                .navigationBarsPadding()
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) { BottomTabs(app) }
+                    }
+                }
             }
         }
         AnimatedVisibility(
@@ -323,44 +329,48 @@ private fun RailLayout(app: AppState, haze: HazeState) {
                     }
                 }
             }
-            Box(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))) {
-                val screenBack = if (!app.playerOpen && app.stack.size > 1) backProgress else 0f
-                Box(
-                    Modifier.fillMaxSize()
-                        .then(if (expressive) Modifier else Modifier.hazeSource(haze, zIndex = 1f))
-                        .graphicsLayer {
-                            if (screenBack > 0f) {
-                                val s = 1f - 0.06f * screenBack
-                                scaleX = s
-                                scaleY = s
-                                translationX = 28.dp.toPx() * screenBack
-                                shape = RoundedCornerShape(24.dp * screenBack)
-                                clip = true
-                            }
-                        },
-                ) {
-                    CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = top, bottom = chrome), LocalBackInset provides if (app.stack.size > 1) 36.dp else 0.dp) {
-                        ScreenContent(app)
+            val showUpdate = app.showUpdateHeader
+            Column(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))) {
+                UpdateHeader(app, Modifier.padding(start = 12.dp, end = 12.dp, top = top + 6.dp, bottom = 6.dp))
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    val screenBack = if (!app.playerOpen && app.stack.size > 1) backProgress else 0f
+                    Box(
+                        Modifier.fillMaxSize()
+                            .then(if (expressive) Modifier else Modifier.hazeSource(haze, zIndex = 1f))
+                            .graphicsLayer {
+                                if (screenBack > 0f) {
+                                    val s = 1f - 0.06f * screenBack
+                                    scaleX = s
+                                    scaleY = s
+                                    translationX = 28.dp.toPx() * screenBack
+                                    shape = RoundedCornerShape(24.dp * screenBack)
+                                    clip = true
+                                }
+                            },
+                    ) {
+                        CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = if (showUpdate) 0.dp else top, bottom = chrome), LocalBackInset provides if (app.stack.size > 1) 36.dp else 0.dp) {
+                            ScreenContent(app)
+                        }
                     }
-                }
-                if (app.stack.size > 1) {
-                    Box(Modifier.padding(start = 12.dp, top = top + 6.dp)) {
-                        if (expressive) {
-                            CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { app.back() }
-                        } else {
-                            Box(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.35f))) {
+                    if (app.stack.size > 1) {
+                        Box(Modifier.padding(start = 12.dp, top = (if (showUpdate) 0.dp else top) + 6.dp)) {
+                            if (expressive) {
                                 CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { app.back() }
+                            } else {
+                                Box(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.35f))) {
+                                    CircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { app.back() }
+                                }
                             }
                         }
                     }
-                }
-                Column(
-                    Modifier.align(Alignment.BottomCenter).widthIn(max = 620.dp).fillMaxWidth()
-                        .padding(horizontal = 10.dp).padding(bottom = bottom + 8.dp),
-                ) {
-                    OfflineBanner(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
-                    SelectionBar(Modifier.padding(bottom = 8.dp))
-                    MiniPlayer()
+                    Column(
+                        Modifier.align(Alignment.BottomCenter).widthIn(max = 620.dp).fillMaxWidth()
+                            .padding(horizontal = 10.dp).padding(bottom = bottom + 8.dp),
+                    ) {
+                        OfflineBanner(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp))
+                        SelectionBar(Modifier.padding(bottom = 8.dp))
+                        MiniPlayer()
+                    }
                 }
             }
         }

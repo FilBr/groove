@@ -64,6 +64,14 @@ public final class AppModel {
         return dir
     }
 
+    public var hasUpdateHeader: Bool {
+        switch updateState {
+        case let avail as UpdateState.Available: return !avail.dismissed
+        case is UpdateState.Downloading, is UpdateState.Ready: return true
+        default: return false
+        }
+    }
+
     public func checkForUpdates(manual: Bool = true) {
         core.updater.check(currentVersion: appVersion, preferAppImage: false, manual: manual)
     }

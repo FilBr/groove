@@ -24,6 +24,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -34,6 +36,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlin.time.Clock
 
+@Serializable
 data class UpdateRelease(
     val version: String,
     val tag: String,
@@ -73,15 +76,31 @@ class AppUpdater(
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
 
-    /** Silently checks at most once per 24 hours on launch; skips dev builds and disabled platforms. */
+    /** Silently checks at most once per 24 hours on launch; restores any cached pending update while throttled. */
     fun checkOnLaunch(currentVersion: String, preferAppImage: Boolean = false) {
-        if (parseVersion(currentVersion) == null) return
+        val current = parseVersion(currentVersion) ?: return
         val last = store.read(KEY_LAST_CHECK)?.toLongOrNull() ?: 0L
-        if (clockMs() - last < CHECK_INTERVAL_MS) return
+        if (clockMs() - last < CHECK_INTERVAL_MS) {
+            restoreCachedUpdate(current)
+            return
+        }
         checkJob?.cancel()
         checkJob = scope.launch {
             runCatching { checkNow(currentVersion, preferAppImage, manual = false) }
         }
+    }
+
+    private fun restoreCachedUpdate(current: List<Int>) {
+        if (_state.value is UpdateState.Downloading || _state.value is UpdateState.Ready) return
+        val raw = store.read(KEY_CACHED_RELEASE) ?: return
+        val release = runCatching { json.decodeFromString<UpdateRelease>(raw) }.getOrNull() ?: return
+        val remote = parseVersion(release.version)
+        if (remote == null || compareVersions(remote, current) <= 0) {
+            store.write(KEY_CACHED_RELEASE, null)
+            return
+        }
+        val dismissed = store.read(KEY_DISMISSED) == release.version
+        _state.value = UpdateState.Available(release, dismissed = dismissed)
     }
 
     /** Checks GitHub Releases immediately; when [manual] is true, shows Checking / UpToDate / Failed feedback. */
@@ -124,6 +143,7 @@ class AppUpdater(
             val tag = obj.str("tag_name").orEmpty()
             val remote = parseVersion(tag)
             if (remote == null || compareVersions(remote, current) <= 0) {
+                store.write(KEY_CACHED_RELEASE, null)
                 val res = UpdateState.UpToDate(current.joinToString("."))
                 _state.value = if (manual) res else UpdateState.Idle
                 return res
@@ -142,6 +162,7 @@ class AppUpdater(
                 assetUrl = asset?.str("browser_download_url"),
                 assetSize = asset?.long("size") ?: 0L,
             )
+            store.write(KEY_CACHED_RELEASE, json.encodeToString(release))
             val dismissed = !manual && store.read(KEY_DISMISSED) == version
             val res = UpdateState.Available(release, dismissed = dismissed)
             _state.value = res
@@ -236,6 +257,7 @@ class AppUpdater(
         private const val CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
         private const val KEY_LAST_CHECK = "update.lastCheckMs"
         private const val KEY_DISMISSED = "update.dismissedVersion"
+        private const val KEY_CACHED_RELEASE = "update.cachedRelease"
 
         /** Parses strings like "v0.3.1", "0.3.1", or "0.3.1 (9)" into numeric segments; null for "dev". */
         fun parseVersion(raw: String): List<Int>? {

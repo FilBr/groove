@@ -173,47 +173,52 @@ internal fun WideLayout(app: AppState) {
     CompositionLocalProvider(LocalWide provides true) {
         Box(Modifier.fillMaxSize().systemBarsPadding().mouseNavigation(app)) {
             Column(Modifier.fillMaxSize()) {
-                Row(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                    Column(Modifier.width(sidebarWidth).fillMaxHeight()) {
-                        Box(Modifier.fillMaxWidth().height(50.dp).padding(start = 6.dp), contentAlignment = Alignment.CenterStart) {
-                            GlassCircleButton(Icons.Outlined.ViewSidebar, if (compact) "Expand sidebar" else "Collapse sidebar", 26.dp) {
-                                app.prefs.sidebarCompact = !compact
+                if (!app.lyricsOpen) {
+                    UpdateHeader(app, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp))
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    Row(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
+                        Column(Modifier.width(sidebarWidth).fillMaxHeight()) {
+                            Box(Modifier.fillMaxWidth().height(50.dp).padding(start = 6.dp), contentAlignment = Alignment.CenterStart) {
+                                GlassCircleButton(Icons.Outlined.ViewSidebar, if (compact) "Expand sidebar" else "Collapse sidebar", 26.dp) {
+                                    app.prefs.sidebarCompact = !compact
+                                }
                             }
+                            Sidebar(app, compact, Modifier.weight(1f).fillMaxWidth().glassCard(radius = 18.dp))
                         }
-                        Sidebar(app, compact, Modifier.weight(1f).fillMaxWidth().glassCard(radius = 18.dp))
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                        Box(Modifier.fillMaxSize().fadeUnderTopBar()) {
-                            CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = 50.dp, bottom = 24.dp)) {
-                                ScreenContent(app)
+                        Spacer(Modifier.width(8.dp))
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            Box(Modifier.fillMaxSize().fadeUnderTopBar()) {
+                                CompositionLocalProvider(LocalPagePadding provides PaddingValues(top = 50.dp, bottom = 24.dp)) {
+                                    ScreenContent(app)
+                                }
                             }
+                            val dropdown = app.searchOpen && !app.lyricsOpen && !(app.onSearchResults && app.searchText.isNotBlank())
+                            val entries = searchEntries(app, dropdown)
+                            if (dropdown) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { app.closeSearch() } })
+                            TopBar(app, entries, Modifier.alpha(if (app.lyricsOpen) 0f else 1f))
+                            androidx.compose.animation.AnimatedVisibility(
+                                dropdown,
+                                Modifier.align(Alignment.TopCenter).padding(top = 50.dp).padding(horizontal = 44.dp).widthIn(max = 480.dp).fillMaxWidth(),
+                                enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { -it / 20 },
+                                exit = fadeOut(tween(150)),
+                            ) {
+                                SearchDropdown(app, entries)
+                            }
+                            SelectionBar(Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).padding(16.dp))
                         }
-                        val dropdown = app.searchOpen && !app.lyricsOpen && !(app.onSearchResults && app.searchText.isNotBlank())
-                        val entries = searchEntries(app, dropdown)
-                        if (dropdown) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { app.closeSearch() } })
-                        TopBar(app, entries, Modifier.alpha(if (app.lyricsOpen) 0f else 1f))
-                        androidx.compose.animation.AnimatedVisibility(
-                            dropdown,
-                            Modifier.align(Alignment.TopCenter).padding(top = 50.dp).padding(horizontal = 44.dp).widthIn(max = 480.dp).fillMaxWidth(),
-                            enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { -it / 20 },
-                            exit = fadeOut(tween(150)),
-                        ) {
-                            SearchDropdown(app, entries)
-                        }
-                        SelectionBar(Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).padding(16.dp))
+                        if (queueSpace && !app.lyricsOpen) Spacer(Modifier.width(QueueWidth + 8.dp))
                     }
-                    if (queueSpace && !app.lyricsOpen) Spacer(Modifier.width(QueueWidth + 8.dp))
+                    androidx.compose.animation.AnimatedVisibility(
+                        app.queueOpen && !app.lyricsOpen,
+                        Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp),
+                        enter = slideInHorizontally(tween(300)) { it } + fadeIn(tween(300)),
+                        exit = slideOutHorizontally(tween(250)) { it } + fadeOut(tween(250)),
+                    ) {
+                        WideQueue(Modifier.width(QueueWidth).fillMaxHeight().glassCard())
+                    }
                 }
                 if (!app.lyricsOpen) WidePlayerBar(app, now, song, Modifier.padding(8.dp))
-            }
-            AnimatedVisibility(
-                app.queueOpen && !app.lyricsOpen,
-                Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp, bottom = 90.dp),
-                enter = slideInHorizontally(tween(300)) { it } + fadeIn(tween(300)),
-                exit = slideOutHorizontally(tween(250)) { it } + fadeOut(tween(250)),
-            ) {
-                WideQueue(Modifier.width(QueueWidth).fillMaxHeight().glassCard())
             }
             AnimatedVisibility(
                 app.lyricsOpen && song != null,
@@ -396,7 +401,7 @@ private fun SidebarPlaylists(
                                 onDragEnd = {
                                     val list = currentList
                                     val start = list.indexOfFirst { it.id == p.id }
-                                    val end = (start + (dragOffset / rowStepPx).roundToInt()).coerceIn(0, list.lastIndex)
+                                    val end = if (start >= 0 && list.isNotEmpty()) (start + (dragOffset / rowStepPx).roundToInt()).coerceIn(0, list.lastIndex) else -1
                                     draggingId = null
                                     dragOffset = 0f
                                     if (start >= 0 && end != start) {

@@ -89,34 +89,50 @@ struct MainView: View {
             .frame(width: compactSidebar ? Sidebar.compactWidth : Sidebar.fullWidth, alignment: .leading)
             .zIndex(1)
 
+            let showUpdate = model.hasUpdateHeader && !showLyrics
             ZStack(alignment: .top) {
-                NavigationStack(path: $path) {
-                    content
-                        .navigationDestination(for: Route.self) { route in
-                            Group {
-                                switch route {
-                                case .album(let id): AlbumView(client: client, id: id)
-                                case .artist(let id): ArtistView(client: client, id: id)
-                                case .playlist(let id): PlaylistView(client: client, id: id)
-                                case .remoteArtist(let artist): RemoteArtistView(client: client, artist: artist)
-                                case .remoteAlbum(let album): RemoteAlbumView(client: client, album: album)
-                                case .shelf(let type, let title): AlbumsView(client: client, type: type, kicker: "Home", title: title)
-                                case .discover: DiscoverView()
-                                case .discoverMix(let key, let name): DiscoverMixView(key: key, name: name)
-                                case .discoverPlaylist(let playlist): DiscoverPlaylistView(playlist: playlist)
+                VStack(spacing: 0) {
+                    if showUpdate {
+                        MacUpdateHeader()
+                            .padding(.top, Self.topStrip)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 6)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                    NavigationStack(path: $path) {
+                        content
+                            .navigationDestination(for: Route.self) { route in
+                                Group {
+                                    switch route {
+                                    case .album(let id): AlbumView(client: client, id: id)
+                                    case .artist(let id): ArtistView(client: client, id: id)
+                                    case .playlist(let id): PlaylistView(client: client, id: id)
+                                    case .remoteArtist(let artist): RemoteArtistView(client: client, artist: artist)
+                                    case .remoteAlbum(let album): RemoteAlbumView(client: client, album: album)
+                                    case .shelf(let type, let title): AlbumsView(client: client, type: type, kicker: "Home", title: title)
+                                    case .discover: DiscoverView()
+                                    case .discoverMix(let key, let name): DiscoverMixView(key: key, name: name)
+                                    case .discoverPlaylist(let playlist): DiscoverPlaylistView(playlist: playlist)
+                                    }
                                 }
+                                .navigationBarBackButtonHidden(true)
                             }
-                            .navigationBarBackButtonHidden(true)
+                    }
+                    .environment(\.router, router)
+                    .onAppear { router.open = { open($0) } }
+                    .safeAreaPadding(.top, showUpdate ? 8 : 50)
+                    .mask(VStack(spacing: 0) {
+                        if showUpdate {
+                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 12)
+                            Color.black
+                        } else {
+                            Color.clear.frame(height: 42)
+                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
+                            Color.black
                         }
+                    })
                 }
-                .environment(\.router, router)
-                .onAppear { router.open = { open($0) } }
-                .safeAreaPadding(.top, 50)
-                .mask(VStack(spacing: 0) {
-                    Color.clear.frame(height: 42)
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
-                    Color.black
-                })
+                .animation(.snappy, value: showUpdate)
 
                 if showsDropdown {
                     Color.black.opacity(0.001)

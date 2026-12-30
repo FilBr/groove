@@ -119,6 +119,22 @@ class AppUpdaterTest {
 
             // Up-to-date check when already on 0.4.0.
             assertIs<UpdateState.UpToDate>(android.checkNow("0.4.0", manual = true))
+
+            // Relaunch within 24h restores an undismissed cached update without an extra HTTP call, and clears it once upgraded.
+            val restartStore = MemoryStore()
+            val firstRun = AppUpdater(http, restartStore, "macos", scope, "https://api.example.test/latest") { nowMs }
+            assertIs<UpdateState.Available>(firstRun.checkNow("0.3.1 (8)", manual = false))
+            val hitsBeforeRestart = hits
+            val secondRun = AppUpdater(http, restartStore, "macos", scope, "https://api.example.test/latest") { nowMs + 60_000L }
+            secondRun.checkOnLaunch("0.3.1 (8)")
+            val restored = assertIs<UpdateState.Available>(secondRun.state.value)
+            assertEquals("0.4.0", restored.update.version)
+            assertFalse(restored.dismissed)
+            assertEquals(hitsBeforeRestart, hits)
+
+            val upgradedRun = AppUpdater(http, restartStore, "macos", scope, "https://api.example.test/latest") { nowMs + 120_000L }
+            upgradedRun.checkOnLaunch("0.4.0 (10)")
+            assertIs<UpdateState.Idle>(upgradedRun.state.value)
         } finally {
             scope.cancel()
             http.close()
