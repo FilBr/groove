@@ -10,6 +10,7 @@ env:
   MPV: v0.42.0
   FFMPEG: n9.1
   LIBPLACEBO: v7.387.0
+  LIBASS: 0.17.3
   TAG: libmpv-audio-0.42.0
 
 jobs:
@@ -101,7 +102,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential git meson ninja-build pkg-config nasm yasm python3 python3-jinja2 \
-            libass-dev libgnutls28-dev libasound2-dev libpulse-dev libpipewire-0.3-dev ffmpeg
+            libfreetype-dev libfontconfig1-dev libfribidi-dev libharfbuzz-dev \
+            libgnutls28-dev libasound2-dev libpulse-dev libpipewire-0.3-dev ffmpeg
 
       - name: FFmpeg (audio decoders, audio containers, HTTPS via GnuTLS)
         run: |
@@ -128,15 +130,49 @@ jobs:
             -Ddemos=false -Dtests=false
           ninja -C build install
 
+      - name: libass (static, no libunibreak for cross-distro/Flatpak portability)
+        run: |
+          git clone --depth 1 --branch "$LIBASS" https://github.com/libass/libass.git libass
+          cd libass
+          meson setup build --prefix="$PWD/../opt-audio" --buildtype=release -Ddefault_library=static \
+            -Dc_args=-fPIC -Dlibunibreak=disabled -Dasm=disabled -Dtest=false -Dprofile=false
+          ninja -C build install
+
       - name: libmpv (x86_64)
         run: |
+          # Promote private deps of our static opt-audio .pc files without forcing -Dprefer_static=true on system libs (Ubuntu's libgnutls.a is non-PIC).
+          python3 - <<'PY'
+          import glob, pathlib
+          for pattern in ("opt-audio/lib/pkgconfig/*.pc", "opt-audio/lib/x86_64-linux-gnu/pkgconfig/*.pc"):
+              for path in glob.glob(pattern):
+                  lines = pathlib.Path(path).read_text().splitlines()
+                  req_priv = [l.split(":", 1)[1].strip() for l in lines if l.startswith("Requires.private:")]
+                  libs_priv = [l.split(":", 1)[1].strip() for l in lines if l.startswith("Libs.private:")]
+                  out = []
+                  for l in lines:
+                      if l.startswith(("Requires.private:", "Libs.private:")):
+                          continue
+                      if l.startswith("Requires:") and req_priv:
+                          l = (l + " " + " ".join(req_priv)).strip()
+                          req_priv = []
+                      if l.startswith("Libs:") and libs_priv:
+                          l = (l + " " + " ".join(libs_priv)).strip()
+                          libs_priv = []
+                      out.append(l)
+                  if req_priv:
+                      out.append("Requires: " + " ".join(req_priv))
+                  if libs_priv:
+                      out.append("Libs: " + " ".join(libs_priv))
+                  pathlib.Path(path).write_text("\n".join(out) + "\n")
+          PY
           git clone --depth 1 --branch "$MPV" https://github.com/mpv-player/mpv.git
           cd mpv
           export PKG_CONFIG_PATH="$PWD/../opt-audio/lib/pkgconfig:$PWD/../opt-audio/lib/x86_64-linux-gnu/pkgconfig"
-          meson setup build --buildtype=release -Dauto_features=disabled -Dprefer_static=true \
+          meson setup build --buildtype=release -Dauto_features=disabled \
             -Dlibmpv=true -Dcplayer=false -Ddefault_library=shared \
             -Dalsa=enabled -Dpulse=enabled -Dpipewire=enabled \
-            -Dgl=disabled -Dgbm=disabled -Dlua=disabled -Dgpl=false -Dbuild-date=false
+            -Dgl=disabled -Dgbm=disabled -Dlua=disabled -Dgpl=false -Dbuild-date=false \
+            -Dc_link_args='-lstdc++ -Wl,--no-undefined'
           ninja -C build
           mkdir -p ../out
           cp -L build/libmpv.so.2 ../out/libmpv.so.2
@@ -146,7 +182,7 @@ jobs:
       - name: Verify shared library dependencies
         run: |
           ldd out/libmpv.so.2 | tee deps-linux.txt
-          ! grep -iE "lib(avcodec|avformat|avutil|avfilter|swresample|swscale|placebo)" deps-linux.txt
+          ! grep -iE "lib(avcodec|avformat|avutil|avfilter|swresample|swscale|placebo|ass|unibreak)" deps-linux.txt
 
       - name: Smoke test
         run: |

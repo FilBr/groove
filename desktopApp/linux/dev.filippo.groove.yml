@@ -10,6 +10,7 @@ finish-args:
   - --socket=fallback-x11
   - --socket=wayland
   - --socket=pulseaudio
+  - --filesystem=xdg-run/pipewire-0:ro
   - --device=dri
   - --own-name=org.mpris.MediaPlayer2.groove
   - --talk-name=org.freedesktop.secrets
@@ -22,10 +23,12 @@ modules:
     build-commands:
       - mkdir -p /app/opt/groove /app/bin /app/lib
       - cp -r groove-dist/* /app/opt/groove/
+      - install -Dm755 libmpv.so.2 /app/lib/libmpv.so.2
       - |
         cat <<'EOF' > /app/bin/groove
         #!/bin/sh
-        exec /app/opt/groove/bin/groove "$@"
+        export LD_LIBRARY_PATH="/app/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        exec /app/opt/groove/bin/Groove "$@"
         EOF
       - chmod +x /app/bin/groove
       - install -Dm644 dev.filippo.groove.desktop /app/share/applications/dev.filippo.groove.desktop
@@ -33,8 +36,10 @@ modules:
       - install -Dm644 groove.png /app/share/icons/hicolor/512x512/apps/dev.filippo.groove.png
     sources:
       - type: dir
-        path: ../build/compose/binaries/main-release/app/groove
+        path: ../build/compose/binaries/main-release/app/Groove
         dest: groove-dist
+      - type: file
+        path: ../build/mpv/linux/libmpv.so.2
       - type: file
         path: dev.filippo.groove.desktop
       - type: file

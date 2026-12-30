@@ -2,7 +2,7 @@
   "version": 1,
   "platforms": ["macos", "ios", "android", "windows", "linux"],
   "internalUiState": {
-    "compose": ["sidebarCompact", "playlistsExpanded", "albumSort"],
+    "compose": ["sidebarCompact", "playlistsExpanded", "sidebarPlaylistOrder", "albumSort"],
     "macos": ["ui.albumSort"],
     "ios": ["ui.albumSort"]
   },
@@ -115,6 +115,14 @@
           "macPattern": "Scrobble plays",
           "iosPattern": "Scrobble plays",
           "composePattern": "Scrobble plays"
+        },
+        {
+          "id": "crossfade",
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
+          "synced": false,
+          "macPattern": "crossfadeSeconds|Crossfade",
+          "iosPattern": "crossfadeSeconds|Crossfade",
+          "composePattern": "crossfadeSeconds|CrossfadeRow"
         },
         {
           "id": "mobileQuality",

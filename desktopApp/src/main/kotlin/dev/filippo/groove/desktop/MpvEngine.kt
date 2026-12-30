@@ -2,11 +2,13 @@ package dev.filippo.groove.desktop
 
 import com.sun.jna.Pointer
 import dev.filippo.groove.player.AudioEngine
+import dev.filippo.groove.player.Crossfade
 import dev.filippo.groove.player.EngineItem
 import dev.filippo.groove.player.EngineListener
 import dev.filippo.groove.player.EngineState
 import dev.filippo.groove.player.RepeatMode
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
@@ -16,18 +18,42 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Plays the queue through libmpv. mpv's own playlist only ever holds the current song and the next one,
- * so it can prefetch and play gaplessly; the queue itself stays here. All commands run on one thread.
+ * Plays the queue through libmpv. When crossfade is off, mpv's playlist holds the current and next track
+ * for gapless playback; when crossfade is enabled, a second deck mixes the transition with an equal-power curve.
  */
-class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
+class MpvEngine(private val options: Map<String, String> = emptyMap()) : AudioEngine {
     private val mpv = Mpv.load()
     // mpv 0.38 (client API 2.3) inserted an index argument before loadfile options; Ubuntu 24.04 ships 0.37 (API 2.2).
     private val loadfileTakesIndex: Boolean = mpv.mpv_client_api_version().toLong() >= API_LOADFILE_INDEX
-    private val handle: Pointer = mpv.mpv_create() ?: error("mpv_create failed")
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "mpv").apply { isDaemon = true } }
     private val scope = CoroutineScope(SupervisorJob() + thread.asCoroutineDispatcher())
+    private val deckIds = AtomicInteger(0)
+
+    private inner class Deck(val id: Int, val handle: Pointer) {
+        @Volatile var alive = true
+        val events: Thread = Thread({ eventLoop(this) }, "mpv-events-$id").apply { isDaemon = true; start() }
+
+        fun destroy() {
+            if (!alive) return
+            alive = false
+            runCatching {
+                mpv.mpv_command(handle, arrayOf("quit", null))
+                events.join(1_500)
+                mpv.mpv_terminate_destroy(handle)
+            }
+        }
+    }
+
+    @Volatile private var running = true
+    private var baseVolume = 1f
+    private var replayGainMode = "no"
+    private var crossfadeMs = 0L
+    private lateinit var activeDeck: Deck
+    private var outgoingDeck: Deck? = null
+    private var fadeJob: Job? = null
 
     private var items: List<EngineItem> = emptyList()
     private var repeat = RepeatMode.OFF
@@ -40,64 +66,73 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
     private var ended = false
     private var paused = true
     private var waiting = false
-    @Volatile private var running = true
-    private val events: Thread
 
     private val _state = MutableStateFlow(EngineState())
     override fun setListener(listener: EngineListener) {
         scope.launch { _state.collect { listener.onStateChanged(it) } }
     }
 
-    init {
+    private fun createDeck(initialVolume: Float): Deck {
+        val handle = mpv.mpv_create() ?: error("mpv_create failed")
         mapOf(
             "video" to "no", "audio-display" to "no", "idle" to "yes", "keep-open" to "no",
             "terminal" to "no", "config" to "no", "load-scripts" to "no", "ytdl" to "no",
             "input-default-bindings" to "no", "media-controls" to "no",
             "gapless-audio" to "weak", "prefetch-playlist" to "yes", "cache" to "yes",
             "audio-client-name" to "Groove",
+            "volume" to (initialVolume.coerceIn(0f, 1f) * 100f).toString(),
+            "replaygain" to replayGainMode,
         ).plus(options).forEach { (k, v) -> mpv.mpv_set_option_string(handle, k, v) }
         check(mpv.mpv_initialize(handle) >= 0) { "mpv_initialize failed" }
         mpv.mpv_observe_property(handle, 1, "pause", Mpv.FORMAT_FLAG)
         mpv.mpv_observe_property(handle, 2, "paused-for-cache", Mpv.FORMAT_FLAG)
-        events = Thread(::eventLoop, "mpv-events").apply { isDaemon = true; start() }
+        return Deck(deckIds.incrementAndGet(), handle)
+    }
+
+    init {
+        activeDeck = createDeck(initialVolume = baseVolume)
         scope.launch {
             while (true) {
-                delay(500)
+                delay(if (crossfadeMs > 0L && !paused && loaded && !ended) 200 else 500)
                 if (_state.value.index >= 0 && loaded && !ended) {
                     val position = property("time-pos")?.toDoubleOrNull()
                     val duration = property("duration")?.toDoubleOrNull()
-                    _state.update {
-                        it.copy(
-                            positionMs = position?.let { p -> (p * 1000).toLong().coerceAtLeast(0) } ?: it.positionMs,
-                            durationMs = duration?.takeIf { d -> d > 0 }?.let { d -> (d * 1000).toLong() } ?: it.durationMs,
-                        )
-                    }
+                    val posMs = position?.let { p -> (p * 1000).toLong().coerceAtLeast(0) } ?: _state.value.positionMs
+                    val durMs = duration?.takeIf { d -> d > 0 }?.let { d -> (d * 1000).toLong() } ?: _state.value.durationMs
+                    _state.update { it.copy(positionMs = posMs, durationMs = durMs) }
+                    checkCrossfadeTrigger(posMs, durMs)
                 }
             }
         }
     }
 
-    private fun eventLoop() {
-        while (running) {
-            val event = mpv.mpv_wait_event(handle, -1.0) ?: continue
+    private fun eventLoop(deck: Deck) {
+        while (running && deck.alive) {
+            val event = mpv.mpv_wait_event(deck.handle, -1.0) ?: continue
             val id = event.getInt(0)
             val data = event.getPointer(16)
             when (id) {
                 Mpv.EVENT_SHUTDOWN -> return
                 Mpv.EVENT_START_FILE -> if (data != null) {
                     val entry = data.getLong(0)
-                    scope.launch { started(entry) }
+                    scope.launch { if (deck === activeDeck) started(entry) }
                 }
-                Mpv.EVENT_FILE_LOADED -> scope.launch { loaded = true; publish() }
+                Mpv.EVENT_FILE_LOADED -> scope.launch {
+                    if (deck === activeDeck) {
+                        loaded = true
+                        publish()
+                    }
+                }
                 Mpv.EVENT_END_FILE -> if (data != null) {
                     val reason = data.getInt(0)
                     val entry = data.getLong(8)
-                    scope.launch { finished(entry, reason) }
+                    scope.launch { if (deck === activeDeck) finished(entry, reason) }
                 }
                 Mpv.EVENT_PROPERTY_CHANGE -> if (data != null) {
                     val name = data.getPointer(0)?.getString(0) ?: continue
                     val value = data.getInt(8) == Mpv.FORMAT_FLAG && data.getPointer(16)?.getInt(0) == 1
                     scope.launch {
+                        if (deck !== activeDeck) return@launch
                         when (name) {
                             "pause" -> paused = value
                             "paused-for-cache" -> waiting = value
@@ -115,18 +150,83 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
 
     /** Output volume, 0..1. */
     fun setVolume(level: Float) {
-        scope.launch { mpv.mpv_set_property_string(handle, "volume", (level.coerceIn(0f, 1f) * 100).toString()) }
+        scope.launch {
+            baseVolume = level.coerceIn(0f, 1f)
+            if (outgoingDeck == null) {
+                mpv.mpv_set_property_string(activeDeck.handle, "volume", (baseVolume * 100f).toString())
+            }
+        }
     }
 
     /** ReplayGain mode: "no", "track", or "album". */
     fun setReplayGain(mode: String) {
-        scope.launch { mpv.mpv_set_property_string(handle, "replaygain", mode) }
+        scope.launch {
+            replayGainMode = mode
+            mpv.mpv_set_property_string(activeDeck.handle, "replaygain", mode)
+        }
     }
 
-    private fun command(vararg args: String) = mpv.mpv_command(handle, arrayOf(*args, null))
+    override fun setCrossfadeMs(durationMs: Long) {
+        scope.launch {
+            val prev = crossfadeMs
+            crossfadeMs = durationMs.coerceAtLeast(0L)
+            if (crossfadeMs == 0L) cancelCrossfade()
+            if ((prev == 0L) != (crossfadeMs == 0L)) queueNext()
+        }
+    }
+
+    private fun checkCrossfadeTrigger(posMs: Long, durMs: Long) {
+        if (crossfadeMs <= 0L || outgoingDeck != null || paused || ended) return
+        val idx = _state.value.index
+        if (!Crossfade.shouldTrigger(posMs, durMs, crossfadeMs, idx, items.size, repeat)) return
+        val nextIdx = Crossfade.nextIndex(idx, items.size, repeat)
+        val effective = Crossfade.effectiveMs(crossfadeMs, durMs)
+        if (nextIdx >= 0 && effective > 0L) {
+            startCrossfade(nextIdx, minOf(effective, (durMs - posMs).coerceAtLeast(500L)))
+        }
+    }
+
+    private fun startCrossfade(nextIdx: Int, durationMs: Long) {
+        cancelCrossfade()
+        val prev = activeDeck
+        val next = createDeck(initialVolume = 0f)
+        outgoingDeck = prev
+        activeDeck = next
+        start(nextIdx, 0, play = true, keepFade = true)
+        val fadeLen = durationMs.coerceAtLeast(500L)
+        fadeJob = scope.launch {
+            val triggeredAt = System.nanoTime()
+            while (!loaded && (System.nanoTime() - triggeredAt) / 1_000_000L < 1_200L) {
+                delay(30)
+            }
+            val startedAt = System.nanoTime()
+            while (outgoingDeck === prev) {
+                val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
+                val progress = (elapsedMs.toFloat() / fadeLen).coerceIn(0f, 1f)
+                if (progress >= 1f) break
+                mpv.mpv_set_property_string(prev.handle, "volume", (baseVolume * Crossfade.outgoingGain(progress) * 100f).toString())
+                mpv.mpv_set_property_string(activeDeck.handle, "volume", (baseVolume * Crossfade.incomingGain(progress) * 100f).toString())
+                delay(33)
+            }
+            cancelCrossfade()
+        }
+    }
+
+    private fun cancelCrossfade() {
+        fadeJob?.cancel()
+        fadeJob = null
+        outgoingDeck?.let { out ->
+            outgoingDeck = null
+            // Terminate off the command loop so the outgoing event thread can wind down without stalling audio commands.
+            Thread({ out.destroy() }, "mpv-cleanup-${out.id}").apply { isDaemon = true; start() }
+        }
+        mpv.mpv_set_property_string(activeDeck.handle, "volume", (baseVolume * 100f).toString())
+    }
+
+    private fun command(vararg args: String) = mpv.mpv_command(activeDeck.handle, arrayOf(*args, null))
 
     private fun property(name: String): String? {
-        val p = mpv.mpv_get_property_string(handle, name) ?: return null
+        val p = mpv.mpv_get_property_string(activeDeck.handle, name) ?: return null
         return try { p.getString(0) } finally { mpv.mpv_free(p) }
     }
 
@@ -155,7 +255,8 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
     private fun loadFile(url: String, mode: String, options: String) =
         command(*loadfileArgs(url, mode, options, loadfileTakesIndex))
 
-    private fun start(index: Int, positionMs: Long, play: Boolean) {
+    private fun start(index: Int, positionMs: Long, play: Boolean, keepFade: Boolean = false) {
+        if (!keepFade) cancelCrossfade()
         val item = items.getOrNull(index) ?: return
         _state.value = EngineState(index = index, positionMs = positionMs, durationMs = item.durationMs, playing = false, buffering = true)
         loaded = false
@@ -163,7 +264,7 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
         nextEntry = -1
         nextUrl = null
         nextHeaders = emptyMap()
-        mpv.mpv_set_property_string(handle, "pause", if (play) "no" else "yes")
+        mpv.mpv_set_property_string(activeDeck.handle, "pause", if (play) "no" else "yes")
         paused = !play
         loadFile(item.url, "replace", loadOptions(item, positionMs))
         currentEntry = entries().lastOrNull() ?: -1
@@ -185,6 +286,15 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
         val url = next?.url
         val headers = next?.headers.orEmpty()
         val currentHeaders = items.getOrNull(index)?.headers.orEmpty()
+        // When crossfade is enabled, defer transitions to the dual-deck crossfader instead of mpv gapless append.
+        if (crossfadeMs > 0L && repeat != RepeatMode.ONE) {
+            if (nextEntry >= 0) remove(nextEntry)
+            nextEntry = -1
+            nextIndex = wanted
+            nextUrl = url
+            nextHeaders = headers
+            return
+        }
         if (nextEntry >= 0 && url == nextUrl && headers == nextHeaders && wanted == nextIndex) return
         if (nextEntry >= 0) remove(nextEntry)
         nextEntry = -1
@@ -236,18 +346,24 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
             when {
                 s.index < 0 -> Unit
                 ended -> start(s.index, if (s.positionMs >= s.durationMs) 0 else s.positionMs, play = true)
-                else -> { mpv.mpv_set_property_string(handle, "pause", "no"); paused = false; publish() }
+                else -> { mpv.mpv_set_property_string(activeDeck.handle, "pause", "no"); paused = false; publish() }
             }
         }
     }
 
     override fun pause() {
-        scope.launch { mpv.mpv_set_property_string(handle, "pause", "yes"); paused = true; publish() }
+        scope.launch {
+            cancelCrossfade()
+            mpv.mpv_set_property_string(activeDeck.handle, "pause", "yes")
+            paused = true
+            publish()
+        }
     }
 
     override fun seekTo(positionMs: Long) {
         val target = positionMs.coerceAtLeast(0L)
         scope.launch {
+            cancelCrossfade()
             val s = _state.value
             when {
                 s.index < 0 -> Unit
@@ -280,14 +396,13 @@ class MpvEngine(options: Map<String, String> = emptyMap()) : AudioEngine {
 
     fun release() {
         running = false
+        fadeJob?.cancel()
         scope.cancel()
         thread.shutdown()
         thread.awaitTermination(2, TimeUnit.SECONDS)
-        runCatching {
-            command("quit")
-            events.join(2_000)
-            mpv.mpv_terminate_destroy(handle)
-        }
+        outgoingDeck?.destroy()
+        outgoingDeck = null
+        activeDeck.destroy()
     }
 
     internal companion object {

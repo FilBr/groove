@@ -47,4 +47,7 @@ interface AudioEngine {
 
     /** One of [RepeatMode]. */
     fun setRepeat(mode: Int)
+
+    /** Crossfade overlap between consecutive tracks in milliseconds; 0 disables crossfade (gapless). */
+    fun setCrossfadeMs(durationMs: Long) {}
 }

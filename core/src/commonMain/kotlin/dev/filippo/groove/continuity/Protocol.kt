@@ -15,6 +15,8 @@ data class SessionState(
     val repeat: Int = 0,
     /** Speaker the device is casting to, if any. */
     val speaker: String? = null,
+    /** Output volume (0–100) of the active device (or its cast speaker), or null when unavailable. */
+    val volume: Int? = null,
 )
 
 @Serializable

@@ -880,6 +880,8 @@ fun DeviceList(onDismiss: () -> Unit) {
     val localPlaying = app.core.player.state.collectAsState().value.playing
     val speakers by app.core.cast.targets.collectAsState()
     val casting by app.core.cast.active.collectAsState()
+    val castVolume by app.core.cast.volume.collectAsState()
+    val remoteVolume by app.core.remoteVolume.collectAsState()
     val searching by app.core.cast.searching.collectAsState()
     Column {
         if (c != null && !connected) {
@@ -919,6 +921,9 @@ fun DeviceList(onDismiss: () -> Unit) {
                 icon,
                 if (self) "This device" else d.name, status, isActive, playing = isActive && (!self || localPlaying),
             ) { onDismiss(); app.core.playOn(d.id) }
+            if (!self && isActive) {
+                remoteVolume?.let { vol -> RemoteVolumeSlider(vol) { app.core.setRemoteVolume(it) } }
+            }
         }
         Kicker("Speakers", Modifier.padding(top = 18.dp, bottom = 6.dp))
         if (speakers.isEmpty()) {
@@ -930,17 +935,14 @@ fun DeviceList(onDismiss: () -> Unit) {
                 onDismiss()
                 if (on) app.core.cast.stopCasting() else app.core.cast.castTo(t)
             }
-            if (on) SpeakerVolume()
+            if (on) castVolume?.let { vol -> RemoteVolumeSlider(vol) { app.core.cast.setVolume(it) } }
         }
     }
 }
 
-/** Drag-only volume slider for the speaker being cast to (the phone's volume keys work too). */
+/** Drag-only volume slider for an active cast speaker or remote Groove device (the phone's volume keys work too). */
 @Composable
-private fun SpeakerVolume() {
-    val app = LocalApp.current
-    val volume by app.core.cast.volume.collectAsState()
-    val level = volume ?: return
+private fun RemoteVolumeSlider(level: Int, onChange: (Int) -> Unit) {
     var drag by remember { mutableStateOf<Float?>(null) }
     val fraction = drag ?: (level / 100f)
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -953,7 +955,7 @@ private fun SpeakerVolume() {
                 ) { change, dx ->
                     val next = ((drag ?: 0f) + dx / size.width).coerceIn(0f, 1f)
                     drag = next
-                    app.core.cast.setVolume((next * 100).toInt())
+                    onChange(kotlin.math.round(next * 100f).toInt())
                     change.consume()
                 }
             },
@@ -963,7 +965,7 @@ private fun SpeakerVolume() {
                 Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.White))
             }
         }
-        Text("${(fraction * 100).toInt()}", style = body(12.sp, FontWeight.Medium, Ink.secondary))
+        Text("${kotlin.math.round(fraction * 100f).toInt()}", style = body(12.sp, FontWeight.Medium, Ink.secondary))
     }
 }
 

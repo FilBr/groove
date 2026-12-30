@@ -1529,12 +1529,33 @@ struct DevicesSpeakersSheet: View {
 
                 ForEach(model.devices.filter { $0.id != model.deviceId }, id: \.id) { device in
                     Divider().overlay(.white.opacity(0.08)).padding(.leading, 42)
+                    let selected = device.id == model.activeDeviceId && model.castTarget == nil
                     deviceRow(
                         title: device.name,
                         icon: Self.deviceIcon(device.platform),
-                        selected: device.id == model.activeDeviceId && model.castTarget == nil
+                        selected: selected
                     ) {
                         model.playOn(device)
+                    }
+                    if selected && model.isRemote && model.remoteVolume != nil {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("\(device.name) Volume")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text("\(Int((model.outputVolume * 100).rounded()))%")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Slider(value: Binding(
+                                get: { model.outputVolume },
+                                set: { model.outputVolume = $0 }
+                            ), in: 0...1)
+                            .tint(model.palette.accentColor)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
                     }
                 }
             }

@@ -227,6 +227,11 @@ class Prefs(private val core: GrooveCore) {
     )
     val sidebarCompactPref = flag("sidebarCompact", false)
     val playlistsExpandedPref = flag("playlistsExpanded", true)
+    val sidebarPlaylistOrderPref = Pref(
+        core, "sidebarPlaylistOrder", emptyList<String>(),
+        parse = { raw -> raw.split('\n').map { it.trim() }.filter { it.isNotEmpty() } },
+        format = { ids -> ids.joinToString("\n") },
+    )
 
     var swipeLeft by swipeLeftPref
     var swipeRight by swipeRightPref
@@ -242,6 +247,7 @@ class Prefs(private val core: GrooveCore) {
     var tapPlaysOnlySong by tapPlaysOnlySongPref
     var sidebarCompact by sidebarCompactPref
     var playlistsExpanded by playlistsExpandedPref
+    var sidebarPlaylistOrder by sidebarPlaylistOrderPref
 
     val activePreset: LayoutPreset?
         get() = LayoutPreset.entries.firstOrNull { it.matches(visualStyle, sectionStyles) }

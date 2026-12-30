@@ -1,19 +1,33 @@
 package dev.filippo.groove.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -24,6 +38,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -38,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -51,13 +67,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import dev.filippo.groove.discover.Names
+import dev.filippo.groove.subsonic.Album
+import dev.filippo.groove.subsonic.Artist
+import dev.filippo.groove.subsonic.Playlist
 import dev.filippo.groove.subsonic.SearchResult
+import dev.filippo.groove.subsonic.Song
 import dev.filippo.groove.search.RecentKind
 import dev.filippo.groove.search.RecentSearch
+import dev.filippo.groove.search.SearchHistory
 import dev.filippo.groove.search.SearchRanking
 import dev.filippo.groove.search.SearchSectionKind
 
-private enum class SearchFilter(val label: String) { All("All"), Songs("Songs"), Artists("Artists"), Albums("Albums") }
+private enum class SearchFilter(val label: String) {
+    All("All"),
+    Songs("Songs"),
+    Artists("Artists"),
+    Albums("Albums"),
+    Playlists("Playlists"),
+}
 
 @Composable
 fun SearchScreen() {
@@ -91,6 +118,19 @@ fun SearchScreen() {
             else -> client.search(debounced)
         }
     }
+    val allPlaylists by load(
+        client, app.libraryVersion, unified, sourceFilter, if (unified) libRev else 0L,
+        cached = { if (unified) app.core.libraryPlaylists(sourceFilter) else client.cachedPlaylists() },
+    ) { if (unified) app.core.libraryPlaylists(sourceFilter) else client.playlists() }
+    val matchingPlaylists = remember(debounced, app.offline, unified, sourceFilter, libRev, allPlaylists) {
+        if (debounced.isEmpty()) emptyList()
+        else when {
+            app.offline -> app.core.downloads.playlists().filter { it.name.contains(debounced, ignoreCase = true) }
+            unified -> app.core.librarySearchPlaylists(debounced, sourceFilter, limit = 50)
+            else -> (allPlaylists as? Load.Ok)?.value.orEmpty().filter { it.name.contains(debounced, ignoreCase = true) }
+        }
+    }
+    val wide = LocalWide.current
     val pad = LocalPagePadding.current
     val history = app.core.searchHistory
 
@@ -98,7 +138,7 @@ fun SearchScreen() {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(28.dp)) {
             item {
                 Column(Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) {
-                    if (LocalWide.current) {
+                    if (wide) {
                         // The wide layout searches from its top bar.
                         PageHeader("Search", if (debounced.isEmpty()) "Recent searches" else "“$debounced”")
                     } else {
@@ -127,10 +167,44 @@ fun SearchScreen() {
                 debounced.isEmpty() -> item { RecentSearches() }
                 result is Load.Loading -> item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { Spinner() } }
                 r == null -> {}
-                r.artist.isEmpty() && r.album.isEmpty() && r.song.isEmpty() -> item {
+                r.artist.isEmpty() && r.album.isEmpty() && r.song.isEmpty() && matchingPlaylists.isEmpty() -> item {
                     // With SoulSync, its results follow right below, so keep this to one line.
                     if (app.discoverShown) Text("Nothing in your library matches “$debounced”.", Modifier.padding(horizontal = Metrics.page), style = body(13.sp, color = Ink.secondary))
                     else EmptyState("No results", "Nothing in your ${if (app.offline) "downloads" else "library"} matches “$debounced”.")
+                }
+                wide && filter == SearchFilter.All -> {
+                    val top = SearchTopResult.pick(debounced, r)
+                    if (top != null || r.song.isNotEmpty()) {
+                        item(key = "wide-top-row") {
+                            WideTopResultAndSongs(
+                                top = top,
+                                songs = r.song,
+                                history = history,
+                                onShowAllSongs = { filter = SearchFilter.Songs },
+                            )
+                        }
+                    }
+                    val order = SearchRanking.sectionOrder(debounced, r)
+                    order.forEach { kind ->
+                        when (kind) {
+                            SearchSectionKind.ARTISTS -> if (r.artist.isNotEmpty()) item(key = "wide-artists") {
+                                Shelf("Artists", onShowAll = if (r.artist.size > 4) ({ filter = SearchFilter.Artists }) else null) {
+                                    items(r.artist, key = { it.id }) { ArtistTile(it, Modifier.width(150.dp)) }
+                                }
+                            }
+                            SearchSectionKind.ALBUMS -> if (r.album.isNotEmpty()) item(key = "wide-albums") {
+                                Shelf("Albums", onShowAll = if (r.album.size > 4) ({ filter = SearchFilter.Albums }) else null) {
+                                    items(r.album, key = { it.id }) { AlbumTile(it, Modifier.width(170.dp)) }
+                                }
+                            }
+                            SearchSectionKind.SONGS -> {}
+                        }
+                    }
+                    if (matchingPlaylists.isNotEmpty()) item(key = "wide-playlists") {
+                        Shelf("Playlists", onShowAll = if (matchingPlaylists.size > 4) ({ filter = SearchFilter.Playlists }) else null) {
+                            items(matchingPlaylists, key = { it.id }) { PlaylistTile(it, Modifier.width(170.dp)) }
+                        }
+                    }
                 }
                 else -> {
                     val order = if (filter == SearchFilter.All) SearchRanking.sectionOrder(debounced, r) else listOf(SearchSectionKind.SONGS, SearchSectionKind.ARTISTS, SearchSectionKind.ALBUMS)
@@ -147,12 +221,38 @@ fun SearchScreen() {
                                 }
                             }
                             SearchSectionKind.ARTISTS -> if (filter in setOf(SearchFilter.All, SearchFilter.Artists) && r.artist.isNotEmpty()) item {
-                                Shelf("Artists") { items(r.artist, key = { it.id }) { ArtistTile(it, Modifier.width(124.dp)) } }
+                                if (wide && filter == SearchFilter.Artists) {
+                                    WideSearchTileGrid(r.artist, minWidth = 150.dp) { ArtistTile(it, Modifier.fillMaxWidth()) }
+                                } else {
+                                    Shelf("Artists") { items(r.artist, key = { it.id }) { ArtistTile(it, Modifier.width(124.dp)) } }
+                                }
                             }
                             SearchSectionKind.ALBUMS -> if (filter in setOf(SearchFilter.All, SearchFilter.Albums) && r.album.isNotEmpty()) item {
-                                Shelf("Albums") { items(r.album, key = { it.id }) { AlbumTile(it, Modifier.width(Metrics.tile)) } }
+                                if (wide && filter == SearchFilter.Albums) {
+                                    WideSearchTileGrid(r.album, minWidth = 170.dp) { AlbumTile(it, Modifier.fillMaxWidth()) }
+                                } else {
+                                    Shelf("Albums") { items(r.album, key = { it.id }) { AlbumTile(it, Modifier.width(Metrics.tile)) } }
+                                }
                             }
                         }
+                    }
+                    if (filter in setOf(SearchFilter.All, SearchFilter.Playlists) && matchingPlaylists.isNotEmpty()) item(key = "playlists") {
+                        if (wide && filter == SearchFilter.Playlists) {
+                            WideSearchTileGrid(matchingPlaylists, minWidth = 170.dp) { PlaylistTile(it, Modifier.fillMaxWidth()) }
+                        } else {
+                            Shelf("Playlists") { items(matchingPlaylists, key = { it.id }) { PlaylistTile(it, Modifier.width(Metrics.tile)) } }
+                        }
+                    }
+                    if (filter == SearchFilter.Songs && r.song.isEmpty() ||
+                        filter == SearchFilter.Artists && r.artist.isEmpty() ||
+                        filter == SearchFilter.Albums && r.album.isEmpty() ||
+                        filter == SearchFilter.Playlists && matchingPlaylists.isEmpty()
+                    ) item(key = "empty-filter") {
+                        Text(
+                            "No ${filter.label.lowercase()} match “$debounced”.",
+                            Modifier.padding(horizontal = Metrics.page, vertical = 12.dp),
+                            style = body(14.sp, color = Ink.secondary),
+                        )
                     }
                 }
             }
@@ -247,10 +347,229 @@ private fun RemoteSearchResults(query: String, library: SearchResult, filter: St
 }
 
 @Composable
-private fun Shelf(title: String, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+private fun Shelf(title: String, onShowAll: (() -> Unit)? = null, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     Column {
-        SectionHeader(title, Modifier.padding(horizontal = Metrics.page), size = 22.sp)
+        SectionHeader(title, Modifier.padding(horizontal = Metrics.page), size = 22.sp) {
+            if (onShowAll != null) {
+                Text(
+                    "SHOW ALL",
+                    Modifier.clip(CircleShape).tap(onClick = onShowAll).padding(horizontal = 8.dp, vertical = 4.dp),
+                    style = body(10.sp, FontWeight.SemiBold, Ink.secondary).copy(letterSpacing = 1.sp),
+                )
+            }
+        }
         LazyRow(Modifier.padding(top = 14.dp), contentPadding = PaddingValues(horizontal = Metrics.page), horizontalArrangement = Arrangement.spacedBy(16.dp), content = content)
+    }
+}
+
+/** Multi-column grid of tiles inside the wide search results LazyColumn. */
+@Composable
+private fun <T> WideSearchTileGrid(items: List<T>, minWidth: androidx.compose.ui.unit.Dp, tile: @Composable (T) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Metrics.page)) {
+        val gap = 20.dp
+        val columns = (((maxWidth + gap) / (minWidth + gap)).toInt()).coerceAtLeast(2)
+        val rows = items.chunked(columns)
+        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            rows.forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    row.forEach { item -> Box(Modifier.weight(1f)) { tile(item) } }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+/** Picks the best overall match for Mac-style Search overview; artists win ties, then albums, then songs. */
+internal sealed interface SearchTopResult {
+    val title: String
+    val kind: String
+    val subtitle: String?
+    val coverArt: String?
+    val entityId: String
+    val isArtist: Boolean get() = false
+
+    fun record(history: SearchHistory)
+
+    data class ArtistHit(val artist: Artist) : SearchTopResult {
+        override val title get() = artist.name
+        override val kind get() = "Artist"
+        override val subtitle: String? get() = null
+        override val coverArt get() = artist.coverArt
+        override val entityId get() = artist.id
+        override val isArtist get() = true
+        override fun record(history: SearchHistory) = history.addArtist(artist)
+    }
+
+    data class AlbumHit(val album: Album) : SearchTopResult {
+        override val title get() = album.name
+        override val kind get() = "Album"
+        override val subtitle get() = album.artist
+        override val coverArt get() = album.coverArt
+        override val entityId get() = album.id
+        override fun record(history: SearchHistory) = history.addAlbum(album)
+    }
+
+    data class SongHit(val song: Song) : SearchTopResult {
+        override val title get() = song.title
+        override val kind get() = "Song"
+        override val subtitle get() = song.artist
+        override val coverArt get() = song.coverArt
+        override val entityId get() = song.id
+        override fun record(history: SearchHistory) = history.addSong(song)
+    }
+
+    companion object {
+        fun pick(query: String, result: SearchResult): SearchTopResult? {
+            val q = query.trim().lowercase()
+            fun score(name: String): Int {
+                val s = name.lowercase()
+                return when {
+                    s == q -> 3
+                    s.startsWith(q) -> 2
+                    q.isNotEmpty() && s.contains(q) -> 1
+                    else -> 0
+                }
+            }
+            val candidates = listOfNotNull(
+                result.artist.firstOrNull()?.let { ArtistHit(it) to score(it.name) },
+                result.album.firstOrNull()?.let { AlbumHit(it) to score(it.name) },
+                result.song.firstOrNull()?.let { SongHit(it) to score(it.title) },
+            )
+            var best: Pair<SearchTopResult, Int>? = null
+            for (c in candidates) {
+                if (best == null || c.second > best.second) best = c
+            }
+            return best?.first
+        }
+    }
+}
+
+/** Mac-style Search overview header: Top Result card on the left beside the top 4 Songs on the right. */
+@Composable
+private fun WideTopResultAndSongs(
+    top: SearchTopResult?,
+    songs: List<Song>,
+    history: SearchHistory,
+    onShowAllSongs: () -> Unit,
+) {
+    val app = LocalApp.current
+    fun playTop(t: SearchTopResult) {
+        t.record(history)
+        when (t) {
+            is SearchTopResult.SongHit -> app.activateSingleSong(t.song)
+            is SearchTopResult.AlbumHit -> app.playAlbum(t.album.id)
+            is SearchTopResult.ArtistHit -> app.playArtist(t.artist.id)
+        }
+    }
+    fun openTop(t: SearchTopResult) {
+        t.record(history)
+        when (t) {
+            is SearchTopResult.ArtistHit -> app.navigate(Screen.Artist(t.artist.id))
+            is SearchTopResult.AlbumHit -> app.navigate(Screen.Album(t.album.id))
+            is SearchTopResult.SongHit -> t.song.albumId?.let { app.navigate(Screen.Album(it)) } ?: app.activateSingleSong(t.song)
+        }
+    }
+
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Metrics.page),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        if (top != null) {
+            Column(
+                if (songs.isEmpty()) Modifier.widthIn(max = 420.dp).fillMaxWidth()
+                else Modifier.weight(0.42f).widthIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                SectionHeader("Top result", size = 22.sp)
+                TopResultCard(top, onOpen = { openTop(top) }, onPlay = { playTop(top) })
+            }
+        }
+        if (songs.isNotEmpty()) {
+            Column(Modifier.weight(0.58f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                SectionHeader("Songs", size = 22.sp) {
+                    if (songs.size > 4) {
+                        Text(
+                            "SHOW ALL",
+                            Modifier.clip(CircleShape).tap(onClick = onShowAllSongs).padding(horizontal = 8.dp, vertical = 4.dp),
+                            style = body(10.sp, FontWeight.SemiBold, Ink.secondary).copy(letterSpacing = 1.sp),
+                        )
+                    }
+                }
+                Box(Modifier.fillMaxWidth().heightIn(min = 236.dp)) {
+                    TrackCard(songs.take(4), RowStyle.Artwork, Palette.Fallback.accent) { i ->
+                        history.addSong(songs[i])
+                        app.core.playSongs(songs, i)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopResultCard(top: SearchTopResult, onOpen: () -> Unit, onPlay: () -> Unit) {
+    val app = LocalApp.current
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val overlay by animateColorAsState(Color.White.copy(alpha = if (hovered) 0.06f else 0f), tween(180))
+    val shape = RoundedCornerShape(22.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(236.dp)
+            .glassCard(radius = 22.dp)
+            .background(overlay, shape)
+            .hoverable(hover)
+            .tap(onClick = onOpen),
+    ) {
+        Column(Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Cover(
+                top.coverArt,
+                Modifier.size(100.dp).shadow(12.dp, if (top.isArtist) CircleShape else RoundedCornerShape(8.dp)),
+                size = 300,
+                corner = if (top.isArtist) 999.dp else 8.dp,
+                serverId = app.core.serverIdOf(top.entityId),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    top.title,
+                    style = display(28.sp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).padding(horizontal = 9.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Kicker(top.kind, size = 8.sp)
+                    }
+                    top.subtitle?.let { sub ->
+                        Text(sub, style = body(13.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = hovered,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { 8 },
+            exit = fadeOut(tween(140)) + slideOutVertically(tween(140)) { 8 },
+        ) {
+            Box(
+                Modifier
+                    .size(46.dp)
+                    .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .tap(onClick = onPlay),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.PlayArrow, "Play ${top.title}", Modifier.size(26.dp), tint = Color.Black)
+            }
+        }
     }
 }
 

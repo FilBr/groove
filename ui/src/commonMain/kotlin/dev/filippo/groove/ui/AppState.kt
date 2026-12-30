@@ -359,6 +359,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     fun changeVolume(value: Float) {
         volume = value.coerceIn(0f, 1f)
         setVolume?.invoke(volume)
+        core.reportLocalVolume((volume * 100f).toInt())
         core.saveSetting("volume", if (volume == 1f) null else volume.toString())
     }
 
@@ -366,6 +367,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     fun restoreVolume() {
         volume = core.setting("volume")?.toFloatOrNull() ?: 1f
         setVolume?.invoke(volume)
+        core.reportLocalVolume((volume * 100f).toInt())
     }
 
     /** Wide layout's place: tab, library section, page stack and search, for browser-style back and forward. */
@@ -523,6 +525,43 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     fun playAlbum(id: String) {
         core.scope.launch {
             runCatching { core.loadAlbum(id)?.song.orEmpty() }.onSuccess { if (it.isNotEmpty()) core.playSongs(it) }
+        }
+    }
+
+    fun playAlbumNext(id: String, name: String? = null) {
+        core.scope.launch {
+            runCatching { core.loadAlbum(id)?.song.orEmpty() }.onSuccess {
+                if (it.isNotEmpty()) {
+                    core.playNext(it)
+                    if (!name.isNullOrBlank()) showMessage("Playing $name next")
+                }
+            }
+        }
+    }
+
+    fun addAlbumToQueue(id: String, name: String? = null) {
+        core.scope.launch {
+            runCatching { core.loadAlbum(id)?.song.orEmpty() }.onSuccess {
+                if (it.isNotEmpty()) {
+                    core.addToQueue(it)
+                    if (!name.isNullOrBlank()) showMessage("Added $name to the queue")
+                }
+            }
+        }
+    }
+
+    fun playPlaylist(id: String) {
+        core.scope.launch {
+            runCatching { core.loadPlaylist(id)?.entry.orEmpty() }.onSuccess { if (it.isNotEmpty()) core.playSongs(it) }
+        }
+    }
+
+    fun playArtist(id: String) {
+        core.scope.launch {
+            runCatching {
+                val detail = core.cachedUnifiedArtist(id) ?: core.client.value?.artist(id) ?: return@runCatching emptyList()
+                detail.album.flatMap { core.loadAlbum(it.id)?.song.orEmpty() }
+            }.onSuccess { if (it.isNotEmpty()) core.playSongs(it) }
         }
     }
 

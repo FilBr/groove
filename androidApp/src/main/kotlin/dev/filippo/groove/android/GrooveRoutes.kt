@@ -97,11 +97,11 @@ private class GrooveRouteProvider(context: Context, private val core: GrooveCore
             else combine(c.devices, c.activeDeviceId) { d, a -> d to a }
         }
         scope.launch {
-            combine(core.cast.targets, core.cast.active, core.cast.volume, devices) { targets, active, volume, (list, activeDevice) ->
+            combine(core.cast.targets, core.cast.active, core.cast.volume, core.remoteVolume, devices) { targets, active, volume, remoteVol, (list, activeDevice) ->
                 val speakers = (targets + listOfNotNull(active)).distinctBy { it.id }
                 speakers.map { speakerRoute(it, it.id == active?.id, volume) } +
                     list.filter { it.id != core.deviceId }
-                        .map { deviceRoute(it, active == null && it.id == activeDevice) }
+                        .map { deviceRoute(it, active == null && it.id == activeDevice, remoteVol) }
             }.collect { routes ->
                 descriptor = MediaRouteProviderDescriptor.Builder().addRoutes(routes).setSupportsDynamicGroupRoute(true).build()
                 live.toList().forEach { it.publish() }
@@ -123,13 +123,15 @@ private class GrooveRouteProvider(context: Context, private val core: GrooveCore
             .setConnectionState(if (on) MediaRouter.RouteInfo.CONNECTION_STATE_CONNECTED else MediaRouter.RouteInfo.CONNECTION_STATE_DISCONNECTED)
             .build()
 
-    private fun deviceRoute(d: DeviceInfo, on: Boolean) =
+    private fun deviceRoute(d: DeviceInfo, on: Boolean, volume: Int?) =
         MediaRouteDescriptor.Builder(GrooveRoutes.device(d.id), d.name)
             .setDescription(GrooveRoutes.platformDescription(d.platform))
             .addControlFilters(filters)
             .setPlaybackType(MediaRouter.RouteInfo.PLAYBACK_TYPE_REMOTE)
             .setDeviceType(GrooveRoutes.platformDeviceType(d.platform))
-            .setVolumeHandling(MediaRouter.RouteInfo.PLAYBACK_VOLUME_FIXED)
+            .setVolumeHandling(if (on && volume != null) MediaRouter.RouteInfo.PLAYBACK_VOLUME_VARIABLE else MediaRouter.RouteInfo.PLAYBACK_VOLUME_FIXED)
+            .setVolumeMax(100)
+            .setVolume(if (on) volume ?: 0 else 0)
             .setConnectionState(if (on) MediaRouter.RouteInfo.CONNECTION_STATE_CONNECTED else MediaRouter.RouteInfo.CONNECTION_STATE_DISCONNECTED)
             .build()
 
@@ -147,11 +149,15 @@ private class GrooveRouteProvider(context: Context, private val core: GrooveCore
     override fun onCreateRouteController(routeId: String, routeGroupId: String): RouteController = Member(routeId)
 
     private fun setVolume(routeId: String, volume: Int) {
-        if (GrooveRoutes.isActive(core, routeId)) core.cast.setVolume(volume.coerceIn(0, 100))
+        if (!GrooveRoutes.isActive(core, routeId)) return
+        val clamped = volume.coerceIn(0, 100)
+        if (core.cast.active.value != null) core.cast.setVolume(clamped)
+        else core.setRemoteVolume(clamped)
     }
 
     private fun adjustVolume(routeId: String, delta: Int) {
-        core.cast.volume.value?.let { setVolume(routeId, it + delta) }
+        val current = if (core.cast.active.value != null) core.cast.volume.value else core.remoteVolume.value
+        current?.let { setVolume(routeId, it + delta) }
     }
 
     /** A route inside a system session: switching is done by [Session], this only forwards volume. */

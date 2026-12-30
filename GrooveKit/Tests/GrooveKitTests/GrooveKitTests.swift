@@ -41,6 +41,7 @@ final class GrooveKitTests: XCTestCase {
             listener?.onStateChanged(state: EngineState(index: index, positionMs: 0, durationMs: 180_000, playing: playing, buffering: false))
         }
         func setRepeat(mode: Int32) {}
+        func setCrossfadeMs(durationMs: Int64) {}
     }
 
     private var suiteName: String!

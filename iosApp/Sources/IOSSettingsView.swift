@@ -479,6 +479,27 @@ private struct IOSPlaybackSettings: View {
                     get: { model.scrobbling },
                     set: { model.core.setScrobbling(on: $0) }
                 ))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Crossfade")
+                        Spacer()
+                        Text(model.crossfadeSeconds == 0 ? "Off" : "\(model.crossfadeSeconds)s")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(model.crossfadeSeconds) },
+                            set: { model.core.setCrossfadeSeconds(seconds: Int32($0.rounded())) }
+                        ),
+                        in: 0...12,
+                        step: 1
+                    )
+                    .tint(model.palette.accentColor)
+                    Text("Smoothly blends consecutive tracks together.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section {

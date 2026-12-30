@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
@@ -80,6 +81,7 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ViewSidebar
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -87,8 +89,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -132,10 +137,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.zIndex
 import dev.filippo.groove.NowPlaying
 import dev.filippo.groove.player.RepeatMode
+import dev.filippo.groove.subsonic.Playlist
 import dev.filippo.groove.subsonic.Song
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /** True inside the wide (Mac-style) layout, where search lives in the top bar. */
 val LocalWide = staticCompositionLocalOf { false }
@@ -274,27 +282,150 @@ private fun Sidebar(app: AppState, compact: Boolean, modifier: Modifier) {
             if (playlists.isNotEmpty()) {
                 val expanded = app.prefs.playlistsExpanded
                 val turn by animateFloatAsState(if (expanded) 90f else 0f, tween(200))
-                Row(Modifier.fillMaxWidth().tap(enabled = !compact) { app.prefs.playlistsExpanded = !expanded }, verticalAlignment = Alignment.Bottom) {
-                    SidebarHeading("Your playlists", compact, Modifier.weight(1f))
-                    if (!compact) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight, if (expanded) "Hide playlists" else "Show playlists",
-                            Modifier.padding(end = 6.dp, bottom = 4.dp).size(14.dp).rotate(turn), tint = Color.White.copy(alpha = 0.45f),
+                val ordered = remember(playlists, app.prefs.sidebarPlaylistOrder) {
+                    orderSidebarPlaylists(playlists, app.prefs.sidebarPlaylistOrder)
+                }
+                var resetMenuAt by remember { mutableStateOf<IntOffset?>(null) }
+                Box(
+                    Modifier.fillMaxWidth().onRightClickAt { pos ->
+                        if (!compact && app.prefs.sidebarPlaylistOrder.isNotEmpty()) {
+                            resetMenuAt = IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
+                        }
+                    },
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().tap(enabled = !compact) { app.prefs.playlistsExpanded = !expanded },
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        SidebarHeading("Your playlists", compact, Modifier.weight(1f))
+                        if (!compact) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight, if (expanded) "Hide playlists" else "Show playlists",
+                                Modifier.padding(end = 6.dp, bottom = 4.dp).size(14.dp).rotate(turn), tint = Color.White.copy(alpha = 0.45f),
+                            )
+                        }
+                    }
+                    ContextMenuAnchor(resetMenuAt, onDismiss = { resetMenuAt = null }) {
+                        DropdownMenuItem(
+                            text = { Text("Reset order", style = body(13.sp, FontWeight.Medium)) },
+                            onClick = { resetMenuAt = null; app.prefs.sidebarPlaylistOrder = emptyList() },
                         )
                     }
                 }
                 AnimatedVisibility(expanded || compact, enter = fadeIn(tween(200)), exit = fadeOut(tween(150))) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        playlists.forEach { p ->
-                            SidebarRow(p.name, null, p.coverArt, openPlaylist == p.id, compact, serverId = app.core.serverIdOf(p.id)) { app.openPlaylistRoot(p.id) }
-                        }
-                    }
+                    SidebarPlaylists(
+                        playlists = ordered,
+                        openPlaylist = openPlaylist,
+                        compact = compact,
+                        app = app,
+                        onReorder = { reordered -> app.prefs.sidebarPlaylistOrder = reordered.map { it.id } },
+                    )
                 }
             }
         }
         if (app.offline && !compact) OfflineBanner(Modifier.padding(horizontal = 10.dp).padding(bottom = 6.dp))
         Box(Modifier.padding(horizontal = 10.dp).padding(bottom = 10.dp)) {
             SidebarRow("Settings", Icons.Outlined.Settings, null, app.tab == Tab.Settings, compact) { app.openRoot(Tab.Settings) }
+        }
+    }
+}
+
+/** Places new playlists on top and keeps hand-ordered playlists in their saved order, matching macOS. */
+internal fun orderSidebarPlaylists(playlists: List<Playlist>, savedOrder: List<String>): List<Playlist> {
+    if (savedOrder.isEmpty()) return playlists
+    val byId = playlists.associateBy { it.id }
+    val known = savedOrder.toHashSet()
+    return playlists.filter { it.id !in known } + savedOrder.mapNotNull { byId[it] }
+}
+
+/** Hold and drag a playlist row to reorder it; siblings slide smoothly to show the drop target. */
+@Composable
+private fun SidebarPlaylists(
+    playlists: List<Playlist>,
+    openPlaylist: String?,
+    compact: Boolean,
+    app: AppState,
+    onReorder: (List<Playlist>) -> Unit,
+) {
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val currentList by rememberUpdatedState(playlists)
+    val rowStepPx = with(LocalDensity.current) { 36.dp.toPx() }
+    val fromIndex = draggingId?.let { id -> playlists.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
+    val targetIndex = fromIndex?.let { start ->
+        (start + (dragOffset / rowStepPx).roundToInt()).coerceIn(0, playlists.lastIndex)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        playlists.forEachIndexed { index, p ->
+            key(p.id) {
+                val lifted = draggingId == p.id
+                val lift by animateFloatAsState(if (lifted) 1f else 0f, tween(150))
+                val shift by animateFloatAsState(
+                    when {
+                        lifted || fromIndex == null || targetIndex == null -> 0f
+                        fromIndex < targetIndex && index in (fromIndex + 1)..targetIndex -> -rowStepPx
+                        fromIndex > targetIndex && index in targetIndex until fromIndex -> rowStepPx
+                        else -> 0f
+                    },
+                    tween(180),
+                )
+                Box(
+                    Modifier
+                        .zIndex(if (lifted) 1f else 0f)
+                        .graphicsLayer {
+                            translationY = if (lifted) dragOffset else shift
+                            scaleX = 1f + 0.04f * lift
+                            scaleY = 1f + 0.04f * lift
+                            shadowElevation = 10.dp.toPx() * lift
+                        }
+                        .pointerInput(p.id) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    draggingId = p.id
+                                    dragOffset = 0f
+                                },
+                                onDragEnd = {
+                                    val list = currentList
+                                    val start = list.indexOfFirst { it.id == p.id }
+                                    val end = (start + (dragOffset / rowStepPx).roundToInt()).coerceIn(0, list.lastIndex)
+                                    draggingId = null
+                                    dragOffset = 0f
+                                    if (start >= 0 && end != start) {
+                                        onReorder(list.toMutableList().apply { add(end, removeAt(start)) })
+                                    }
+                                },
+                                onDragCancel = {
+                                    draggingId = null
+                                    dragOffset = 0f
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    val list = currentList
+                                    val start = list.indexOfFirst { it.id == p.id }
+                                    if (start >= 0) {
+                                        dragOffset = (dragOffset + amount.y).coerceIn(
+                                            -start * rowStepPx,
+                                            (list.lastIndex - start) * rowStepPx,
+                                        )
+                                    }
+                                },
+                            )
+                        },
+                ) {
+                    SidebarRow(
+                        title = p.name,
+                        icon = null,
+                        coverArt = p.coverArt,
+                        selected = openPlaylist == p.id,
+                        compact = compact,
+                        serverId = app.core.serverIdOf(p.id),
+                        frozen = draggingId != null,
+                    ) {
+                        if (draggingId == null) app.openPlaylistRoot(p.id)
+                    }
+                }
+            }
         }
     }
 }
@@ -309,7 +440,16 @@ private fun SidebarHeading(title: String, compact: Boolean, modifier: Modifier =
 }
 
 @Composable
-private fun SidebarRow(title: String, icon: ImageVector?, coverArt: String?, selected: Boolean, compact: Boolean, serverId: String? = null, onClick: () -> Unit) {
+private fun SidebarRow(
+    title: String,
+    icon: ImageVector?,
+    coverArt: String?,
+    selected: Boolean,
+    compact: Boolean,
+    serverId: String? = null,
+    frozen: Boolean = false,
+    onClick: () -> Unit,
+) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val fill by animateColorAsState(
@@ -323,24 +463,47 @@ private fun SidebarRow(title: String, icon: ImageVector?, coverArt: String?, sel
     val ink = if (selected) Color.Black else Color.White.copy(alpha = if (hovered) 1f else 0.78f)
     val glyph = if (icon == null) 24.dp else 20.dp
     val label by animateFloatAsState(if (compact) 0f else 1f, tween(200))
-    val grow by animateFloatAsState(if (compact && hovered) 1.35f else 1f, tween(180))
-    Row(
-        Modifier.fillMaxWidth().height(if (icon == null) 34.dp else 32.dp)
-            .clip(RoundedCornerShape(10.dp)).background(fill)
-            .hoverable(hover).tap(onClick = onClick)
-            .padding(start = if (compact) (SidebarRail - 20.dp - glyph) / 2 else 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(Modifier.width(glyph).scale(grow), contentAlignment = Alignment.Center) {
-            if (icon != null) Icon(icon, if (compact) title else null, Modifier.size(16.dp), tint = ink)
-            else Cover(coverArt, Modifier.size(24.dp), size = 120, corner = 5.dp, serverId = serverId)
+    val grow by animateFloatAsState(if (compact && hovered && !frozen) 1.35f else 1f, tween(180))
+    Box {
+        Row(
+            Modifier.fillMaxWidth().height(if (icon == null) 34.dp else 32.dp)
+                .clip(RoundedCornerShape(10.dp)).background(fill)
+                .hoverable(hover).tap(onClick = onClick)
+                .padding(start = if (compact) (SidebarRail - 20.dp - glyph) / 2 else 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(Modifier.width(glyph).scale(grow), contentAlignment = Alignment.Center) {
+                if (icon != null) Icon(icon, if (compact) title else null, Modifier.size(16.dp), tint = ink)
+                else Cover(coverArt, Modifier.size(24.dp), size = 120, corner = 5.dp, serverId = serverId)
+            }
+            // Keeps its full-width size so it never re-truncates while the sidebar resizes.
+            Text(
+                title, Modifier.requiredWidth(SidebarFull - 50.dp - glyph).alpha(label),
+                style = body(13.sp, if (selected) FontWeight.SemiBold else FontWeight.Medium, ink), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
-        // Keeps its full-width size so it never re-truncates while the sidebar resizes.
-        Text(
-            title, Modifier.requiredWidth(SidebarFull - 50.dp - glyph).alpha(label),
-            style = body(13.sp, if (selected) FontWeight.SemiBold else FontWeight.Medium, ink), maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        if (compact && hovered && !frozen) {
+            val tipX = with(LocalDensity.current) { (SidebarRail - 4.dp).roundToPx() }
+            Popup(
+                alignment = Alignment.CenterStart,
+                offset = IntOffset(tipX, 0),
+                properties = PopupProperties(focusable = false),
+            ) {
+                Box(
+                    Modifier
+                        .height(26.dp)
+                        .shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.45f))
+                        .clip(CircleShape)
+                        .background(Color(0xEB1C1A22))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(title, style = body(12.sp, FontWeight.SemiBold, Color.White), maxLines = 1)
+                }
+            }
+        }
     }
 }
 
@@ -590,12 +753,36 @@ private fun BarDevices(app: AppState, accent: Color) {
 /** Speaker icon; hovering or clicking shows a vertical slider above the bar. */
 @Composable
 private fun BarVolume(app: AppState, accent: Color) {
-    val remote = app.core.nowPlaying.collectAsState().value.remoteDeviceName != null
-    val casting = app.core.cast.active.collectAsState().value != null
+    val np by app.core.nowPlaying.collectAsState()
+    val remote = np.remoteDeviceName != null
+    val remoteVolume by app.core.remoteVolume.collectAsState()
+    val castTarget by app.core.cast.active.collectAsState()
+    val casting = !remote && castTarget != null
     val castVolume by app.core.cast.volume.collectAsState()
-    val level = if (casting) (castVolume ?: 0) / 100f else app.volume
-    val enabled = !remote && if (casting) castVolume != null else app.setVolume != null
-    fun set(v: Float) = if (casting) app.core.cast.setVolume((v * 100).toInt()) else app.changeVolume(v)
+    val level = when {
+        remote -> (remoteVolume ?: 0) / 100f
+        casting -> (castVolume ?: 0) / 100f
+        else -> app.volume
+    }
+    val enabled = when {
+        remote -> remoteVolume != null
+        casting -> castVolume != null
+        else -> app.setVolume != null
+    }
+    fun set(v: Float) {
+        val pct = (v.coerceIn(0f, 1f) * 100f).toInt()
+        when {
+            remote -> app.core.setRemoteVolume(pct)
+            casting -> app.core.cast.setVolume(pct)
+            else -> app.changeVolume(v)
+        }
+    }
+    val label = when {
+        remote && remoteVolume != null -> "${np.remoteDeviceName} volume"
+        remote -> "Volume isn't controllable on ${np.remoteDeviceName}"
+        casting -> "${castTarget?.name ?: "Speaker"} volume"
+        else -> "Volume"
+    }
 
     var hoverIcon by remember { mutableStateOf(false) }
     var hoverPanel by remember { mutableStateOf(false) }
@@ -618,7 +805,7 @@ private fun BarVolume(app: AppState, accent: Color) {
     val iconHovered by iconHover.collectIsHoveredAsState()
     LaunchedEffect(iconHovered) { hoverIcon = iconHovered; if (!iconHovered) pinned = false }
     Box(Modifier.hoverable(iconHover)) {
-        BarToggle(icon, if (remote) "Volume is controlled on the playing device" else "Volume", false, accent, enabled) { pinned = !pinned }
+        BarToggle(icon, label, (remote && remoteVolume != null) || (casting && castVolume != null), accent, enabled) { pinned = !pinned }
         if (shown.currentState || shown.targetState) {
             val lift = with(LocalDensity.current) { -40.dp.roundToPx() }
             Popup(alignment = Alignment.BottomCenter, offset = IntOffset(0, lift), properties = PopupProperties(focusable = false)) {

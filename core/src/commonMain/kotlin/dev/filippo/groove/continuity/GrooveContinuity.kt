@@ -14,6 +14,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,6 +64,8 @@ internal data class DeviceStatus(
     val repeat: Int = 0,
     /** Speaker this device is casting to. */
     val speaker: String? = null,
+    /** Effective output volume (0–100), or null when not controllable. */
+    val volume: Int? = null,
     /** Going away (app quitting or signing out). */
     val bye: Boolean = false,
     /** Current track comes from a device-local folder unavailable to remote devices. */
@@ -142,6 +145,10 @@ class GrooveContinuity internal constructor(
     private val stopHere: suspend () -> Unit = { player.pause() },
     /** Returns true for tracks stored only on this device (e.g. Local folder provider). */
     private val isLocalOnlySong: (String) -> Boolean = { false },
+    /** Effective local output volume (0–100), or null when not controllable. */
+    private val localVolume: StateFlow<Int?> = MutableStateFlow(null),
+    /** Applies a remote volume request (0–100) on this device. */
+    private val onSetLocalVolume: (Int) -> Unit = {},
 ) : Continuity {
     private val _connected = MutableStateFlow(false)
     override val connected: StateFlow<Boolean> = _connected.asStateFlow()
@@ -166,6 +173,11 @@ class GrooveContinuity internal constructor(
     private val stateLock = Mutex()
     private val publishRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val statusArrived = MutableSharedFlow<DeviceStatus>(extraBufferCapacity = 16)
+    private val volumeOut = Channel<Pair<String, Int>>(Channel.CONFLATED)
+    private var lastVolumeCommandAt = 0L
+    private var lastVolumeCommandTarget: String? = null
+    private var lastVolumeCommandValue: Int? = null
+    private var volumeHoldJob: Job? = null
 
     private var claim = store.read(KEY_CLAIM)?.toLongOrNull() ?: 0L
     private var pausedAt = store.read(KEY_PAUSED_AT)?.toLongOrNull() ?: 0L
@@ -204,6 +216,7 @@ class GrooveContinuity internal constructor(
         jobs += scope.launch { sidecar?.ready?.collect { publishRequests.tryEmit(Unit) } }
         queueMemory.onTakenOver = { takenOver(it) }
         jobs += scope.launch { publishLoop() }
+        jobs += scope.launch { volumePublishLoop() }
         jobs += scope.launch { expireLoop() }
         jobs += scope.launch { elsewhereLoop() }
         jobs += scope.launch {
@@ -221,6 +234,8 @@ class GrooveContinuity internal constructor(
     }
 
     override fun stop() {
+        volumeHoldJob?.cancel()
+        volumeHoldJob = null
         jobs.forEach { it.cancel() }
         jobs.clear()
         sync?.onMessage = null
@@ -295,6 +310,18 @@ class GrooveContinuity internal constructor(
                 val songId = command.value?.let { session?.state?.queue?.getOrNull(it.toInt())?.id }
                 send(ServerCommand(newId(), target, command.action, now(), command.value, songId, index = command.to?.toInt()))
             }
+            "volume" -> {
+                val clamped = command.value?.toInt()?.coerceIn(0, 100) ?: return
+                lastVolumeCommandAt = now()
+                lastVolumeCommandTarget = target
+                lastVolumeCommandValue = clamped
+                volumeOut.trySend(target to clamped)
+                volumeHoldJob?.cancel()
+                volumeHoldJob = scope.launch {
+                    delay(VOLUME_HOLD_MS + 50L)
+                    stateLock.withLock { updateActive(now()) }
+                }
+            }
             else -> send(ServerCommand(newId(), target, command.action, now(), command.value))
         }
         // Reflects the change right away instead of waiting for the device to answer.
@@ -305,6 +332,7 @@ class GrooveContinuity internal constructor(
                 "seek" -> st.copy(positionMs = command.value ?: st.positionMs)
                 "shuffle" -> st.copy(shuffle = command.value == 1L)
                 "repeat" -> st.copy(repeat = command.value?.toInt() ?: st.repeat)
+                "volume" -> command.value?.toInt()?.coerceIn(0, 100)?.let { st.copy(volume = it) }
                 "move" -> {
                     val from = command.value?.toInt() ?: -1
                     val to = command.to?.toInt() ?: -1
@@ -520,12 +548,23 @@ class GrooveContinuity internal constructor(
             queueSongs = runCatching { client()?.playQueue()?.songs }.getOrNull().orEmpty()
             queueCache = active.id to active.queueRev
         }
-        val key = active.copy(seen = 0, cmds = emptyList()) to queueCache
+        val reportedVol = active.volume?.coerceIn(0, 100)
+        if (lastVolumeCommandTarget == active.id && reportedVol != null && reportedVol == lastVolumeCommandValue) {
+            lastVolumeCommandTarget = null
+            lastVolumeCommandValue = null
+        }
+        val effectiveVol = if (
+            reportedVol != null &&
+            lastVolumeCommandTarget == active.id &&
+            lastVolumeCommandValue != null &&
+            now - lastVolumeCommandAt < VOLUME_HOLD_MS
+        ) lastVolumeCommandValue else reportedVol
+        val key = Triple(active.copy(seen = 0, cmds = emptyList()), queueCache, effectiveVol)
         if (key == remoteKey) return
         remoteKey = key
         val index = queueSongs.indexOfFirst { it.id == song.id }
         val (queue, i) = if (index >= 0) queueSongs to index else listOf(song) to 0
-        _remote.value = RemoteSession(SessionState(active.id, queue, i, livePosition(active), active.playing, active.shuffle, active.repeat, active.speaker), TimeSource.Monotonic.markNow())
+        _remote.value = RemoteSession(SessionState(active.id, queue, i, livePosition(active), active.playing, active.shuffle, active.repeat, active.speaker, effectiveVol), TimeSource.Monotonic.markNow())
     }
 
     private fun execute(command: ServerCommand) {
@@ -550,6 +589,7 @@ class GrooveContinuity internal constructor(
             "transfer" -> command.target?.let(::transferTo)
             "shuffle" -> player.setShuffle(command.value == 1L)
             "repeat" -> command.value?.let { player.setRepeat(it.toInt()) }
+            "volume" -> command.value?.toInt()?.coerceIn(0, 100)?.let(onSetLocalVolume)
             "enqueue" -> scope.launch {
                 val inline = command.songs?.takeIf { it.isNotEmpty() }
                 val songs = inline ?: run {
@@ -631,9 +671,29 @@ class GrooveContinuity internal constructor(
         val changes = player.state.map { listOf(it.current?.id, it.playing, it.index, it.buffering, it.shuffle, it.repeat) }.distinctUntilChanged().drop(1).map { }
         val focusChanges = combine(focused, foreground) { f, fg -> f && fg }.distinctUntilChanged().drop(1).map { }
         sync?.announce()
-        merge(flow { emit(Unit) }, changes, focusChanges, player.userActions, queueMemory.queueRev.drop(1).map { }, speaker.drop(1).map { }, publishRequests, heartbeat)
+        merge(
+            flow { emit(Unit) },
+            changes,
+            focusChanges,
+            player.userActions,
+            queueMemory.queueRev.drop(1).map { },
+            speaker.drop(1).map { },
+            localVolume.drop(1).map { },
+            publishRequests,
+            heartbeat,
+        )
             .debounce(150)
             .collect { runCatching { publish() }.onFailure { if (it is CancellationException) throw it; _lastError.value = redact(it.message) } }
+    }
+
+    private suspend fun volumePublishLoop() {
+        for ((target, percent) in volumeOut) {
+            val now = now()
+            val cmd = ServerCommand(newId(), target, "volume", now, percent.toLong())
+            outbox = outbox.filter { now - it.at < COMMAND_TTL_MS && !(it.to == target && it.action == "volume") } + cmd
+            runCatching { publish() }.onFailure { if (it is CancellationException) throw it }
+            delay(VOLUME_SEND_INTERVAL_MS)
+        }
     }
 
     /** Tells the other devices right away that this one is going, e.g. when the app quits or signs out. */
@@ -668,6 +728,7 @@ class GrooveContinuity internal constructor(
             shuffle = s.shuffle,
             repeat = s.repeat,
             speaker = speaker.value.takeIf { !bye },
+            volume = localVolume.value?.coerceIn(0, 100).takeIf { !bye },
             bye = bye,
             localOnly = s.current?.let { isLocalOnlySong(it.id) } == true,
             queue = inlineQueue,
@@ -746,5 +807,7 @@ class GrooveContinuity internal constructor(
         const val PLAYING_SAVE_MS = 20_000L
         const val INLINE_QUEUE_MAX = 150
         const val INLINE_STATUS_QUEUE_MAX = 60
+        const val VOLUME_HOLD_MS = 600L
+        const val VOLUME_SEND_INTERVAL_MS = 100L
     }
 }

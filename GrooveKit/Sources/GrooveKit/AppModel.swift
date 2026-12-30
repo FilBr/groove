@@ -5,6 +5,7 @@ import Observation
 import SwiftUI
 
 #if os(iOS)
+import AVFoundation
 import UIKit
 #endif
 
@@ -44,6 +45,7 @@ public final class AppModel {
     public private(set) var castSearching = false
     public private(set) var castError: String?
     public private(set) var castVolume: Int?
+    public private(set) var remoteVolume: Int?
     public private(set) var haUsingLocal = false
     public private(set) var soulSyncUsingLocal = false
     public private(set) var aurralUsingLocal = false
@@ -83,23 +85,39 @@ public final class AppModel {
     }
 
     public var outputVolume: Double {
-        get { castTarget != nil ? Double(castVolume ?? 0) / 100 : volume }
+        get {
+            if isRemote { return Double(remoteVolume ?? 0) / 100 }
+            if castTarget != nil { return Double(castVolume ?? 0) / 100 }
+            return volume
+        }
         set {
-            if castTarget != nil {
-                let target = Int((newValue * 100).rounded())
+            let clamped = min(1, max(0, newValue))
+            if isRemote {
+                let target = Int((clamped * 100).rounded())
+                remoteVolume = target
+                core.setRemoteVolume(percent: Int32(target))
+            } else if castTarget != nil {
+                let target = Int((clamped * 100).rounded())
                 let next = min(target, (castVolume ?? 0) + 15)
                 castVolume = next
                 core.cast.setVolume(percent: Int32(next))
             } else {
-                volume = newValue
+                volume = clamped
             }
         }
+    }
+
+    public var canControlOutputVolume: Bool {
+        if isRemote { return remoteVolume != nil }
+        if castTarget != nil { return castVolume != nil }
+        return true
     }
 
     public var autoplay = false {
         didSet { core.autoplay = autoplay }
     }
     public private(set) var scrobbling = true
+    public private(set) var crossfadeSeconds = 0
     public private(set) var mobileQuality: StreamQuality = .original
     public private(set) var downloadsWifiOnly = false
     public private(set) var networkMetered: Bool? = nil
@@ -109,8 +127,14 @@ public final class AppModel {
         didSet {
             engine.volume = Float(volume)
             UserDefaults.standard.set(volume, forKey: "volume")
+            core.reportLocalVolume(percent: KotlinInt(int: Int32((volume * 100).rounded())))
         }
     }
+
+    #if os(iOS)
+    @ObservationIgnored private var systemVolumeObserver: NSKeyValueObservation?
+    @ObservationIgnored private var lastSystemVolume: Float = -1
+    #endif
 
     public private(set) var position: Int64 = 0
     public private(set) var palette: Palette = .fallback
@@ -333,6 +357,7 @@ public final class AppModel {
             },
             watch(core.offlineOnly) { [unowned self] (b: KotlinBoolean?) in offlineOnly = b?.boolValue ?? false },
             watch(core.scrobbling) { [unowned self] (b: KotlinBoolean?) in scrobbling = b?.boolValue ?? true },
+            watch(core.crossfadeSeconds) { [unowned self] (v: KotlinInt?) in crossfadeSeconds = v?.intValue ?? 0 },
             watch(core.mobileQuality) { [unowned self] (q: StreamQuality?) in if let q { mobileQuality = q } },
             watch(core.downloadsWifiOnly) { [unowned self] (b: KotlinBoolean?) in downloadsWifiOnly = b?.boolValue ?? false },
             watch(core.networkMetered) { [unowned self] (b: KotlinBoolean?) in networkMetered = b?.boolValue },
@@ -360,6 +385,7 @@ public final class AppModel {
             watch(core.soulSyncUnavailable) { [unowned self] (v: KotlinBoolean?) in soulSyncUnavailable = v?.boolValue ?? false },
             watch(core.updater.state) { [unowned self] (s: UpdateState?) in if let s { updateState = s } },
             watch(core.cast.volume) { [unowned self] (v: KotlinInt?) in castVolume = v?.intValue },
+            watch(core.remoteVolume) { [unowned self] (v: KotlinInt?) in remoteVolume = v?.intValue },
             watch(core.cast.searching) { [unowned self] (b: KotlinBoolean?) in castSearching = b?.boolValue ?? false },
             watch(core.cast.error) { [unowned self] (e: String?) in
                 castError = e
@@ -400,6 +426,25 @@ public final class AppModel {
             }
         }
         engine.volume = Float(volume)
+        core.bindLocalVolume(initial: KotlinInt(int: Int32((volume * 100).rounded()))) { [weak self] pct in
+            let next = Double(pct.intValue) / 100.0
+            Task { @MainActor [weak self] in
+                guard let self, abs(self.volume - next) > 0.005 else { return }
+                self.volume = next
+            }
+        }
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        lastSystemVolume = session.outputVolume
+        systemVolumeObserver = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
+            guard let v = change.newValue else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if v > self.lastSystemVolume && self.volume < 0.99 { self.volume = 1.0 }
+                self.lastSystemVolume = v
+            }
+        }
+        #endif
         setUpRemoteCommands()
         if demo {
             let demoDir = FileManager.default.temporaryDirectory.appendingPathComponent("groove-demo-downloads", isDirectory: true)

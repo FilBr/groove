@@ -156,6 +156,7 @@ internal fun PlayingSongsGroup() {
     val wide = LocalWide.current
     var autoplay by remember(core.autoplay) { mutableStateOf(core.autoplay) }
     val scrobbling by core.scrobbling.collectAsState()
+    val crossfadeSeconds by core.crossfadeSeconds.collectAsState()
     val metered by core.networkMetered.collectAsState()
     val mobileQuality by core.mobileQuality.collectAsState()
     val replayGain by core.replayGain.collectAsState()
@@ -175,6 +176,8 @@ internal fun PlayingSongsGroup() {
         ToggleRow("Scrobble plays", "Reports what you listen to back to Navidrome.", scrobbling) {
             core.setScrobbling(it)
         }
+        RowDivider()
+        CrossfadeRow(crossfadeSeconds) { core.setCrossfadeSeconds(it) }
         if (metered != null && !wide) {
             RowDivider()
             ChoiceRow(
@@ -198,6 +201,35 @@ internal fun PlayingSongsGroup() {
                 app.setReplayGain?.invoke(it)
             }
         }
+    }
+}
+
+@Composable
+private fun CrossfadeRow(seconds: Int, onChange: (Int) -> Unit) {
+    val accent = LocalApp.current.prefs.accent.color ?: Palette.Fallback.accent
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Crossfade", style = body(15.sp, FontWeight.Medium, Ink.primary))
+            Text(
+                if (seconds == 0) "Off" else "${seconds}s",
+                style = body(13.sp, FontWeight.SemiBold, Ink.secondary).copy(fontFeatureSettings = "tnum"),
+            )
+        }
+        androidx.compose.material3.Slider(
+            value = seconds.toFloat(),
+            onValueChange = { onChange(it.roundToInt()) },
+            valueRange = 0f..dev.filippo.groove.player.Crossfade.MAX_SECONDS.toFloat(),
+            steps = dev.filippo.groove.player.Crossfade.MAX_SECONDS - 1,
+            colors = androidx.compose.material3.SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = accent,
+                inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+                activeTickColor = Color.Transparent,
+                inactiveTickColor = Color.Transparent,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text("Smoothly blends consecutive tracks together.", style = body(12.sp, color = Ink.secondary))
     }
 }
 
@@ -246,6 +278,7 @@ internal fun PlaybackReset() {
     val prefs = app.prefs
     val wide = LocalWide.current
     val scrobbling by core.scrobbling.collectAsState()
+    val crossfadeSeconds by core.crossfadeSeconds.collectAsState()
     val metered by core.networkMetered.collectAsState()
     val mobileQuality by core.mobileQuality.collectAsState()
     val replayGain by core.replayGain.collectAsState()
@@ -253,6 +286,7 @@ internal fun PlaybackReset() {
     val changed = prefList.any { !it.isDefault } ||
         core.autoplay ||
         !scrobbling ||
+        crossfadeSeconds != 0 ||
         (metered != null && !wide && mobileQuality != StreamQuality.ORIGINAL) ||
         (app.setReplayGain != null && replayGain != ReplayGainMode.OFF) ||
         core.skippedVariants.isNotEmpty() ||
@@ -261,6 +295,7 @@ internal fun PlaybackReset() {
         prefList.forEach { it.reset() }
         core.autoplay = false
         core.setScrobbling(true)
+        core.setCrossfadeSeconds(0)
         if (metered != null && !wide) core.setMobileQuality(StreamQuality.ORIGINAL)
         if (app.setReplayGain != null) {
             core.setReplayGain(ReplayGainMode.OFF)

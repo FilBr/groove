@@ -193,18 +193,22 @@ fun Modifier.dialogCard(): Modifier = composed {
     }
 }
 
-/** Runs [action] on a right-click (mouse or trackpad); touch screens use long-press instead. */
-fun Modifier.onRightClick(action: () -> Unit): Modifier = pointerInput(action) {
+/** Runs [action] on a right-click (mouse or trackpad) with the click's local coordinates. */
+fun Modifier.onRightClickAt(action: (androidx.compose.ui.geometry.Offset) -> Unit): Modifier = pointerInput(action) {
     awaitPointerEventScope {
         while (true) {
-            val event = awaitPointerEvent()
+            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
             if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                val pos = event.changes.firstOrNull()?.position ?: androidx.compose.ui.geometry.Offset.Zero
                 event.changes.forEach { it.consume() }
-                action()
+                action(pos)
             }
         }
     }
 }
+
+/** Runs [action] on a right-click (mouse or trackpad); touch screens use long-press instead. */
+fun Modifier.onRightClick(action: () -> Unit): Modifier = onRightClickAt { action() }
 
 /** Clickable without the Material ripple; the design uses its own pressed states. */
 fun Modifier.tap(enabled: Boolean = true, onClick: () -> Unit): Modifier =

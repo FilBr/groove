@@ -139,6 +139,7 @@ public final class DemoAudioEngine: NSObject, AudioEngine {
     public func addItems(items: [EngineItem]) { self.items.append(contentsOf: items); report() }
     public func replaceQueue(items: [EngineItem], index: Int32) { self.items = items; self.index = index; report() }
     public func setRepeat(mode: Int32) {}
+    public func setCrossfadeMs(durationMs: Int64) {}
 }
 
 /// Volatile in-memory KeyValueStore used by `--demo` mode and tests so real preferences and Keychain are untouched.

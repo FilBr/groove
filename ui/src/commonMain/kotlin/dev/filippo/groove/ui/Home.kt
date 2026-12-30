@@ -284,28 +284,30 @@ private fun FeaturedAlbum(album: Album) {
         album.year?.toString(),
         if (style == FeaturedStyle.Poster && album.songCount > 0) plural(album.songCount, "song") else null,
     ).joinToString(" · ")
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .glassCard(radius = radius)
-            .background(Brush.horizontalGradient(listOf(p.accent.copy(alpha = if (style == FeaturedStyle.Poster) 0.34f else 0.25f), Color.Transparent)))
-            .tap { app.navigate(Screen.Album(album.id)) }
-            .padding(pad),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (style == FeaturedStyle.Compact) 12.dp else 16.dp),
-    ) {
-        Cover(album.coverArt, Modifier.size(coverSize).shadow(12.dp, RoundedCornerShape(10.dp)), corner = 10.dp, serverId = sid)
-        Column(Modifier.weight(1f)) {
-            Kicker("Just added", color = p.accent)
-            Text(album.name, Modifier.padding(top = if (style == FeaturedStyle.Compact) 4.dp else 6.dp), style = display(titleSize, FontWeight.Black), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                meta,
-                Modifier.padding(top = 4.dp), style = body(13.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FeaturedStyleButton()
-            PlayCircle(Icons.Default.PlayArrow, "Play", size = if (style == FeaturedStyle.Compact) 40.dp else 44.dp, glow = p.accent) { app.playAlbum(album.id) }
+    AlbumContextBox(album, Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .glassCard(radius = radius)
+                .background(Brush.horizontalGradient(listOf(p.accent.copy(alpha = if (style == FeaturedStyle.Poster) 0.34f else 0.25f), Color.Transparent)))
+                .tap { app.navigate(Screen.Album(album.id)) }
+                .padding(pad),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (style == FeaturedStyle.Compact) 12.dp else 16.dp),
+        ) {
+            Cover(album.coverArt, Modifier.size(coverSize).shadow(12.dp, RoundedCornerShape(10.dp)), corner = 10.dp, serverId = sid)
+            Column(Modifier.weight(1f)) {
+                Kicker("Just added", color = p.accent)
+                Text(album.name, Modifier.padding(top = if (style == FeaturedStyle.Compact) 4.dp else 6.dp), style = display(titleSize, FontWeight.Black), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    meta,
+                    Modifier.padding(top = 4.dp), style = body(13.sp, FontWeight.Medium, Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FeaturedStyleButton()
+                PlayCircle(Icons.Default.PlayArrow, "Play", size = if (style == FeaturedStyle.Compact) 40.dp else 44.dp, glow = p.accent) { app.playAlbum(album.id) }
+            }
         }
     }
 }

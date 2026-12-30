@@ -166,7 +166,9 @@ class ConnectPlayer(
     fun refreshDevice() = invalidateState()
 
     private val speakerJob: Job = scope.launch {
-        combine(core.cast.active, core.cast.volume) { target, volume -> target to volume }.collect { invalidateState() }
+        combine(core.cast.active, core.cast.volume, core.remoteVolume) { target, volume, remoteVol ->
+            Triple(target, volume, remoteVol)
+        }.collect { invalidateState() }
     }
 
     private val commands = Player.Commands.Builder().addAll(
@@ -183,12 +185,24 @@ class ConnectPlayer(
         COMMAND_GET_DEVICE_VOLUME, COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS, COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS,
     ).build()
 
-    /** Speaker volume in steps of [STEP] percent, so each volume-key press is a noticeable change. */
-    private fun speakerSteps(): Int? = core.cast.volume.value?.takeIf { core.cast.active.value != null }?.let { it / STEP }
+    /** Remote/speaker volume in steps of [STEP] percent, so each volume-key press is a noticeable change. */
+    private fun remoteSteps(): Int? = when {
+        core.cast.active.value != null -> core.cast.volume.value?.let { it / STEP }
+        core.nowPlaying.value.remote != null -> core.remoteVolume.value?.let { it / STEP }
+        else -> null
+    }
+
+    private fun setActiveRemoteVolume(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        when {
+            core.cast.active.value != null -> core.cast.setVolume(clamped)
+            core.nowPlaying.value.remote != null -> core.setRemoteVolume(clamped)
+        }
+    }
 
     override fun getState(): State {
         val n = core.nowPlaying.value
-        val steps = speakerSteps()
+        val steps = remoteSteps()
         val builder = State.Builder().setAvailableCommands(if (steps != null) speakerCommands else commands)
         if (device(n) != null) {
             // Remote, tied to the system output session, so the output chip names the speaker or device.
@@ -338,17 +352,17 @@ class ConnectPlayer(
     }
 
     override fun handleSetDeviceVolume(deviceVolume: Int, flags: Int): ListenableFuture<*> {
-        core.cast.setVolume(deviceVolume * STEP)
+        setActiveRemoteVolume(deviceVolume * STEP)
         return Futures.immediateVoidFuture()
     }
 
     override fun handleIncreaseDeviceVolume(flags: Int): ListenableFuture<*> {
-        speakerSteps()?.let { core.cast.setVolume((it + 1) * STEP) }
+        remoteSteps()?.let { setActiveRemoteVolume((it + 1) * STEP) }
         return Futures.immediateVoidFuture()
     }
 
     override fun handleDecreaseDeviceVolume(flags: Int): ListenableFuture<*> {
-        speakerSteps()?.let { core.cast.setVolume((it - 1) * STEP) }
+        remoteSteps()?.let { setActiveRemoteVolume((it - 1) * STEP) }
         return Futures.immediateVoidFuture()
     }
 

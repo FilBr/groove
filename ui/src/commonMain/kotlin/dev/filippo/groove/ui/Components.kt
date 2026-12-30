@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -26,9 +27,14 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -297,18 +303,59 @@ fun rememberCoverPalette(coverArt: String?, serverId: String? = null): Palette? 
     return rememberPalette(url, headers)
 }
 
+/** Positions a styled context menu at the exact local pointer coordinates [at] inside a parent Box. */
+@Composable
+internal fun ContextMenuAnchor(
+    at: IntOffset?,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box(Modifier.offset { at ?: IntOffset.Zero }) {
+        DropdownMenu(
+            expanded = at != null,
+            onDismissRequest = onDismiss,
+            shape = RoundedCornerShape(16.dp),
+            containerColor = Color(0xFF1C1C21),
+            border = BorderStroke(1.dp, Ink.stroke),
+            content = content,
+        )
+    }
+}
+
+/** Wraps an album card/row so right-clicking opens an album context menu at the pointer position. */
+@Composable
+internal fun AlbumContextBox(album: Album, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val app = LocalApp.current
+    var menuAt by remember { mutableStateOf<IntOffset?>(null) }
+    Box(modifier.onRightClickAt { pos -> menuAt = IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }) {
+        content()
+        ContextMenuAnchor(menuAt, onDismiss = { menuAt = null }) {
+            val dismiss = { menuAt = null }
+            MenuItem("Play", Icons.Default.PlayArrow) { app.playAlbum(album.id); dismiss() }
+            MenuItem("Play next", Icons.AutoMirrored.Filled.PlaylistPlay) { app.playAlbumNext(album.id, album.name); dismiss() }
+            MenuItem("Add to queue", Icons.AutoMirrored.Filled.QueueMusic) { app.addAlbumToQueue(album.id, album.name); dismiss() }
+            album.artistId?.let { id ->
+                MenuItem("Go to artist", Icons.Default.Person) { app.navigate(Screen.Artist(id)); dismiss() }
+            }
+            ShareMenuItems(ShareItem(album.name, album.artist.orEmpty(), album = true), dismiss)
+        }
+    }
+}
+
 @Composable
 fun AlbumTile(album: Album, modifier: Modifier = Modifier, subtitle: String? = album.artist) {
     val app = LocalApp.current
     val history = LocalSearchHistory.current
     val expressive = LocalExpressive.current
     val corner = if (expressive) 16.dp else 10.dp
-    Column(modifier.tap { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }) {
-        Cover(album.coverArt, Modifier.fillMaxWidth().shadow(if (expressive) 6.dp else 10.dp, RoundedCornerShape(corner), clip = expressive), corner = corner, serverId = app.core.serverIdOf(album.id))
-        Spacer(Modifier.height(10.dp))
-        Text(album.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (!subtitle.isNullOrEmpty()) {
-            Text(subtitle, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    AlbumContextBox(album, modifier) {
+        Column(Modifier.fillMaxWidth().tap { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }) {
+            Cover(album.coverArt, Modifier.fillMaxWidth().shadow(if (expressive) 6.dp else 10.dp, RoundedCornerShape(corner), clip = expressive), corner = corner, serverId = app.core.serverIdOf(album.id))
+            Spacer(Modifier.height(10.dp))
+            Text(album.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!subtitle.isNullOrEmpty()) {
+                Text(subtitle, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -317,11 +364,18 @@ fun AlbumTile(album: Album, modifier: Modifier = Modifier, subtitle: String? = a
 fun ArtistTile(artist: Artist, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val history = LocalSearchHistory.current
-    Column(modifier.tap { history?.addArtist(artist); app.navigate(Screen.Artist(artist.id)) }, horizontalAlignment = Alignment.CenterHorizontally) {
-        Cover(artist.coverArt, Modifier.fillMaxWidth(), corner = 999.dp, serverId = app.core.serverIdOf(artist.id))
-        Spacer(Modifier.height(10.dp))
-        Text(artist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (artist.albumCount > 0) Text(plural(artist.albumCount, "album"), style = body(12.sp, color = Ink.secondary))
+    var menuAt by remember { mutableStateOf<IntOffset?>(null) }
+    Box(modifier.onRightClickAt { pos -> menuAt = IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }) {
+        Column(Modifier.fillMaxWidth().tap { history?.addArtist(artist); app.navigate(Screen.Artist(artist.id)) }, horizontalAlignment = Alignment.CenterHorizontally) {
+            Cover(artist.coverArt, Modifier.fillMaxWidth(), corner = 999.dp, serverId = app.core.serverIdOf(artist.id))
+            Spacer(Modifier.height(10.dp))
+            Text(artist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (artist.albumCount > 0) Text(plural(artist.albumCount, "album"), style = body(12.sp, color = Ink.secondary))
+        }
+        ContextMenuAnchor(menuAt, onDismiss = { menuAt = null }) {
+            MenuItem("Play", Icons.Default.PlayArrow) { app.playArtist(artist.id); menuAt = null }
+            MenuItem("Go to artist", Icons.Default.Person) { history?.addArtist(artist); app.navigate(Screen.Artist(artist.id)); menuAt = null }
+        }
     }
 }
 
@@ -329,11 +383,18 @@ fun ArtistTile(artist: Artist, modifier: Modifier = Modifier) {
 fun PlaylistTile(playlist: Playlist, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val history = LocalSearchHistory.current
-    Column(modifier.tap { history?.addPlaylist(playlist); app.navigate(Screen.Playlist(playlist.id)) }) {
-        Cover(playlist.coverArt, Modifier.fillMaxWidth(), corner = 10.dp, serverId = app.core.serverIdOf(playlist.id))
-        Spacer(Modifier.height(10.dp))
-        Text(playlist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(plural(playlist.songCount, "song"), style = body(12.sp, color = Ink.secondary))
+    var menuAt by remember { mutableStateOf<IntOffset?>(null) }
+    Box(modifier.onRightClickAt { pos -> menuAt = IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }) {
+        Column(Modifier.fillMaxWidth().tap { history?.addPlaylist(playlist); app.navigate(Screen.Playlist(playlist.id)) }) {
+            Cover(playlist.coverArt, Modifier.fillMaxWidth(), corner = 10.dp, serverId = app.core.serverIdOf(playlist.id))
+            Spacer(Modifier.height(10.dp))
+            Text(playlist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(plural(playlist.songCount, "song"), style = body(12.sp, color = Ink.secondary))
+        }
+        ContextMenuAnchor(menuAt, onDismiss = { menuAt = null }) {
+            MenuItem("Play", Icons.Default.PlayArrow) { app.playPlaylist(playlist.id); menuAt = null }
+            MenuItem("Open playlist", Icons.AutoMirrored.Filled.QueueMusic) { history?.addPlaylist(playlist); app.navigate(Screen.Playlist(playlist.id)); menuAt = null }
+        }
     }
 }
 
@@ -342,21 +403,24 @@ fun PlaylistTile(playlist: Playlist, modifier: Modifier = Modifier) {
 fun AlbumQuickCell(album: Album, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val history = LocalSearchHistory.current
-    Row(
-        modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.White.copy(alpha = 0.07f))
-            .border(1.dp, Ink.stroke, RoundedCornerShape(10.dp))
-            .clickable { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Cover(album.coverArt, Modifier.size(44.dp), size = 160, corner = 6.dp, serverId = app.core.serverIdOf(album.id))
-        Column(Modifier.weight(1f)) {
-            Text(album.name, style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!album.artist.isNullOrEmpty()) {
-                Text(album.artist!!, Modifier.padding(top = 1.dp), style = body(11.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    AlbumContextBox(album, modifier) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White.copy(alpha = 0.07f))
+                .border(1.dp, Ink.stroke, RoundedCornerShape(10.dp))
+                .clickable { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Cover(album.coverArt, Modifier.size(44.dp), size = 160, corner = 6.dp, serverId = app.core.serverIdOf(album.id))
+            Column(Modifier.weight(1f)) {
+                Text(album.name, style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!album.artist.isNullOrEmpty()) {
+                    Text(album.artist!!, Modifier.padding(top = 1.dp), style = body(11.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
@@ -367,19 +431,22 @@ fun AlbumQuickCell(album: Album, modifier: Modifier = Modifier) {
 fun AlbumShelfCard(album: Album, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val history = LocalSearchHistory.current
-    Row(
-        modifier
-            .glassCard(radius = 14.dp)
-            .tap { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }
-            .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Cover(album.coverArt, Modifier.size(56.dp), size = 160, corner = 8.dp, serverId = app.core.serverIdOf(album.id))
-        Column(Modifier.weight(1f)) {
-            Text(album.name, style = display(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!album.artist.isNullOrEmpty()) {
-                Text(album.artist!!, Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    AlbumContextBox(album, modifier) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .glassCard(radius = 14.dp)
+                .tap { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Cover(album.coverArt, Modifier.size(56.dp), size = 160, corner = 8.dp, serverId = app.core.serverIdOf(album.id))
+            Column(Modifier.weight(1f)) {
+                Text(album.name, style = display(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!album.artist.isNullOrEmpty()) {
+                    Text(album.artist!!, Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
@@ -391,24 +458,26 @@ fun AlbumListRow(album: Album, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val history = LocalSearchHistory.current
     val meta = listOfNotNull(album.artist, album.year?.toString()).joinToString(" · ")
-    Row(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Cover(album.coverArt, Modifier.size(48.dp), size = 160, corner = 8.dp, serverId = app.core.serverIdOf(album.id))
-        Column(Modifier.weight(1f)) {
-            Text(album.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (meta.isNotEmpty()) {
-                Text(meta, Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    AlbumContextBox(album, modifier) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Cover(album.coverArt, Modifier.size(48.dp), size = 160, corner = 8.dp, serverId = app.core.serverIdOf(album.id))
+            Column(Modifier.weight(1f)) {
+                Text(album.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (meta.isNotEmpty()) {
+                    Text(meta, Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-        }
-        if (album.songCount > 0) {
-            Text(plural(album.songCount, "song"), style = body(12.sp, color = Ink.tertiary))
+            if (album.songCount > 0) {
+                Text(plural(album.songCount, "song"), style = body(12.sp, color = Ink.tertiary))
+            }
         }
     }
 }
@@ -615,7 +684,8 @@ fun TrackRow(
     val app = LocalApp.current
     val now by app.core.nowPlaying.collectAsState()
     val current = now.current?.id == song.id
-    var menu by remember { mutableStateOf(false) }
+    var menuAt by remember { mutableStateOf<IntOffset?>(null) }
+    var rowSize by remember { mutableStateOf(IntSize.Zero) }
     val selecting = app.selection.isNotEmpty()
     val selected = selecting && app.selection.any { it.id == song.id }
     val unavailable by remember(song.id) { derivedStateOf { app.offline && !app.downloads.playable(song.id) } }
@@ -623,15 +693,19 @@ fun TrackRow(
     val art = if (compact) 36.dp else 44.dp
     val swipeOn = !selecting && !unavailable
     SwipeToAct(swipeLeft.takeIf { swipeOn }, swipeRight.takeIf { swipeOn }) {
+    Box(Modifier.fillMaxWidth().onSizeChanged { rowSize = it }) {
     Row(
         Modifier
             .fillMaxWidth()
             .alpha(if (unavailable) 0.38f else 1f)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) accent.copy(alpha = 0.18f) else Color.Transparent)
-            .onRightClick { if (!selecting) menu = true }
+            .onRightClickAt { pos -> if (!selecting) menuAt = IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }
             .combinedClickable(
-                onLongClick = { if (selecting) app.toggleSelected(song) else menu = true },
+                onLongClick = {
+                    if (selecting) app.toggleSelected(song)
+                    else menuAt = IntOffset(rowSize.width / 2, rowSize.height / 2)
+                },
                 onClick = { if (selecting) app.toggleSelected(song) else onClick() },
             )
             .padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp),
@@ -679,7 +753,8 @@ fun TrackRow(
         if (app.isStarred(song)) Icon(Icons.Default.Favorite, "Favourite", Modifier.size(14.dp), tint = accent)
         Text(formatTime(song.duration * 1000L), style = body(12.sp, color = Ink.secondary))
         trailing?.invoke()
-        Box { TrackMenu(song, accent, menu, onPlay = onClick, onRemove = onRemove) { menu = false } }
+    }
+    TrackMenu(song, accent, menuAt, onPlay = onClick, onRemove = onRemove) { menuAt = null }
     }
     }
 }
@@ -712,11 +787,11 @@ private fun SongLinks(song: Song, showArtist: Boolean, showAlbum: Boolean) {
     Text(text, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
-/** Long-press menu of a track: rating, favourite and where it comes from. */
+/** Context menu of a track: rating, favourite and where it comes from, anchored at [at]. */
 @Composable
-private fun TrackMenu(song: Song, accent: Color, open: Boolean, onPlay: () -> Unit, onRemove: (() -> Unit)?, onDismiss: () -> Unit) {
+private fun TrackMenu(song: Song, accent: Color, at: IntOffset?, onPlay: () -> Unit, onRemove: (() -> Unit)?, onDismiss: () -> Unit) {
     val app = LocalApp.current
-    DropdownMenu(open, onDismiss, shape = RoundedCornerShape(16.dp), containerColor = Color(0xFF1C1C21), border = BorderStroke(1.dp, Ink.stroke)) {
+    ContextMenuAnchor(at, onDismiss) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
             Text(song.title, style = body(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
             RatingStars(app.rating(song.id, song.userRating), accent, Modifier.padding(top = 4.dp)) { app.setRating(song.id, song.userRating, it) }

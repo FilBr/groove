@@ -944,6 +944,26 @@ private struct PlaybackSettings: View {
                     Text("Scrobble plays")
                     Text("Reports what you listen to back to Navidrome.")
                 }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Crossfade")
+                        Spacer()
+                        Text(model.crossfadeSeconds == 0 ? "Off" : "\(model.crossfadeSeconds)s")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(model.crossfadeSeconds) },
+                            set: { model.core.setCrossfadeSeconds(seconds: Int32($0.rounded())) }
+                        ),
+                        in: 0...12,
+                        step: 1
+                    )
+                    Text("Smoothly blends consecutive tracks together.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Section {
                 ForEach(TrackVariant.entries, id: \.name) { v in
@@ -969,10 +989,11 @@ private struct PlaybackSettings: View {
             } footer: {
                 Footer("Skipped in shuffle and autoplay based on track titles such as “Song (Live)” or “Song - Acoustic”. Live albums always show every track.")
             }
-            ResetSettingsSection(changed: doubleClick != nil || model.autoplay || !model.scrobbling || !skipped.isEmpty || display != .show) {
+            ResetSettingsSection(changed: doubleClick != nil || model.autoplay || !model.scrobbling || model.crossfadeSeconds != 0 || !skipped.isEmpty || display != .show) {
                 doubleClick = nil
                 model.autoplay = false
                 model.core.setScrobbling(on: true)
+                model.core.setCrossfadeSeconds(seconds: 0)
                 model.core.skippedVariants = []
                 model.core.variantDisplay = .show
                 variantsChanged()

@@ -5,11 +5,18 @@ import os
 /// Plays the queue with AVPlayer; reports state back to the Kotlin core.
 public final class AVEngine: NSObject, AudioEngine {
     private static let log = Logger(subsystem: "dev.filippo.groove", category: "AVEngine")
-    private let player = AVPlayer()
+    private var player = AVPlayer()
+    private var outgoingPlayer: AVPlayer?
     public var avPlayer: AVPlayer { player }
     private var items: [EngineItem] = []
     private var index: Int32 = -1
     private var repeatMode: Int32 = 0
+    private var baseVolume: Float = 1.0
+    private var crossfadeMs: Int64 = 0
+    private var fadeTimer: Timer?
+    private var fadeTriggeredAt: Date?
+    private var fadeStartedAt: Date?
+    private var fadeDurationSec: Double = 0
     private var listener: EngineListener?
     /// Reported as the position until AVPlayer finishes seeking, so a pending seek never reads as 0.
     private var pendingSeekMs: Int64?
@@ -17,6 +24,7 @@ public final class AVEngine: NSObject, AudioEngine {
     private var loadedUrl: String?
     private let headers: () -> [String: String]
     private var timeObserver: Any?
+    private var observedPlayer: AVPlayer?
     private var statusObservation: NSKeyValueObservation?
     private var readyObservation: NSKeyValueObservation?
     private var itemErrorObservation: NSKeyValueObservation?
@@ -33,26 +41,53 @@ public final class AVEngine: NSObject, AudioEngine {
         #if os(iOS)
         configureAudioSession()
         #endif
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { [weak self] time in
-            guard let self else { return }
-            // Safety net in case an item still never posts didPlayToEnd and the clock runs on in silence.
-            if self.pendingSeekMs == nil, self.player.rate > 0, let end = self.knownDurationMs, time.isNumeric,
-               Int64(time.seconds * 1000) > end + 1500 {
-                print("GrooveEngine end watchdog fired at \(Int(time.seconds * 1000))ms of \(end)ms")
-                self.advance()
-                return
-            }
-            self.report()
-        }
-        statusObservation = player.observe(\.timeControlStatus) { [weak self] _, _ in
-            DispatchQueue.main.async { self?.report() }
-        }
+        attachPlayerObservers()
         let center = NotificationCenter.default
         for name in [AVPlayerItem.didPlayToEndTimeNotification, AVPlayerItem.failedToPlayToEndTimeNotification] {
             endObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 guard let self, (note.object as? AVPlayerItem) === self.player.currentItem else { return }
                 self.advance()
             })
+        }
+    }
+
+    private func attachPlayerObservers() {
+        if let obs = timeObserver, let prev = observedPlayer {
+            prev.removeTimeObserver(obs)
+        }
+        statusObservation = nil
+        observedPlayer = player
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5), queue: .main) { [weak self] time in
+            guard let self else { return }
+            if self.pendingSeekMs == nil, self.player.rate > 0, let end = self.knownDurationMs, time.isNumeric {
+                let posMs = Int64(time.seconds * 1000)
+                if self.fadeTimer == nil,
+                   Crossfade.shared.shouldTrigger(
+                       positionMs: posMs,
+                       durationMs: end,
+                       requestedMs: self.crossfadeMs,
+                       currentIndex: self.index,
+                       itemCount: Int32(self.items.count),
+                       repeatMode: self.repeatMode
+                   ) {
+                    let nextIdx = Crossfade.shared.nextIndex(currentIndex: self.index, itemCount: Int32(self.items.count), repeatMode: self.repeatMode)
+                    let effective = Crossfade.shared.effectiveMs(requestedMs: self.crossfadeMs, durationMs: end)
+                    if nextIdx >= 0 && effective > 0 {
+                        self.startCrossfade(to: nextIdx, durationMs: min(effective, max(500, end - posMs)))
+                        return
+                    }
+                }
+                // Safety net in case an item still never posts didPlayToEnd and the clock runs on in silence.
+                if posMs > end + 1500 {
+                    print("GrooveEngine end watchdog fired at \(posMs)ms of \(end)ms")
+                    self.advance()
+                    return
+                }
+            }
+            self.report()
+        }
+        statusObservation = player.observe(\.timeControlStatus) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.report() }
         }
     }
 
@@ -97,8 +132,61 @@ public final class AVEngine: NSObject, AudioEngine {
     #endif
 
     public var volume: Float {
-        get { player.volume }
-        set { player.volume = newValue }
+        get { baseVolume }
+        set {
+            baseVolume = max(0, min(1, newValue))
+            if fadeTimer == nil { player.volume = baseVolume }
+        }
+    }
+
+    public func setCrossfadeMs(durationMs: Int64) {
+        crossfadeMs = max(0, durationMs)
+        if crossfadeMs == 0 { cancelCrossfade() }
+    }
+
+    private func startCrossfade(to nextIndex: Int32, durationMs: Int64) {
+        cancelCrossfade()
+        outgoingPlayer = player
+        let next = AVPlayer()
+        next.volume = 0
+        player = next
+        attachPlayerObservers()
+        fadeDurationSec = max(0.5, Double(durationMs) / 1000.0)
+        fadeTriggeredAt = Date()
+        fadeStartedAt = nil
+        start(nextIndex, positionMs: 0, play: true, keepFade: true)
+        fadeTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if self.fadeStartedAt == nil {
+                let waited = self.fadeTriggeredAt.map { Date().timeIntervalSince($0) } ?? 0
+                if self.player.timeControlStatus == .playing || waited >= 1.2 {
+                    self.fadeStartedAt = Date()
+                } else {
+                    return
+                }
+            }
+            guard let started = self.fadeStartedAt else { return }
+            let t = Float(Date().timeIntervalSince(started) / self.fadeDurationSec)
+            if t >= 1.0 {
+                self.cancelCrossfade()
+                return
+            }
+            self.outgoingPlayer?.volume = self.baseVolume * Crossfade.shared.outgoingGain(progress: t)
+            self.player.volume = self.baseVolume * Crossfade.shared.incomingGain(progress: t)
+        }
+    }
+
+    private func cancelCrossfade() {
+        fadeTimer?.invalidate()
+        fadeTimer = nil
+        fadeTriggeredAt = nil
+        fadeStartedAt = nil
+        if let out = outgoingPlayer {
+            out.pause()
+            out.replaceCurrentItem(with: nil)
+            outgoingPlayer = nil
+        }
+        player.volume = baseVolume
     }
 
     public func setListener(listener: EngineListener) {
@@ -130,12 +218,14 @@ public final class AVEngine: NSObject, AudioEngine {
     }
 
     public func pause() {
+        cancelCrossfade()
         playAfterSeek = false
         player.pause()
         report()
     }
 
     public func seekTo(positionMs: Int64) {
+        cancelCrossfade()
         if readyObservation != nil { pendingSeekMs = positionMs } else { seek(positionMs) }
         report()
     }
@@ -197,7 +287,8 @@ public final class AVEngine: NSObject, AudioEngine {
         return t.isNumeric ? max(0, Int64(t.seconds * 1000)) : 0
     }
 
-    private func start(_ newIndex: Int32, positionMs: Int64, play: Bool) {
+    private func start(_ newIndex: Int32, positionMs: Int64, play: Bool, keepFade: Bool = false) {
+        if !keepFade { cancelCrossfade() }
         guard items.indices.contains(Int(newIndex)) else { return }
         let engineItem = items[Int(newIndex)]
         let url: URL? = engineItem.url.hasPrefix("/")

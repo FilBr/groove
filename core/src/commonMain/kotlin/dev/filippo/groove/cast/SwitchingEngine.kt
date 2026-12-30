@@ -71,4 +71,8 @@ internal class SwitchingEngine(private val local: AudioEngine) : AudioEngine {
         repeat = mode
         active.setRepeat(mode)
     }
+
+    override fun setCrossfadeMs(durationMs: Long) {
+        local.setCrossfadeMs(durationMs)
+    }
 }

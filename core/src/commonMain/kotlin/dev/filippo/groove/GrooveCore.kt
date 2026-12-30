@@ -1229,6 +1229,19 @@ class GrooveCore internal constructor(
         _replayGain.value = mode
     }
 
+    private val _crossfadeSeconds = MutableStateFlow(
+        (store.read("crossfadeSeconds")?.toIntOrNull() ?: 0).coerceIn(0, dev.filippo.groove.player.Crossfade.MAX_SECONDS),
+    )
+    /** Crossfade duration in seconds between consecutive tracks (0 = off / gapless). */
+    val crossfadeSeconds: StateFlow<Int> = _crossfadeSeconds.asStateFlow()
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, dev.filippo.groove.player.Crossfade.MAX_SECONDS)
+        store.write("crossfadeSeconds", clamped.takeIf { it > 0 }?.toString())
+        _crossfadeSeconds.value = clamped
+        engines.setCrossfadeMs(clamped * 1000L)
+    }
+
     private val _metered = MutableStateFlow<Boolean?>(null)
     /** Whether the current connection is metered; null where the platform doesn't report it. */
     val networkMetered: StateFlow<Boolean?> = _metered.asStateFlow()
@@ -1873,6 +1886,24 @@ class GrooveCore internal constructor(
         }
     }
 
+    private val _localVolume = MutableStateFlow<Int?>(null)
+    private var onLocalVolumeSet: ((Int) -> Unit)? = null
+
+    /** Connects this device's local playback volume (0–100) so other Groove devices can see and adjust it. */
+    fun bindLocalVolume(initial: Int?, onRemoteSet: (Int) -> Unit) {
+        _localVolume.value = initial?.coerceIn(0, 100)
+        onLocalVolumeSet = onRemoteSet
+    }
+
+    /** Reports this device's local playback volume (0–100) to Continuity peers. */
+    fun reportLocalVolume(percent: Int?) {
+        _localVolume.value = percent?.coerceIn(0, 100)
+    }
+
+    private val reportedVolume: StateFlow<Int?> = combine(cast.active, cast.volume, _localVolume) { casting, castVol, localVol ->
+        if (casting != null) castVol else localVol
+    }.stateIn(scope, SharingStarted.Eagerly, null)
+
     val nowPlaying: StateFlow<NowPlaying> = combine(player.state, remoteInfo) { local, remote ->
         if (remote != null) {
             val (name, session) = remote
@@ -1884,7 +1915,20 @@ class GrooveCore internal constructor(
         }
     }.stateIn(scope, SharingStarted.Eagerly, NowPlaying(emptyList(), -1, 0, 0, false, null, null))
 
+    /** Active remote Groove device's output volume (0–100), or null when local or unavailable. */
+    val remoteVolume: StateFlow<Int?> = nowPlaying
+        .map { it.remote?.state?.volume }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** Adjusts output volume (0–100) on the currently active remote Groove device. */
+    fun setRemoteVolume(percent: Int) {
+        val target = remoteTarget() ?: return
+        _continuity.value?.command(target, RemoteCommand("volume", percent.coerceIn(0, 100).toLong()))
+    }
+
     init {
+        engines.setCrossfadeMs(_crossfadeSeconds.value * 1000L)
         recheckDiscover()
         store.read("playerModes")?.split(",")?.let { (shuffle, repeat) -> player.adoptModes(shuffle == "1", repeat.toIntOrNull() ?: 0) }
         scope.launch {
@@ -2176,6 +2220,11 @@ class GrooveCore internal constructor(
                 else CompletableDeferred<Unit>().also { done -> cast.stopCasting(resume = false) { done.complete(Unit) } }.await()
             },
             isLocalOnlySong = ::isLocalOnlySong,
+            localVolume = reportedVolume,
+            onSetLocalVolume = { percent ->
+                if (cast.active.value != null) cast.setVolume(percent)
+                else onLocalVolumeSet?.invoke(percent)
+            },
         ).also { it.start() }
     }
 

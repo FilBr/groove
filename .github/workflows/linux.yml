@@ -29,7 +29,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            dpkg-dev fakeroot desktop-file-utils appstream libfuse2 python3-yaml
+            dpkg-dev fakeroot desktop-file-utils appstream libfuse2 python3-yaml flatpak flatpak-builder
 
       - name: Bundle audio-only libmpv.so.2 (built by libmpv.yml)
         env:
@@ -91,13 +91,25 @@ jobs:
           cp desktopApp/build/compose/binaries/main-release/deb/*.deb "out/Groove-${version}-amd64.deb"
           ls -lh out
 
+      - name: Build Flatpak bundle
+        env:
+          TAG: ${{ inputs.release || inputs.tag }}
+        run: |
+          version=${TAG#v}; [[ $version =~ ^[0-9.]+$ ]] || version=0.3.4
+          flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
+          mkdir -p out
+          flatpak-builder --user --force-clean --repo=flatpak-repo build-flatpak desktopApp/linux/dev.filippo.groove.yml
+          flatpak build-bundle flatpak-repo "out/Groove-${version}-x86_64.flatpak" dev.filippo.groove
+          ls -lh out
+
       - name: Attach to release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release || inputs.tag }}
         if: startsWith(inputs.release || inputs.tag, 'v')
         run: |
-          gh release upload "$TAG" out/*.deb out/*.AppImage --clobber
+          gh release upload "$TAG" out/*.deb out/*.AppImage out/*.flatpak --clobber
 
       - uses: actions/upload-artifact@v4
         with:

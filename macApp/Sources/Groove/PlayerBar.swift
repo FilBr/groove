@@ -381,7 +381,7 @@ struct VolumeControl: View {
         Button { withAnimation(.snappy(duration: 0.25)) { open.toggle() } } label: {
             Image(systemName: icon)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(open ? model.palette.accentColor : .secondary)
+                .foregroundStyle(open || (model.isRemote && model.remoteVolume != nil) || (model.castTarget != nil && model.castVolume != nil) ? model.palette.accentColor : .secondary)
                 .frame(width: 22, alignment: .leading)
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
@@ -397,8 +397,10 @@ struct VolumeControl: View {
             }
         }
         .onChange(of: dragging) { updateOpen() }
-        .disabled(model.isRemote || (model.castTarget != nil && model.castVolume == nil))
-        .help(model.isRemote ? "Volume is controlled on the playing device" : model.castTarget.map { "\($0.name) volume" } ?? "")
+        .disabled(!model.canControlOutputVolume)
+        .help(model.isRemote
+              ? (model.remoteVolume != nil ? "\(model.now.remoteDeviceName ?? "Remote") volume" : "Volume isn't controllable on the playing device")
+              : model.castTarget.map { "\($0.name) volume" } ?? "")
     }
 
     private func updateOpen() {

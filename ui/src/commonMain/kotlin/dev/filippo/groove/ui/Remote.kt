@@ -171,28 +171,31 @@ fun RequestRow(
     val app = LocalApp.current
     val now by app.core.nowPlaying.collectAsState()
     val current = song != null && now.current?.id == song.id
-    var menu by remember { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-            .combinedClickable(onLongClick = { if (share != null) menu = true }, onClick = { if (song != null) onPlay() })
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            leading(current)
-            if (current) Equalizer(now.playing, accent)
+    var menuAt by remember { mutableStateOf<androidx.compose.ui.unit.IntOffset?>(null) }
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                .onRightClickAt { pos -> if (share != null) menuAt = androidx.compose.ui.unit.IntOffset(pos.x.toInt(), pos.y.toInt()) }
+                .combinedClickable(onLongClick = { if (share != null) menuAt = androidx.compose.ui.unit.IntOffset.Zero }, onClick = { if (song != null) onPlay() })
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                leading(current)
+                if (current) Equalizer(now.playing, accent)
+            }
+            Column(Modifier.weight(1f).alpha(if (dim) 0.55f else 1f)) {
+                Text(title, style = body(15.sp, FontWeight.Medium, if (current) accent else Ink.primary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle.isNotEmpty()) Text(subtitle, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            control()
+            if (durationMs > 0) Text(formatTime(durationMs), style = body(12.sp, color = Ink.secondary))
         }
-        Column(Modifier.weight(1f).alpha(if (dim) 0.55f else 1f)) {
-            Text(title, style = body(15.sp, FontWeight.Medium, if (current) accent else Ink.primary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotEmpty()) Text(subtitle, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        control()
-        if (durationMs > 0) Text(formatTime(durationMs), style = body(12.sp, color = Ink.secondary))
-        if (share != null) Box {
-            DropdownMenu(menu, { menu = false }) {
-                if (song == null) OpenInYouTubeMusicItem(share) { menu = false }
-                ShareMenuItems(song?.let(::ShareItem) ?: share) { menu = false }
+        if (share != null) {
+            ContextMenuAnchor(menuAt, onDismiss = { menuAt = null }) {
+                if (song == null) OpenInYouTubeMusicItem(share) { menuAt = null }
+                ShareMenuItems(song?.let(::ShareItem) ?: share) { menuAt = null }
             }
         }
     }
@@ -200,35 +203,37 @@ fun RequestRow(
 
 // Tiles
 
-/** A release from SoulSync; long-press to request it or take it off the wishlist. */
+/** A release from SoulSync; right-click or long-press to request it or take it off the wishlist. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RemoteAlbumTile(album: RemoteAlbum, modifier: Modifier = Modifier, subtitle: String = album.artist) {
     val app = LocalApp.current
-    var menu by remember { mutableStateOf(false) }
+    var menuAt by remember { mutableStateOf<androidx.compose.ui.unit.IntOffset?>(null) }
     val status = label(app.status(album))
-    Column(modifier.combinedClickable(onLongClick = { menu = true }, onClick = { app.navigate(Screen.RemoteAlbum(album)) })) {
-        Box {
-            Cover(null, Modifier.fillMaxWidth().shadow(10.dp, RoundedCornerShape(10.dp)), corner = 10.dp, url = album.imageUrl)
-            status?.let { StatusBadge(it, Modifier.align(Alignment.BottomStart).padding(8.dp)) }
-            if (album.id in app.requesting) {
-                Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
-                    Spinner(size = 16.dp)
+    Box(modifier.onRightClickAt { pos -> menuAt = androidx.compose.ui.unit.IntOffset(pos.x.toInt(), pos.y.toInt()) }) {
+        Column(Modifier.fillMaxWidth().combinedClickable(onLongClick = { menuAt = androidx.compose.ui.unit.IntOffset.Zero }, onClick = { app.navigate(Screen.RemoteAlbum(album)) })) {
+            Box {
+                Cover(null, Modifier.fillMaxWidth().shadow(10.dp, RoundedCornerShape(10.dp)), corner = 10.dp, url = album.imageUrl)
+                status?.let { StatusBadge(it, Modifier.align(Alignment.BottomStart).padding(8.dp)) }
+                if (album.id in app.requesting) {
+                    Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+                        Spinner(size = 16.dp)
+                    }
                 }
             }
-            DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("Request ${album.typeLabel.lowercase()}") }, onClick = { menu = false; app.request(album) }, leadingIcon = { Icon(Icons.Default.Add, null) })
-                if (status != null) {
-                    DropdownMenuItem({ Text("Remove from ${app.discoverQueue}") }, onClick = { menu = false; app.unwish(album) }, leadingIcon = { Icon(Icons.Default.BookmarkRemove, null) })
-                }
-                val item = ShareItem(album.title, album.artist, album = true)
-                OpenInYouTubeMusicItem(item) { menu = false }
-                ShareMenuItems(item) { menu = false }
-            }
+            Spacer(Modifier.height(10.dp))
+            Text(album.title, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotEmpty()) Text(subtitle, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(Modifier.height(10.dp))
-        Text(album.title, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (subtitle.isNotEmpty()) Text(subtitle, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ContextMenuAnchor(menuAt, onDismiss = { menuAt = null }) {
+            DropdownMenuItem({ Text("Request ${album.typeLabel.lowercase()}", style = body(14.sp)) }, onClick = { menuAt = null; app.request(album) }, leadingIcon = { Icon(Icons.Default.Add, null) })
+            if (status != null) {
+                DropdownMenuItem({ Text("Remove from ${app.discoverQueue}", style = body(14.sp)) }, onClick = { menuAt = null; app.unwish(album) }, leadingIcon = { Icon(Icons.Default.BookmarkRemove, null) })
+            }
+            val item = ShareItem(album.title, album.artist, album = true)
+            OpenInYouTubeMusicItem(item) { menuAt = null }
+            ShareMenuItems(item) { menuAt = null }
+        }
     }
 }
 

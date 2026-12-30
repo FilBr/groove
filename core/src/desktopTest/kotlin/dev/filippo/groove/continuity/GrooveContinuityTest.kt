@@ -451,6 +451,60 @@ class GrooveContinuityTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun remoteVolumeReportingAndControlWorksAcrossDevices() = runBlocking(Dispatchers.Default) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val tracks = listOf(Song("s1", "Track One", duration = 180))
+        val navidrome = FakeNavidrome(tracks)
+        val (sa, sb) = listOf("A", "B").map { SettingsSync(SyncedStore(Memory()), it, { it }, scope, { true }, VOLUME_PORT) {} }
+        sa.startPairing()
+        delay(500)
+        sb.join(sa.state.value.code!!)
+
+        val volA = MutableStateFlow<Int?>(65)
+        val volB = MutableStateFlow<Int?>(null)
+        val creds = Credentials.fromPassword("http://127.0.0.1:9", "filippo", "pw")
+        val client = SubsonicClient(navidrome.http, creds)
+        fun makeDevice(id: String, sync: SettingsSync, vol: MutableStateFlow<Int?>): Device {
+            val engine = Engine()
+            val player = PlayerController(engine, { client }, scope)
+            val store = Memory()
+            val continuity = GrooveContinuity(
+                scope, player, QueueMemory(store, player, { client }, scope), { client }, store, sync,
+                { Identity.of("filippo", "http://127.0.0.1:9") }, id, id, "test", MutableStateFlow(true),
+                stopHere = { player.pause() },
+                localVolume = vol,
+                onSetLocalVolume = { vol.value = it },
+            )
+            return Device(id, player, engine, continuity)
+        }
+
+        val a = makeDevice("A", sa, volA)
+        val b = makeDevice("B", sb, volB)
+        a.continuity.start()
+        b.continuity.start()
+        try {
+            a.player.load(tracks, 0, play = true)
+            waitFor("B to see A playing with volume 65") {
+                b.continuity.activeDeviceId.value == "A" && b.continuity.remote.value?.state?.volume == 65
+            }
+
+            // Rapid remote drag from B coalesces cleanly and updates A's volume.
+            b.continuity.command("A", RemoteCommand("volume", 50))
+            b.continuity.command("A", RemoteCommand("volume", 35))
+            assertEquals(35, b.continuity.remote.value?.state?.volume)
+            waitFor("A volume to update to 35") { volA.value == 35 }
+
+            // Local volume change on A propagates back to B after hold window or when matching.
+            volA.value = 80
+            waitFor("B to observe A's local volume change to 80") {
+                b.continuity.remote.value?.state?.volume == 80
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
 }
 
 private const val TEST_PORT = 47924
@@ -460,5 +514,6 @@ private const val LOCAL_HANDOFF_PORT = 47927
 private const val RESTART_CLAIM_PORT = 47928
 private const val CLOCK_SKEW_PORT = 47929
 private const val NON_SUBSONIC_PORT = 47930
+private const val VOLUME_PORT = 47931
 
 private fun md5Hex(text: String) = MessageDigest.getInstance("MD5").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }

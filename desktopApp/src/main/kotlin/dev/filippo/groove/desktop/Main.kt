@@ -101,6 +101,9 @@ fun main(args: Array<String>) {
     app.setReplayGain = { engine.setReplayGain(it.mpvValue) }
     engine.setReplayGain(core.replayGain.value.mpvValue)
     app.restoreVolume()
+    core.bindLocalVolume((app.volume * 100f).toInt()) { percent ->
+        javax.swing.SwingUtilities.invokeLater { app.changeVolume(percent / 100f) }
+    }
     val mac = os == DesktopOs.MACOS
     app.searchShortcut = if (mac) "⌘F" else "Ctrl+F"
     app.preferAppImage = os == DesktopOs.LINUX && !System.getenv("APPIMAGE").isNullOrBlank()

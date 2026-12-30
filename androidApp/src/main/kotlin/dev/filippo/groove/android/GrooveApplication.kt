@@ -66,6 +66,7 @@ class GrooveApplication : Application() {
         app.onInstallUpdate = { path -> installUpdateApk(path) }
         if (BuildConfig.IN_APP_UPDATES_ENABLED) core.updater.checkOnLaunch(app.version)
         watchNetwork(core)
+        watchSystemVolume(core)
         keepAwakeWhileCasting(core)
         watchHomeWidget(core)
         // Wi-Fi drops broadcasts without it, so other Groove devices at home couldn't find this one.
@@ -122,6 +123,34 @@ class GrooveApplication : Application() {
 
     /** "\"Home\"" → Home; Android redacts the name as "<unknown ssid>" without Location access. */
     private fun cleanSsid(raw: String): String? = raw.removeSurrounding("\"").takeIf { it.isNotBlank() && it != WifiManager.UNKNOWN_SSID.removeSurrounding("\"") && it != "<unknown ssid>" }
+
+    /** Reports Android media volume to Continuity peers and applies remote volume changes to STREAM_MUSIC. */
+    private fun watchSystemVolume(core: GrooveCore) {
+        val am = getSystemService(android.media.AudioManager::class.java) ?: return
+        fun readPercent(): Int {
+            val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+            return kotlin.math.round((cur * 100f) / max).toInt().coerceIn(0, 100)
+        }
+        core.bindLocalVolume(readPercent()) { percent ->
+            val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val target = kotlin.math.round((percent.coerceIn(0, 100) / 100f) * max).toInt().coerceIn(0, max)
+            runCatching { am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0) }
+            core.reportLocalVolume(readPercent())
+        }
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+                val stream = intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", android.media.AudioManager.STREAM_MUSIC)
+                if (stream == android.media.AudioManager.STREAM_MUSIC) core.reportLocalVolume(readPercent())
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            receiver,
+            android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"),
+            androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+        )
+    }
 
     /** ExoPlayer is idle while a speaker plays, so the CPU and Wi-Fi are held here for the polling. */
     @Suppress("DEPRECATION")
