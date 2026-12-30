@@ -154,7 +154,6 @@ internal fun PlayingSongsGroup() {
     val core = app.core
     val prefs = app.prefs
     val wide = LocalWide.current
-    var autoplay by remember(core.autoplay) { mutableStateOf(core.autoplay) }
     val scrobbling by core.scrobbling.collectAsState()
     val crossfadeSeconds by core.crossfadeSeconds.collectAsState()
     val metered by core.networkMetered.collectAsState()
@@ -168,9 +167,8 @@ internal fun PlayingSongsGroup() {
             { it.label },
         ) { prefs.tapPlaysOnlySong = it }
         RowDivider()
-        ToggleRow("Autoplay similar songs", "Uses AudioMuse-AI when the queue ends.", autoplay) {
-            autoplay = it
-            core.autoplay = it
+        ToggleRow("Autoplay similar songs", "Uses AudioMuse-AI when the queue ends.", app.autoplay) {
+            app.setAutoplayEnabled(it)
         }
         RowDivider()
         ToggleRow("Scrobble plays", "Reports what you listen to back to Navidrome.", scrobbling) {
@@ -284,7 +282,7 @@ internal fun PlaybackReset() {
     val replayGain by core.replayGain.collectAsState()
     val prefList = if (wide) listOf(prefs.tapPlaysOnlySongPref) else listOf(prefs.tapPlaysOnlySongPref, prefs.swipeLeftPref, prefs.swipeRightPref)
     val changed = prefList.any { !it.isDefault } ||
-        core.autoplay ||
+        app.autoplay ||
         !scrobbling ||
         crossfadeSeconds != 0 ||
         (metered != null && !wide && mobileQuality != StreamQuality.ORIGINAL) ||
@@ -293,7 +291,7 @@ internal fun PlaybackReset() {
         core.variantDisplay != VariantDisplay.SHOW
     HeaderResetButton(changed) {
         prefList.forEach { it.reset() }
-        core.autoplay = false
+        app.setAutoplayEnabled(false)
         core.setScrobbling(true)
         core.setCrossfadeSeconds(0)
         if (metered != null && !wide) core.setMobileQuality(StreamQuality.ORIGINAL)

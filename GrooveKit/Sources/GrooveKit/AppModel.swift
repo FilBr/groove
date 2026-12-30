@@ -573,6 +573,39 @@ public final class AppModel {
     public func playAlbum(_ id: String, shuffle: Bool = false) {
         Task { if let album = try? await core.loadAlbum(id: id) { play(album.song, shuffle: shuffle) } }
     }
+    public func playAlbumNext(_ id: String) {
+        Task { if let album = try? await core.loadAlbum(id: id), !album.song.isEmpty { playNext(album.song) } }
+    }
+    public func addAlbumToQueue(_ id: String) {
+        Task { if let album = try? await core.loadAlbum(id: id), !album.song.isEmpty { addToQueue(album.song) } }
+    }
+    public func playPlaylist(_ id: String, shuffle: Bool = false) {
+        Task { if let p = try? await core.loadPlaylist(id: id), !p.entry.isEmpty { play(p.entry, shuffle: shuffle) } }
+    }
+    public func playArtist(_ id: String, shuffle: Bool = false) {
+        Task {
+            var detail = core.cachedUnifiedArtist(idOrKey: id)
+            if detail == nil { detail = try? await client?.artist(id: id) }
+            guard let detail else { return }
+            var songs: [Song] = []
+            for album in detail.album {
+                if let loaded = try? await core.loadAlbum(id: album.id) { songs += loaded.song }
+            }
+            if !songs.isEmpty { play(songs, shuffle: shuffle) }
+        }
+    }
+    public func playArtistRadio(_ id: String, name: String? = nil) {
+        Task {
+            guard let client else { return }
+            let remoteId = CanonicalId.companion.parse(raw: id)?.remoteId ?? id
+            if let songs = try? await client.artistRadio(artistId: remoteId, count: 50), !songs.isEmpty {
+                play(songs)
+                if let name, !name.isEmpty { showToast("Starting \(name) radio") }
+            } else {
+                showToast("Couldn't start artist radio")
+            }
+        }
+    }
     public func toggle() { core.toggle() }
     public func next() { core.next() }
     public func previous() { core.previous() }

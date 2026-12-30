@@ -356,6 +356,14 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     var volume by mutableStateOf(1f)
         private set
 
+    var autoplay by mutableStateOf(core.autoplay)
+        private set
+
+    fun setAutoplayEnabled(on: Boolean) {
+        core.autoplay = on
+        autoplay = on
+    }
+
     fun changeVolume(value: Float) {
         volume = value.coerceIn(0f, 1f)
         setVolume?.invoke(volume)
@@ -562,6 +570,22 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
                 val detail = core.cachedUnifiedArtist(id) ?: core.client.value?.artist(id) ?: return@runCatching emptyList()
                 detail.album.flatMap { core.loadAlbum(it.id)?.song.orEmpty() }
             }.onSuccess { if (it.isNotEmpty()) core.playSongs(it) }
+        }
+    }
+
+    fun playArtistRadio(id: String, name: String? = null) {
+        core.scope.launch {
+            val songs = runCatching {
+                val client = core.client.value ?: return@runCatching emptyList()
+                val remoteId = dev.filippo.groove.provider.CanonicalId.parse(id)?.remoteId ?: id
+                client.artistRadio(remoteId, count = 50)
+            }.getOrDefault(emptyList())
+            if (songs.isNotEmpty()) {
+                core.playSongs(songs)
+                if (!name.isNullOrBlank()) showMessage("Starting $name radio")
+            } else {
+                showMessage("Couldn't start artist radio")
+            }
         }
     }
 

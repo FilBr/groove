@@ -49,7 +49,9 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
@@ -59,10 +61,13 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PhoneIphone
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
@@ -327,7 +332,63 @@ private fun PlayerHeader(song: Song, p: Palette) {
                 style = body(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        DeviceButton()
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            DeviceButton()
+            NowPlayingMoreButton(song, p.accent) { app.playerOpen = false }
+        }
+    }
+}
+
+/** Overflow menu on Now Playing (mobile & desktop): rating, radio, playlist, album/artist links, and Share. */
+@Composable
+internal fun NowPlayingMoreButton(song: Song, accent: Color, wide: Boolean = false, onNavigateAway: () -> Unit) {
+    val app = LocalApp.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        if (wide) {
+            GlassCircleButton(Icons.Default.MoreVert, "More options", 34.dp) { open = true }
+        } else {
+            CircleIconButton(Icons.Default.MoreVert, "More options") { open = true }
+        }
+        androidx.compose.material3.DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = Color(0xFF1C1C21),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Ink.stroke),
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Text(song.title, style = body(14.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                RatingStars(app.rating(song.id, song.userRating), accent, Modifier.padding(top = 4.dp)) {
+                    app.setRating(song.id, song.userRating, it)
+                }
+            }
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("Start radio", style = body(14.sp)) },
+                leadingIcon = { Icon(Icons.Default.Radio, null, Modifier.size(18.dp), tint = Ink.secondary) },
+                onClick = { open = false; app.core.startSongRadio(song); app.showMessage("Starting radio from ${song.title}") },
+            )
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("Add to playlist", style = body(14.sp)) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, Modifier.size(18.dp), tint = Ink.secondary) },
+                onClick = { open = false; app.playlistTarget = listOf(song) },
+            )
+            song.albumId?.let { id ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text("Go to album", style = body(14.sp)) },
+                    leadingIcon = { Icon(Icons.Default.Album, null, Modifier.size(18.dp), tint = Ink.secondary) },
+                    onClick = { open = false; onNavigateAway(); app.navigate(Screen.Album(id)) },
+                )
+            }
+            if (song.artistId != null || song.artists.isNotEmpty()) {
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(if (song.artists.distinctBy { it.id }.size > 1) "Go to artists" else "Go to artist", style = body(14.sp)) },
+                    leadingIcon = { Icon(Icons.Default.Person, null, Modifier.size(18.dp), tint = Ink.secondary) },
+                    onClick = { open = false; onNavigateAway(); app.openArtist(song) },
+                )
+            }
+            ShareMenuItems(ShareItem(song)) { open = false }
+        }
     }
 }
 
@@ -555,10 +616,15 @@ internal fun SeekBar(now: NowPlaying, modifier: Modifier = Modifier, waveform: F
                 }
             }
         }
+        var showRemaining by remember { mutableStateOf(true) }
         Row(Modifier.fillMaxWidth()) {
-            Text(formatTime((fraction * duration).toLong()), style = body(11.sp, FontWeight.Medium, Ink.secondary))
+            Text(formatTime((fraction * duration).toLong()), style = body(11.sp, FontWeight.Medium, Ink.secondary).copy(fontFeatureSettings = "tnum"))
             Spacer(Modifier.weight(1f))
-            Text("-" + formatTime(duration - (fraction * duration).toLong()), style = body(11.sp, FontWeight.Medium, Ink.secondary))
+            Text(
+                if (showRemaining) "-" + formatTime(duration - (fraction * duration).toLong()) else formatTime(duration),
+                Modifier.tap { showRemaining = !showRemaining },
+                style = body(11.sp, FontWeight.Medium, Ink.secondary).copy(fontFeatureSettings = "tnum"),
+            )
         }
     }
 }
@@ -775,6 +841,9 @@ fun QueuePane(modifier: Modifier = Modifier) {
                     TrackRow(
                         song, qi, RowStyle.Artwork, p.accent, { app.core.skipTo(qi) },
                         onRemove = if (!removable) null else ({ app.core.removeFromQueue(qi) }),
+                        removeLabel = "Remove from queue",
+                        onMoveTop = if (qi > now.index + 1) ({ app.core.moveInQueue(qi, now.index + 1) }) else null,
+                        onMoveBottom = if (qi >= now.index && qi < now.queue.lastIndex) ({ app.core.moveInQueue(qi, now.queue.lastIndex) }) else null,
                         swipeRight = null,
                         swipeLeft = if (!removable) null else SwipeAction("Remove from queue", Icons.Default.RemoveCircleOutline, Color(0xFFB3261E)) { app.core.removeFromQueue(qi) },
                         trailing = if (!reorderable && !(wide && removable)) null else ({
@@ -925,7 +994,14 @@ fun DeviceList(onDismiss: () -> Unit) {
                 remoteVolume?.let { vol -> RemoteVolumeSlider(vol) { app.core.setRemoteVolume(it) } }
             }
         }
-        Kicker("Speakers", Modifier.padding(top = 18.dp, bottom = 6.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Kicker("Speakers", Modifier.weight(1f))
+            Text(
+                "Refresh",
+                Modifier.clip(CircleShape).tap { app.core.cast.refresh() }.padding(horizontal = 8.dp, vertical = 2.dp),
+                style = body(11.sp, FontWeight.SemiBold, Palette.Fallback.accent),
+            )
+        }
         if (speakers.isEmpty()) {
             Text(if (searching) "Looking for speakers…" else if (app.core.cast.homeAssistant.configured) "No speakers found." else "No speakers found on this network. Set up Home Assistant in Settings → Speakers for Music Assistant speakers.", Modifier.padding(vertical = 8.dp), style = body(14.sp, color = Ink.secondary))
         }

@@ -9,6 +9,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CircleShape
@@ -171,10 +174,20 @@ fun SongDownloadBadge(state: Float, accent: Color) {
 
 /** Pill shown while offline: what still plays, and a way back online or to the downloads. */
 @Composable
-fun OfflineBanner(modifier: Modifier = Modifier) {
+fun OfflineBanner(modifier: Modifier = Modifier, compact: Boolean = false) {
     val app = LocalApp.current
     if (!app.offline) return
     val only by app.core.offlineOnly.collectAsState()
+    if (compact) {
+        Box(
+            modifier.size(34.dp).clip(CircleShape).background(Color(0xFF1B1A21)).border(1.dp, Ink.stroke, CircleShape)
+                .clickable { if (only) app.core.setOfflineOnly(false) else app.openDownloads() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Default.CloudOff, if (only) "Offline mode" else "Server unreachable", Modifier.size(16.dp), tint = Ink.secondary)
+        }
+        return
+    }
     Row(
         modifier.clip(RoundedCornerShape(50)).background(Color(0xFF1B1A21)).border(1.dp, Ink.stroke, RoundedCornerShape(50))
             .clickable { if (only) app.core.setOfflineOnly(false) else app.openDownloads() }
@@ -220,14 +233,60 @@ fun ChoiceDialog(title: String, message: String, onDismiss: () -> Unit, vararg c
 @Composable
 fun DownloadTile(c: DownloadedCollection, modifier: Modifier = Modifier) {
     val app = LocalApp.current
+    val wide = LocalWide.current
     val progress by remember(c.id) { derivedStateOf { app.downloads.progress[c.id] } }
-    Column(modifier.tap { app.navigate(if (c.isAlbum) Screen.Album(c.id) else Screen.Playlist(c.id)) }) {
-        Cover(c.coverArt, Modifier.fillMaxWidth(), corner = 10.dp, serverId = app.core.serverIdOf(c.id))
-        Spacer(Modifier.height(10.dp))
-        Text(c.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            progress?.let { if (it.paused) "Paused · ${it.done} of ${it.total}" else "Downloading ${it.done} of ${it.total}" } ?: (if (c.isAlbum) c.artist.orEmpty() else "Playlist"),
-            style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+    val hover = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    var menuAt by remember { mutableStateOf<androidx.compose.ui.unit.IntOffset?>(null) }
+    val play = { if (c.isAlbum) app.playAlbum(c.id) else app.playPlaylist(c.id) }
+    Box(
+        modifier
+            .then(if (wide) Modifier.hoverable(hover) else Modifier)
+            .onRightClickAt { pos -> menuAt = androidx.compose.ui.unit.IntOffset(pos.x.toInt(), pos.y.toInt()) },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().combinedClickable(
+                onLongClick = { menuAt = androidx.compose.ui.unit.IntOffset.Zero },
+                onClick = { app.navigate(if (c.isAlbum) Screen.Album(c.id) else Screen.Playlist(c.id)) },
+            ),
+        ) {
+            Box {
+                Cover(c.coverArt, Modifier.fillMaxWidth(), corner = 10.dp, serverId = app.core.serverIdOf(c.id))
+                if (wide && hovered) {
+                    Box(
+                        Modifier.align(Alignment.BottomEnd).padding(8.dp).size(34.dp)
+                            .clip(CircleShape).background(Color.White).tap(onClick = play),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Default.PlayArrow, "Play ${c.name}", Modifier.size(18.dp), tint = Color.Black)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(c.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                progress?.let { if (it.paused) "Paused · ${it.done} of ${it.total}" else "Downloading ${it.done} of ${it.total}" } ?: (if (c.isAlbum) c.artist.orEmpty() else "Playlist"),
+                style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        ContextMenuAnchor(menuAt, onDismiss = { menuAt = null }) {
+            androidx.compose.material3.DropdownMenuItem(
+                { Text("Play", style = body(14.sp)) },
+                onClick = { menuAt = null; play() },
+                leadingIcon = { Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp), tint = Ink.secondary) },
+            )
+            progress?.let { p ->
+                androidx.compose.material3.DropdownMenuItem(
+                    { Text(if (p.paused) "Resume download" else "Pause download", style = body(14.sp)) },
+                    onClick = { menuAt = null; if (p.paused) app.core.downloads.resume(c.id) else app.core.downloads.pause(c.id) },
+                    leadingIcon = { Icon(if (p.paused) Icons.Default.PlayArrow else Icons.Default.Pause, null, Modifier.size(18.dp), tint = Ink.secondary) },
+                )
+            }
+            androidx.compose.material3.DropdownMenuItem(
+                { Text("Remove download", style = body(14.sp)) },
+                onClick = { menuAt = null; app.core.downloads.remove(c.id) },
+                leadingIcon = { Icon(Icons.Default.Delete, null, Modifier.size(18.dp), tint = Ink.secondary) },
+            )
+        }
     }
 }

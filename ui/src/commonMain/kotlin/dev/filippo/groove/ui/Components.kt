@@ -326,13 +326,22 @@ internal fun ContextMenuAnchor(
     }
 }
 
-/** Wraps an album card/row so right-clicking opens an album context menu at the pointer position. */
+/** Wraps an album card/row so right-click (desktop) or long-press (touch) opens an album context menu at the cursor. */
 @Composable
-internal fun AlbumContextBox(album: Album, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun AlbumContextBox(
+    album: Album,
+    modifier: Modifier = Modifier,
+    content: @Composable (openMenu: () -> Unit) -> Unit,
+) {
     val app = LocalApp.current
     var menuAt by remember { mutableStateOf<IntOffset?>(null) }
-    Box(modifier.onRightClickAt { pos -> menuAt = IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }) {
-        content()
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    Box(
+        modifier
+            .onSizeChanged { boxSize = it }
+            .onRightClickAt { pos -> menuAt = IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) },
+    ) {
+        content { menuAt = IntOffset(boxSize.width / 2, boxSize.height / 2) }
         ContextMenuAnchor(menuAt, onDismiss = { menuAt = null }) {
             val dismiss = { menuAt = null }
             MenuItem("Play", Icons.Default.PlayArrow) { app.playAlbum(album.id); dismiss() }
@@ -347,14 +356,44 @@ internal fun AlbumContextBox(album: Album, modifier: Modifier = Modifier, conten
 }
 
 @Composable
+private fun HoverPlayCircle(onPlay: () -> Unit, modifier: Modifier = Modifier, size: Dp = 34.dp) {
+    Box(
+        modifier
+            .size(size)
+            .shadow(8.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))
+            .clip(CircleShape)
+            .background(Color.White)
+            .tap(onClick = onPlay),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Default.PlayArrow, "Play", Modifier.size(size * 0.56f), tint = Color.Black)
+    }
+}
+
+@Composable
 fun AlbumTile(album: Album, modifier: Modifier = Modifier, subtitle: String? = album.artist) {
     val app = LocalApp.current
+    val wide = LocalWide.current
     val history = LocalSearchHistory.current
     val expressive = LocalExpressive.current
     val corner = if (expressive) 16.dp else 10.dp
-    AlbumContextBox(album, modifier) {
-        Column(Modifier.fillMaxWidth().tap { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }) {
-            Cover(album.coverArt, Modifier.fillMaxWidth().shadow(if (expressive) 6.dp else 10.dp, RoundedCornerShape(corner), clip = expressive), corner = corner, serverId = app.core.serverIdOf(album.id))
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    AlbumContextBox(album, modifier.then(if (wide) Modifier.hoverable(hover) else Modifier)) { openMenu ->
+        Column(
+            Modifier.fillMaxWidth().combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onLongClick = openMenu,
+                onClick = { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) },
+            ),
+        ) {
+            Box {
+                Cover(album.coverArt, Modifier.fillMaxWidth().shadow(if (expressive) 6.dp else 10.dp, RoundedCornerShape(corner), clip = expressive), corner = corner, serverId = app.core.serverIdOf(album.id))
+                if (wide && hovered) {
+                    HoverPlayCircle({ app.playAlbum(album.id) }, Modifier.align(Alignment.BottomEnd).padding(8.dp))
+                }
+            }
             Spacer(Modifier.height(10.dp))
             Text(album.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrEmpty()) {
@@ -369,8 +408,21 @@ fun ArtistTile(artist: Artist, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val history = LocalSearchHistory.current
     var menuAt by remember { mutableStateOf<IntOffset?>(null) }
-    Box(modifier.onRightClickAt { pos -> menuAt = IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }) {
-        Column(Modifier.fillMaxWidth().tap { history?.addArtist(artist); app.navigate(Screen.Artist(artist.id)) }, horizontalAlignment = Alignment.CenterHorizontally) {
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    Box(
+        modifier
+            .onSizeChanged { boxSize = it }
+            .onRightClickAt { pos -> menuAt = IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onLongClick = { menuAt = IntOffset(boxSize.width / 2, boxSize.height / 2) },
+                onClick = { history?.addArtist(artist); app.navigate(Screen.Artist(artist.id)) },
+            ),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Cover(artist.coverArt, Modifier.fillMaxWidth(), corner = 999.dp, serverId = app.core.serverIdOf(artist.id))
             Spacer(Modifier.height(10.dp))
             Text(artist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -386,11 +438,32 @@ fun ArtistTile(artist: Artist, modifier: Modifier = Modifier) {
 @Composable
 fun PlaylistTile(playlist: Playlist, modifier: Modifier = Modifier) {
     val app = LocalApp.current
+    val wide = LocalWide.current
     val history = LocalSearchHistory.current
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
     var menuAt by remember { mutableStateOf<IntOffset?>(null) }
-    Box(modifier.onRightClickAt { pos -> menuAt = IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }) {
-        Column(Modifier.fillMaxWidth().tap { history?.addPlaylist(playlist); app.navigate(Screen.Playlist(playlist.id)) }) {
-            Cover(playlist.coverArt, Modifier.fillMaxWidth(), corner = 10.dp, serverId = app.core.serverIdOf(playlist.id))
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    Box(
+        modifier
+            .onSizeChanged { boxSize = it }
+            .then(if (wide) Modifier.hoverable(hover) else Modifier)
+            .onRightClickAt { pos -> menuAt = IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onLongClick = { menuAt = IntOffset(boxSize.width / 2, boxSize.height / 2) },
+                onClick = { history?.addPlaylist(playlist); app.navigate(Screen.Playlist(playlist.id)) },
+            ),
+        ) {
+            Box {
+                Cover(playlist.coverArt, Modifier.fillMaxWidth(), corner = 10.dp, serverId = app.core.serverIdOf(playlist.id))
+                if (wide && hovered) {
+                    HoverPlayCircle({ app.playPlaylist(playlist.id) }, Modifier.align(Alignment.BottomEnd).padding(8.dp))
+                }
+            }
             Spacer(Modifier.height(10.dp))
             Text(playlist.name, style = display(15.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(plural(playlist.songCount, "song"), style = body(12.sp, color = Ink.secondary))
@@ -406,15 +479,21 @@ fun PlaylistTile(playlist: Playlist, modifier: Modifier = Modifier) {
 @Composable
 fun AlbumQuickCell(album: Album, modifier: Modifier = Modifier) {
     val app = LocalApp.current
+    val wide = LocalWide.current
     val history = LocalSearchHistory.current
-    AlbumContextBox(album, modifier) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    AlbumContextBox(album, modifier.then(if (wide) Modifier.hoverable(hover) else Modifier)) { openMenu ->
         Row(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
-                .background(Color.White.copy(alpha = 0.07f))
+                .background(Color.White.copy(alpha = if (wide && hovered) 0.13f else 0.07f))
                 .border(1.dp, Ink.stroke, RoundedCornerShape(10.dp))
-                .clickable { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }
+                .combinedClickable(
+                    onLongClick = openMenu,
+                    onClick = { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) },
+                )
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -426,6 +505,7 @@ fun AlbumQuickCell(album: Album, modifier: Modifier = Modifier) {
                     Text(album.artist!!, Modifier.padding(top = 1.dp), style = body(11.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            if (wide && hovered) HoverPlayCircle({ app.playAlbum(album.id) }, size = 28.dp)
         }
     }
 }
@@ -434,13 +514,22 @@ fun AlbumQuickCell(album: Album, modifier: Modifier = Modifier) {
 @Composable
 fun AlbumShelfCard(album: Album, modifier: Modifier = Modifier) {
     val app = LocalApp.current
+    val wide = LocalWide.current
     val history = LocalSearchHistory.current
-    AlbumContextBox(album, modifier) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    AlbumContextBox(album, modifier.then(if (wide) Modifier.hoverable(hover) else Modifier)) { openMenu ->
         Row(
             Modifier
                 .fillMaxWidth()
                 .glassCard(radius = 14.dp)
-                .tap { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }
+                .background(Color.White.copy(alpha = if (wide && hovered) 0.06f else 0f), RoundedCornerShape(14.dp))
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onLongClick = openMenu,
+                    onClick = { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) },
+                )
                 .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -452,6 +541,7 @@ fun AlbumShelfCard(album: Album, modifier: Modifier = Modifier) {
                     Text(album.artist!!, Modifier.padding(top = 2.dp), style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            if (wide && hovered) HoverPlayCircle({ app.playAlbum(album.id) }, size = 28.dp)
         }
     }
 }
@@ -460,14 +550,21 @@ fun AlbumShelfCard(album: Album, modifier: Modifier = Modifier) {
 @Composable
 fun AlbumListRow(album: Album, modifier: Modifier = Modifier) {
     val app = LocalApp.current
+    val wide = LocalWide.current
     val history = LocalSearchHistory.current
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
     val meta = listOfNotNull(album.artist, album.year?.toString()).joinToString(" · ")
-    AlbumContextBox(album, modifier) {
+    AlbumContextBox(album, modifier.then(if (wide) Modifier.hoverable(hover) else Modifier)) { openMenu ->
         Row(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .clickable { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) }
+                .background(Color.White.copy(alpha = if (wide && hovered) 0.08f else 0f))
+                .combinedClickable(
+                    onLongClick = openMenu,
+                    onClick = { history?.addAlbum(album); app.navigate(Screen.Album(album.id)) },
+                )
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -482,6 +579,7 @@ fun AlbumListRow(album: Album, modifier: Modifier = Modifier) {
             if (album.songCount > 0) {
                 Text(plural(album.songCount, "song"), style = body(12.sp, color = Ink.tertiary))
             }
+            if (wide && hovered) HoverPlayCircle({ app.playAlbum(album.id) }, size = 28.dp)
         }
     }
 }
@@ -836,6 +934,9 @@ private fun AudioFormatBadge(song: Song, accent: Color) {
 @Composable
 internal fun TrackRow(
     song: Song, index: Int, style: RowStyle, accent: Color, onClick: () -> Unit, showArtist: Boolean = true, onRemove: (() -> Unit)? = null,
+    removeLabel: String = "Remove from playlist",
+    onMoveTop: (() -> Unit)? = null,
+    onMoveBottom: (() -> Unit)? = null,
     swipeLeft: SwipeAction? = trackSwipe(LocalApp.current.prefs.swipeLeft, song, accent),
     swipeRight: SwipeAction? = trackSwipe(LocalApp.current.prefs.swipeRight, song, accent),
     columns: TrackColumns = TrackColumns.None,
@@ -963,7 +1064,7 @@ internal fun TrackRow(
         }
         trailing?.invoke()
     }
-    TrackMenu(song, accent, menuAt, onPlay = onClick, onRemove = onRemove) { menuAt = null }
+    TrackMenu(song, accent, menuAt, onPlay = onClick, onRemove = onRemove, removeLabel = removeLabel, onMoveTop = onMoveTop, onMoveBottom = onMoveBottom) { menuAt = null }
     }
     }
 }
@@ -998,7 +1099,17 @@ private fun SongLinks(song: Song, showArtist: Boolean, showAlbum: Boolean) {
 
 /** Context menu of a track: rating, favourite and where it comes from, anchored at [at]. */
 @Composable
-private fun TrackMenu(song: Song, accent: Color, at: IntOffset?, onPlay: () -> Unit, onRemove: (() -> Unit)?, onDismiss: () -> Unit) {
+private fun TrackMenu(
+    song: Song,
+    accent: Color,
+    at: IntOffset?,
+    onPlay: () -> Unit,
+    onRemove: (() -> Unit)?,
+    removeLabel: String = "Remove from playlist",
+    onMoveTop: (() -> Unit)? = null,
+    onMoveBottom: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
     val app = LocalApp.current
     ContextMenuAnchor(at, onDismiss) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -1016,7 +1127,9 @@ private fun TrackMenu(song: Song, accent: Color, at: IntOffset?, onPlay: () -> U
             app.core.addToQueue(listOf(song)); app.showMessage("Added ${song.title} to the queue"); onDismiss()
         }
         MenuItem("Add to playlist", Icons.AutoMirrored.Filled.PlaylistAdd) { app.playlistTarget = listOf(song); onDismiss() }
-        onRemove?.let { remove -> MenuItem("Remove from playlist", Icons.Default.RemoveCircleOutline) { remove(); onDismiss() } }
+        onMoveTop?.let { move -> MenuItem("Move to top", Icons.AutoMirrored.Filled.PlaylistPlay) { move(); onDismiss() } }
+        onMoveBottom?.let { move -> MenuItem("Move to bottom", Icons.AutoMirrored.Filled.QueueMusic) { move(); onDismiss() } }
+        onRemove?.let { remove -> MenuItem(removeLabel, Icons.Default.RemoveCircleOutline) { remove(); onDismiss() } }
         MenuItem("Select", Icons.Default.Checklist) { app.toggleSelected(song); onDismiss() }
         val starred = app.isStarred(song)
         MenuItem(if (starred) "Remove from favourites" else "Add to favourites", if (starred) Icons.Default.Favorite else Icons.Default.FavoriteBorder) {

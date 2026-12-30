@@ -125,6 +125,11 @@ struct AlbumTile: View {
         .onTapGesture { searchHistory?.addAlbum(album: album); router.open(.album(album.id)) }
         .contextMenu {
             Button("Play") { model.playAlbum(album.id) }
+            Button("Play Next") { model.playAlbumNext(album.id) }
+            Button("Add to Queue") { model.addAlbumToQueue(album.id) }
+            if let artistId = album.artistId {
+                Button("Go to Artist") { router.open(.artist(artistId)) }
+            }
             ShareMenu(item: ShareItem(title: album.name, artist: album.artist ?? "", album: true))
         }
         .animation(.easeOut(duration: 0.18), value: hover)
@@ -178,6 +183,11 @@ struct ArtistTile: View {
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .onTapGesture { searchHistory?.addArtist(artist: artist); router.open(.artist(artist.id)) }
+        .contextMenu {
+            Button("Play") { model.playArtist(artist.id) }
+            Button("Shuffle") { model.playArtist(artist.id, shuffle: true) }
+            Button("Go to Artist") { searchHistory?.addArtist(artist: artist); router.open(.artist(artist.id)) }
+        }
         .animation(.easeOut(duration: 0.18), value: hover)
         if hovered == nil { tile.onHover { ownHover = $0 } } else { tile }
     }
@@ -251,8 +261,13 @@ struct HomeView: View {
             }
             .padding(.vertical, 32)
         }
-        .task(id: model.libraryVersion) {
+        .task(id: "\(model.libraryVersion)|\(model.useUnifiedLibrary)|\(model.libraryRevision)|\(model.sourceFilterKey)") {
             guard !model.offline else { return }
+            if model.useUnifiedLibrary {
+                let fresh = model.core.libraryAlbums(sortType: "newest", filter: model.sourceFilter, limit: 1, offset: 0).first
+                if fresh != featured { withAnimation(.easeOut(duration: 0.25)) { featured = fresh } }
+                return
+            }
             if featured == nil { featured = client.cachedAlbumList(type: "newest", size: 1, offset: 0)?.first }
             if let fresh = try? await client.albumList(type: "newest", size: 1, offset: 0).first, fresh != featured {
                 withAnimation(.easeOut(duration: 0.25)) { featured = fresh }
@@ -625,10 +640,15 @@ private struct AlbumShelf: View {
             .scrollTargetBehavior(.viewAligned)
             .scrollDisabled(albums == nil)
         }
-        .task(id: "\(type)|\(model.libraryVersion)") { await load() }
+        .task(id: "\(type)|\(model.libraryVersion)|\(model.useUnifiedLibrary)|\(model.libraryRevision)|\(model.sourceFilterKey)") { await load() }
     }
 
     private func load() async {
+        if model.useUnifiedLibrary {
+            let fresh = model.core.libraryAlbums(sortType: type, filter: model.sourceFilter, limit: 24, offset: 0)
+            if fresh != albums { withAnimation(.easeOut(duration: 0.25)) { albums = fresh } }
+            return
+        }
         let cached = albums ?? client.cachedAlbumList(type: type, size: 24, offset: 0)
         if albums == nil, let cached { albums = cached }
         let fresh = try? await client.albumList(type: type, size: 24, offset: 0)
@@ -844,6 +864,11 @@ struct AlbumQuickCell: View {
         .onTapGesture { searchHistory?.addAlbum(album: album); router.open(.album(album.id)) }
         .contextMenu {
             Button("Play") { model.playAlbum(album.id) }
+            Button("Play Next") { model.playAlbumNext(album.id) }
+            Button("Add to Queue") { model.addAlbumToQueue(album.id) }
+            if let artistId = album.artistId {
+                Button("Go to Artist") { router.open(.artist(artistId)) }
+            }
             ShareMenu(item: ShareItem(title: album.name, artist: album.artist ?? "", album: true))
         }
         .animation(.easeOut(duration: 0.15), value: hover)
@@ -887,6 +912,11 @@ struct AlbumShelfCard: View {
         .onTapGesture { searchHistory?.addAlbum(album: album); router.open(.album(album.id)) }
         .contextMenu {
             Button("Play") { model.playAlbum(album.id) }
+            Button("Play Next") { model.playAlbumNext(album.id) }
+            Button("Add to Queue") { model.addAlbumToQueue(album.id) }
+            if let artistId = album.artistId {
+                Button("Go to Artist") { router.open(.artist(artistId)) }
+            }
             ShareMenu(item: ShareItem(title: album.name, artist: album.artist ?? "", album: true))
         }
         .animation(.easeOut(duration: 0.15), value: hover)
@@ -938,6 +968,11 @@ struct AlbumListRow: View {
         .onTapGesture { searchHistory?.addAlbum(album: album); router.open(.album(album.id)) }
         .contextMenu {
             Button("Play") { model.playAlbum(album.id) }
+            Button("Play Next") { model.playAlbumNext(album.id) }
+            Button("Add to Queue") { model.addAlbumToQueue(album.id) }
+            if let artistId = album.artistId {
+                Button("Go to Artist") { router.open(.artist(artistId)) }
+            }
             ShareMenu(item: ShareItem(title: album.name, artist: album.artist ?? "", album: true))
         }
     }

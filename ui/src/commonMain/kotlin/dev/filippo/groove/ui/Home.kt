@@ -3,6 +3,7 @@ package dev.filippo.groove.ui
 import dev.filippo.groove.downloads.DownloadedCollection
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,10 +85,17 @@ fun HomeScreen() {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(34.dp)) {
         item {
             PageHeader(todayLabel(), greeting(), Modifier.padding(horizontal = Metrics.page).padding(top = 24.dp)) {
-                if (!app.offline) CircleIconButton(Icons.Default.Refresh, "Refresh library", size = 36.dp, modifier = Modifier.align(Alignment.Bottom).padding(bottom = 4.dp)) { app.refresh() }
-                CircleIconButton(Icons.Default.Shuffle, if (app.offline) "Shuffle downloads" else "Shuffle all", size = 44.dp) {
+                val wide = LocalWide.current
+                val shuffleAction = {
                     if (app.offline) app.core.playSongs(app.core.downloads.allSongs(), shuffle = true)
                     else scope.launch { runCatching { app.core.playSongs(client.randomSongs(100)) } }
+                    Unit
+                }
+                if (!app.offline) CircleIconButton(Icons.Default.Refresh, "Refresh library", size = 36.dp, modifier = Modifier.align(Alignment.Bottom).padding(bottom = 4.dp)) { app.refresh() }
+                if (wide) {
+                    OutlineButton(if (app.offline) "Shuffle downloads" else "Shuffle all", Icons.Default.Shuffle, onClick = shuffleAction)
+                } else {
+                    CircleIconButton(Icons.Default.Shuffle, if (app.offline) "Shuffle downloads" else "Shuffle all", size = 44.dp, onClick = shuffleAction)
                 }
             }
         }
@@ -235,6 +243,7 @@ private fun UpdateBanner(state: UpdateState, modifier: Modifier = Modifier) {
 @Composable
 private fun ContinueCard(song: Song, label: String, action: String, modifier: Modifier = Modifier, onAction: () -> Unit) {
     val app = LocalApp.current
+    val wide = LocalWide.current
     val sid = app.core.serverIdOf(song.id)
     val p = rememberCoverPalette(song.coverArt, sid) ?: Palette.Fallback
     Row(
@@ -242,7 +251,7 @@ private fun ContinueCard(song: Song, label: String, action: String, modifier: Mo
             .fillMaxWidth()
             .glassCard(radius = 22.dp)
             .background(Brush.horizontalGradient(listOf(p.accent.copy(alpha = 0.22f), Color.Transparent)))
-            .tap { app.playerOpen = true }
+            .tap { if (wide) app.lyricsOpen = true else app.playerOpen = true }
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -284,13 +293,18 @@ private fun FeaturedAlbum(album: Album) {
         album.year?.toString(),
         if (style == FeaturedStyle.Poster && album.songCount > 0) plural(album.songCount, "song") else null,
     ).joinToString(" · ")
-    AlbumContextBox(album, Modifier.fillMaxWidth()) {
+    AlbumContextBox(album, Modifier.fillMaxWidth()) { openMenu ->
         Row(
             Modifier
                 .fillMaxWidth()
                 .glassCard(radius = radius)
                 .background(Brush.horizontalGradient(listOf(p.accent.copy(alpha = if (style == FeaturedStyle.Poster) 0.34f else 0.25f), Color.Transparent)))
-                .tap { app.navigate(Screen.Album(album.id)) }
+                .combinedClickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onLongClick = openMenu,
+                    onClick = { app.navigate(Screen.Album(album.id)) },
+                )
                 .padding(pad),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (style == FeaturedStyle.Compact) 12.dp else 16.dp),
@@ -306,6 +320,13 @@ private fun FeaturedAlbum(album: Album) {
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FeaturedStyleButton()
+                CircleIconButton(Icons.Default.Shuffle, "Shuffle", size = if (style == FeaturedStyle.Compact) 36.dp else 40.dp) {
+                    app.core.scope.launch {
+                        runCatching { app.core.loadAlbum(album.id)?.song.orEmpty() }.onSuccess {
+                            if (it.isNotEmpty()) app.core.playSongs(it, shuffle = true)
+                        }
+                    }
+                }
                 PlayCircle(Icons.Default.PlayArrow, "Play", size = if (style == FeaturedStyle.Compact) 40.dp else 44.dp, glow = p.accent) { app.playAlbum(album.id) }
             }
         }

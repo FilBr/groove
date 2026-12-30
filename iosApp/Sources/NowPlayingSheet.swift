@@ -1037,9 +1037,19 @@ struct SyncedLyricsView: View {
                     LazyVStack(alignment: centered ? .center : .leading, spacing: compact ? 16 : 20) {
                         ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { idx, line in
                             let active = lyrics.synced && idx == model.lyricLine
+                            let past = lyrics.synced && model.lyricLine >= 0 && idx < model.lyricLine
+                            let ink: Color = if !lyrics.synced {
+                                Color.white.opacity(0.88)
+                            } else if active {
+                                Color.white
+                            } else if past {
+                                Color.white.opacity(0.35)
+                            } else {
+                                Color.white.opacity(0.65)
+                            }
                             Text(line.value.isEmpty ? "♪" : line.value)
                                 .font(.display(active ? activeSize : inactiveSize, weight: active ? .bold : .semibold))
-                                .foregroundStyle(active ? Color.white : Color.white.opacity(0.58))
+                                .foregroundStyle(ink)
                                 .multilineTextAlignment(centered ? .center : .leading)
                                 .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
                                 .id(idx)
@@ -1052,6 +1062,11 @@ struct SyncedLyricsView: View {
                     .padding(.vertical, 48)
                 }
                 .scrollIndicators(.never)
+                .onAppear {
+                    if lyrics.synced && model.lyricLine >= 0 {
+                        proxy.scrollTo(model.lyricLine, anchor: .center)
+                    }
+                }
                 .onChange(of: model.lyricLine) { _, newLine in
                     guard newLine >= 0 else { return }
                     withAnimation(.easeInOut(duration: 0.35)) {
@@ -1188,7 +1203,8 @@ struct QueueListView: View {
                                         .foregroundStyle(.white)
                                     Spacer()
                                     if hasUpcoming {
-                                        Text("Drag · Swipe to remove")
+                                        let remaining = max(0, queue.count - base)
+                                        Text("\(remaining) song" + (remaining == 1 ? "" : "s") + " · Drag or swipe")
                                             .font(.caption2)
                                             .foregroundStyle(.white.opacity(0.45))
                                     }
@@ -1237,6 +1253,14 @@ struct QueueListView: View {
                                             .lineLimit(1)
                                     }
                                     Spacer(minLength: 4)
+                                    if model.isStarred(song) {
+                                        Image(systemName: "heart.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(model.palette.accentColor)
+                                    }
+                                    Text(formatTime(Int64(song.duration) * 1000))
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
                                 }
                                 .padding(.vertical, 3)
                                 .contentShape(Rectangle())
@@ -1519,21 +1543,38 @@ struct DevicesSpeakersSheet: View {
         VStack(alignment: .leading, spacing: 20) {
             sheetSection(title: "This Device & Groove Connect") {
                 deviceRow(
-                    title: UIDevice.current.name,
+                    title: "This device",
+                    subtitle: model.playingHere && model.now.playing ? "Playing · \(UIDevice.current.name)" : UIDevice.current.name,
                     icon: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone",
-                    selected: model.playingHere
+                    selected: model.playingHere,
+                    playing: model.playingHere && model.now.playing
                 ) {
                     if model.castTarget != nil { model.stopCasting() }
                     model.playHere()
                 }
 
-                ForEach(model.devices.filter { $0.id != model.deviceId }, id: \.id) { device in
+                let others = model.devices.filter { $0.id != model.deviceId }
+                if others.isEmpty {
+                    Divider().overlay(.white.opacity(0.08)).padding(.leading, 42)
+                    Text(model.hubConnected ? "Open Groove on another device signed in to this server and it shows up here." : "Can't reach other devices right now.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
+
+                ForEach(others, id: \.id) { device in
                     Divider().overlay(.white.opacity(0.08)).padding(.leading, 42)
                     let selected = device.id == model.activeDeviceId && model.castTarget == nil
+                    let platformLabel = Self.platformName(device.platform)
+                    let speakerNote = selected ? model.now.remote?.state.speaker.map { "on \($0)" } : nil
+                    let subtitle = selected ? ("Playing · " + (speakerNote ?? platformLabel)) : platformLabel
                     deviceRow(
                         title: device.name,
+                        subtitle: subtitle,
                         icon: Self.deviceIcon(device.platform),
-                        selected: selected
+                        selected: selected,
+                        playing: selected && model.now.playing
                     ) {
                         model.playOn(device)
                     }
@@ -1570,7 +1611,7 @@ struct DevicesSpeakersSheet: View {
                 )
             ) {
                 if model.castTargets.isEmpty {
-                    Text(model.castSearching ? "Searching for speakers…" : "No network speakers found.")
+                    Text(model.castSearching ? "Looking for speakers…" : model.core.cast.homeAssistant.configured ? "No network speakers found." : "No speakers found on this network. Set up Home Assistant in Settings → Speakers for Music Assistant speakers.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 14)
@@ -1579,7 +1620,13 @@ struct DevicesSpeakersSheet: View {
                     ForEach(Array(model.castTargets.enumerated()), id: \.element.id) { idx, target in
                         if idx > 0 { Divider().overlay(.white.opacity(0.08)).padding(.leading, 42) }
                         let active = target.id == model.castTarget?.id
-                        deviceRow(title: target.name, icon: "hifispeaker.fill", selected: active) {
+                        deviceRow(
+                            title: target.name,
+                            subtitle: active ? "Playing" : (target.detail.isEmpty ? "Speaker" : target.detail),
+                            icon: "hifispeaker.fill",
+                            selected: active,
+                            playing: active && model.now.playing
+                        ) {
                             if active { model.stopCasting() } else { model.castTo(target) }
                         }
                     }
@@ -1588,9 +1635,15 @@ struct DevicesSpeakersSheet: View {
                 if model.castTarget != nil {
                     Divider().overlay(.white.opacity(0.08))
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Speaker Volume")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        HStack {
+                            Text("Speaker Volume")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(Int((model.outputVolume * 100).rounded()))%")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
                         Slider(value: Binding(
                             get: { model.outputVolume },
                             set: { model.outputVolume = $0 }
@@ -1672,28 +1725,52 @@ struct DevicesSpeakersSheet: View {
         }
     }
 
-    private func deviceRow(title: String, icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func deviceRow(title: String, subtitle: String? = nil, icon: String, selected: Bool, playing: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
                     .font(.body)
                     .foregroundStyle(selected ? model.palette.accentColor : .white.opacity(0.85))
                     .frame(width: 22)
-                Text(title)
-                    .font(.subheadline.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? model.palette.accentColor : .white)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? model.palette.accentColor : .white)
+                        .lineLimit(1)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
                 Spacer()
-                if selected {
+                if playing {
+                    EqualizerIcon(playing: true, color: model.palette.accent)
+                        .frame(width: 16, height: 14)
+                } else if selected {
                     Image(systemName: "checkmark")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(model.palette.accentColor)
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.vertical, 11)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private static func platformName(_ platform: String) -> String {
+        switch platform {
+        case "android": "Android"
+        case "ios": "iPhone"
+        case "ipados": "iPad"
+        case "macos": "Mac"
+        case "windows": "Windows"
+        case "linux": "Linux"
+        default: "Computer"
+        }
     }
 
     private static func deviceIcon(_ platform: String) -> String {

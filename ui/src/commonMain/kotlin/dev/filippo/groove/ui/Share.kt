@@ -53,6 +53,7 @@ fun OpenInYouTubeMusicItem(item: ShareItem, onDismiss: () -> Unit) {
 fun ShareMenuItems(item: ShareItem, onDismiss: () -> Unit) {
     val app = LocalApp.current
     val share = rememberLinkSharer()
+    val uri = LocalUriHandler.current
     var open by remember(item) { mutableStateOf(false) }
     fun send(link: String, note: String? = null) {
         val shared = share(item.title, link)
@@ -65,10 +66,10 @@ fun ShareMenuItems(item: ShareItem, onDismiss: () -> Unit) {
     )
     if (!open) return
     @Composable
-    fun Sub(text: String, onClick: () -> Unit) = DropdownMenuItem(
+    fun Sub(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Default.Link, onClick: () -> Unit) = DropdownMenuItem(
         { Text(text, style = body(14.sp, color = Ink.secondary)) },
         onClick = { onDismiss(); onClick() },
-        leadingIcon = { Icon(Icons.Default.Link, null, Modifier.size(16.dp), tint = Ink.tertiary) },
+        leadingIcon = { Icon(icon, null, Modifier.size(16.dp), tint = Ink.tertiary) },
         modifier = Modifier.padding(start = 16.dp),
     )
     Sub("song.link") {
@@ -84,6 +85,15 @@ fun ShareMenuItems(item: ShareItem, onDismiss: () -> Unit) {
     Sub("YouTube Music") {
         app.core.scope.launch {
             send(runCatching { app.core.youTubeMusicLink(item.title, item.artist, item.album) }.getOrElse { app.core.searchLinks(item.title, item.artist).youtubeMusic })
+        }
+    }
+    Sub("Open in Spotify", Icons.AutoMirrored.Filled.OpenInNew) {
+        app.core.scope.launch { runCatching { uri.openUri(spotify(app, item)) } }
+    }
+    Sub("Open in YouTube Music", Icons.AutoMirrored.Filled.OpenInNew) {
+        app.core.scope.launch {
+            val link = runCatching { app.core.youTubeMusicLink(item.title, item.artist, item.album) }.getOrElse { app.core.searchLinks(item.title, item.artist).youtubeMusic }
+            runCatching { uri.openUri(link) }
         }
     }
 }

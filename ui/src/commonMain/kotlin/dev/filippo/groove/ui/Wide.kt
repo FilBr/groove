@@ -201,11 +201,11 @@ internal fun WideLayout(app: AppState) {
                     }
                     if (queueSpace && !app.lyricsOpen) Spacer(Modifier.width(QueueWidth + 8.dp))
                 }
-                if (song != null && !app.lyricsOpen) WidePlayerBar(app, now, song, Modifier.padding(8.dp))
+                if (!app.lyricsOpen) WidePlayerBar(app, now, song, Modifier.padding(8.dp))
             }
             AnimatedVisibility(
-                app.queueOpen && !app.lyricsOpen && song != null,
-                Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp, bottom = if (song != null) 90.dp else 8.dp),
+                app.queueOpen && !app.lyricsOpen,
+                Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp, bottom = 90.dp),
                 enter = slideInHorizontally(tween(300)) { it } + fadeIn(tween(300)),
                 exit = slideOutHorizontally(tween(250)) { it } + fadeOut(tween(250)),
             ) {
@@ -323,7 +323,11 @@ private fun Sidebar(app: AppState, compact: Boolean, modifier: Modifier) {
                 }
             }
         }
-        if (app.offline && !compact) OfflineBanner(Modifier.padding(horizontal = 10.dp).padding(bottom = 6.dp))
+        if (app.offline) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 6.dp), contentAlignment = if (compact) Alignment.Center else Alignment.CenterStart) {
+                OfflineBanner(compact = compact)
+            }
+        }
         Box(Modifier.padding(horizontal = 10.dp).padding(bottom = 10.dp)) {
             SidebarRow("Settings", Icons.Outlined.Settings, null, app.tab == Tab.Settings, compact) { app.openRoot(Tab.Settings) }
         }
@@ -543,7 +547,7 @@ internal fun GlassCircleButton(icon: ImageVector, description: String, size: and
 // Player bar
 
 @Composable
-private fun WidePlayerBar(app: AppState, now: NowPlaying, song: Song, modifier: Modifier) {
+private fun WidePlayerBar(app: AppState, now: NowPlaying, song: Song?, modifier: Modifier) {
     val p = rememberNowPalette() ?: Palette.Fallback
     val accent by animateColorAsState(p.accent, tween(600))
     val shape = RoundedCornerShape(22.dp)
@@ -560,27 +564,31 @@ private fun WidePlayerBar(app: AppState, now: NowPlaying, song: Song, modifier: 
         val centre = (inner / 3).coerceIn(320.dp, 560.dp)
         val side = (inner - centre) / 2
         val toggles = if (app.prefs.lyricsPreview) 4 else 5
-        val preview = app.prefs.lyricsPreview && side - (28.dp + 14.dp) * toggles >= 160.dp
+        val preview = song != null && app.prefs.lyricsPreview && side - (28.dp + 14.dp) * toggles >= 160.dp
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            BarNowPlaying(app, song, accent, Modifier.weight(1f))
+            if (song != null) {
+                BarNowPlaying(app, song, accent, Modifier.weight(1f))
+            } else {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    Kicker("Nothing playing", color = Color.White.copy(alpha = 0.35f), size = 9.sp)
+                }
+            }
             Column(Modifier.width(centre), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 BarTransport(app, now, accent)
                 BarProgress(app, now, accent)
             }
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.End)) {
-                if (preview) LyricPreview(app, song, now, accent, Modifier.weight(1f, fill = false).widthIn(min = 160.dp, max = 440.dp))
-                if (!app.prefs.lyricsPreview) BarToggle(Icons.Outlined.FormatQuote, if (app.lyricsOpen) "Close lyrics" else "Open lyrics", app.lyricsOpen, accent) {
+                if (preview && song != null) LyricPreview(app, song, now, accent, Modifier.weight(1f, fill = false).widthIn(min = 160.dp, max = 440.dp))
+                if (!app.prefs.lyricsPreview) BarToggle(Icons.Outlined.FormatQuote, if (app.lyricsOpen) "Close lyrics" else "Open lyrics", app.lyricsOpen, accent, enabled = song != null) {
                     app.lyricsOpen = !app.lyricsOpen
                 }
-                var autoplay by remember { mutableStateOf(app.core.autoplay) }
-                BarToggle(Icons.Default.AllInclusive, "Autoplay similar songs when the queue ends", autoplay, accent) {
-                    autoplay = !autoplay
-                    app.core.autoplay = autoplay
+                BarToggle(Icons.Default.AllInclusive, "Autoplay similar songs when the queue ends", app.autoplay, accent) {
+                    app.setAutoplayEnabled(!app.autoplay)
                 }
                 BarToggle(Icons.AutoMirrored.Outlined.FormatListBulleted, "Up next", app.queueOpen, accent) { app.queueOpen = !app.queueOpen }
                 BarDevices(app, accent)
                 BarVolume(app, accent)
-                BarToggle(Icons.Default.OpenInFull, "Now playing", app.lyricsOpen, accent) { app.lyricsOpen = !app.lyricsOpen }
+                BarToggle(Icons.Default.OpenInFull, "Now playing", app.lyricsOpen, accent, enabled = song != null) { app.lyricsOpen = !app.lyricsOpen }
             }
         }
     }
@@ -911,7 +919,7 @@ private fun WideLyrics(app: AppState, modifier: Modifier) {
                         )
                     }
                 }
-                Spacer(Modifier.size(34.dp))
+                NowPlayingMoreButton(song, accent, wide = true) { app.lyricsOpen = false }
             }
 
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp, bottom = 12.dp)) {
@@ -974,10 +982,8 @@ private fun WideLyrics(app: AppState, modifier: Modifier) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            var autoplay by remember { mutableStateOf(app.core.autoplay) }
-                            BarToggle(Icons.Default.AllInclusive, "Autoplay similar songs", autoplay, accent) {
-                                autoplay = !autoplay
-                                app.core.autoplay = autoplay
+                            BarToggle(Icons.Default.AllInclusive, "Autoplay similar songs", app.autoplay, accent) {
+                                app.setAutoplayEnabled(!app.autoplay)
                             }
                             Spacer(Modifier.weight(1f))
                             BarDevices(app, accent)

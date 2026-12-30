@@ -47,18 +47,28 @@ fun LibraryScreen() {
 
 /** Grid with the page header and section chips spanning the full width. */
 @Composable
-private fun LibraryGrid(layout: LibraryLayout, content: LazyGridScope.() -> Unit) {
+private fun LibraryGrid(layout: LibraryLayout, countLabel: String? = null, content: LazyGridScope.() -> Unit) {
     val app = LocalApp.current
+    val wide = LocalWide.current
     var sortOpen by remember { mutableStateOf(false) }
     var layoutOpen by remember { mutableStateOf(false) }
+    val kicker = when {
+        app.showDownloaded -> "Library · Downloaded"
+        wide && countLabel != null -> "Library · $countLabel"
+        wide -> "Library"
+        else -> "Your collection"
+    }
+    val heading = if (wide) app.librarySection.label else "Library"
     TileGrid(
         layout = layout,
         header = {
             androidx.compose.foundation.layout.Column {
-                PageHeader("Your collection", "Library", Modifier.padding(top = 24.dp))
+                PageHeader(kicker, heading, Modifier.padding(top = 24.dp))
                 Row(Modifier.fillMaxWidth().padding(top = 20.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LibrarySection.entries.forEach { s ->
-                        FilterChip(s.label, app.librarySection == s) { app.librarySection = s }
+                    if (!wide) {
+                        LibrarySection.entries.forEach { s ->
+                            FilterChip(s.label, app.librarySection == s) { app.librarySection = s }
+                        }
                     }
                     // Offline it stays on: nothing else can play.
                     FilterChip("Downloaded", app.showDownloaded) { if (!app.offline) app.downloadedOnly = !app.downloadedOnly }
@@ -169,11 +179,28 @@ private fun LazyGridScope.noDownloads(what: String) = item(span = { GridItemSpan
 /** All albums of a home shelf (Recently Added, Most Played, ...) as a paged grid. */
 @Composable
 fun ShelfScreen(type: String, title: String) {
-    val layout = LocalApp.current.prefs.libraryLayout(LibrarySection.Albums)
+    val app = LocalApp.current
+    val layout = app.prefs.libraryLayout(LibrarySection.Albums)
+    var layoutOpen by remember { mutableStateOf(false) }
     val albums = rememberPagedAlbums(type, pageSize = if (type == "random") 60 else 120, maxPages = if (type == "random") 1 else Int.MAX_VALUE)
-    TileGrid(header = { PageHeader("Home", title, Modifier.padding(top = 24.dp)) }, layout = layout) {
+    TileGrid(
+        header = {
+            PageHeader("Home", title, Modifier.padding(top = 24.dp)) {
+                FilterChip("View: ${layout.label}", false) { layoutOpen = true }
+            }
+        },
+        layout = layout,
+    ) {
         pagedAlbumItems(albums, listRows = layout == LibraryLayout.List)
     }
+    if (layoutOpen) ChoiceDialog(
+        "Album layout", "", { layoutOpen = false },
+        *LibraryLayout.entries.map { l ->
+            Choice(l.label, if (l == layout) Icons.Default.Check else null, primary = l == layout) {
+                app.prefs.setLibraryLayout(LibrarySection.Albums, l)
+            }
+        }.toTypedArray(),
+    )
 }
 
 class PagedAlbums(val albums: List<Album>, val loadMore: () -> Unit)

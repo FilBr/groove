@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,16 +26,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -122,13 +128,16 @@ fun TrackRequestControl(track: RemoteTrack, owned: Boolean, wanted: Boolean = fa
             owned -> Icon(Icons.Default.CheckCircle, "In library", Modifier.size(18.dp), tint = Ink.secondary)
             track.id in app.requesting || (status?.wishlistId?.let { it in app.requesting } == true) -> Spinner(size = 16.dp)
             shown != null -> {
-                StatusBadge(shown, Modifier.combinedClickable(onLongClick = { if (status?.wishlistId != null) menu = true }, onClick = {}))
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(
-                        { Text("Remove from ${app.discoverQueue}") },
-                        onClick = { menu = false; status?.let { app.unwish(it, track.title) } },
-                        leadingIcon = { Icon(Icons.Default.BookmarkRemove, null) },
-                    )
+                var badgeMenuAt by remember { mutableStateOf<androidx.compose.ui.unit.IntOffset?>(null) }
+                Box(Modifier.onRightClickAt { pos -> if (status?.wishlistId != null) badgeMenuAt = androidx.compose.ui.unit.IntOffset(pos.x.toInt(), pos.y.toInt()) }) {
+                    StatusBadge(shown, Modifier.combinedClickable(onLongClick = { if (status?.wishlistId != null) badgeMenuAt = androidx.compose.ui.unit.IntOffset.Zero }, onClick = {}))
+                    ContextMenuAnchor(badgeMenuAt, onDismiss = { badgeMenuAt = null }) {
+                        DropdownMenuItem(
+                            { Text("Remove from ${app.discoverQueue}", style = body(14.sp)) },
+                            onClick = { badgeMenuAt = null; status?.let { app.unwish(it, track.title) } },
+                            leadingIcon = { Icon(Icons.Default.BookmarkRemove, null) },
+                        )
+                    }
                 }
             }
             else -> Row(
@@ -169,33 +178,56 @@ fun RequestRow(
     control: @Composable () -> Unit,
 ) {
     val app = LocalApp.current
+    val wide = LocalWide.current
     val now by app.core.nowPlaying.collectAsState()
     val current = song != null && now.current?.id == song.id
+    val hover = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
     var menuAt by remember { mutableStateOf<androidx.compose.ui.unit.IntOffset?>(null) }
+    val hasMenu = share != null || song != null
     Box(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                .onRightClickAt { pos -> if (share != null) menuAt = androidx.compose.ui.unit.IntOffset(pos.x.toInt(), pos.y.toInt()) }
-                .combinedClickable(onLongClick = { if (share != null) menuAt = androidx.compose.ui.unit.IntOffset.Zero }, onClick = { if (song != null) onPlay() })
+                .background(if (wide && hovered) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+                .then(if (wide) Modifier.hoverable(hover) else Modifier)
+                .onRightClickAt { pos -> if (hasMenu) menuAt = androidx.compose.ui.unit.IntOffset(pos.x.toInt(), pos.y.toInt()) }
+                .combinedClickable(onLongClick = { if (hasMenu) menuAt = androidx.compose.ui.unit.IntOffset.Zero }, onClick = { if (song != null) onPlay() })
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 leading(current)
-                if (current) Equalizer(now.playing, accent)
+                if (wide && hovered && song != null) {
+                    Icon(Icons.Default.PlayArrow, "Play $title", Modifier.size(20.dp), tint = Color.White)
+                } else if (current) {
+                    Equalizer(now.playing, accent)
+                }
             }
             Column(Modifier.weight(1f).alpha(if (dim) 0.55f else 1f)) {
                 Text(title, style = body(15.sp, FontWeight.Medium, if (current) accent else Ink.primary), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (subtitle.isNotEmpty()) Text(subtitle, style = body(12.sp, color = Ink.secondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             control()
-            if (durationMs > 0) Text(formatTime(durationMs), style = body(12.sp, color = Ink.secondary))
+            if (durationMs > 0) Text(formatTime(durationMs), style = body(12.sp, color = Ink.secondary).copy(fontFeatureSettings = "tnum"))
         }
-        if (share != null) {
+        if (hasMenu) {
             ContextMenuAnchor(menuAt, onDismiss = { menuAt = null }) {
-                if (song == null) OpenInYouTubeMusicItem(share) { menuAt = null }
-                ShareMenuItems(song?.let(::ShareItem) ?: share) { menuAt = null }
+                if (song != null) {
+                    DropdownMenuItem({ Text("Play", style = body(14.sp)) }, onClick = { menuAt = null; onPlay() }, leadingIcon = { Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp), tint = Ink.secondary) })
+                    DropdownMenuItem({ Text("Play next", style = body(14.sp)) }, onClick = { menuAt = null; app.core.playNext(listOf(song)); app.showMessage("Playing ${song.title} next") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null, Modifier.size(18.dp), tint = Ink.secondary) })
+                    DropdownMenuItem({ Text("Add to queue", style = body(14.sp)) }, onClick = { menuAt = null; app.core.addToQueue(listOf(song)); app.showMessage("Added ${song.title} to the queue") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.size(18.dp), tint = Ink.secondary) })
+                    DropdownMenuItem({ Text("Add to playlist", style = body(14.sp)) }, onClick = { menuAt = null; app.playlistTarget = listOf(song) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, Modifier.size(18.dp), tint = Ink.secondary) })
+                    song.albumId?.let { id ->
+                        DropdownMenuItem({ Text("Go to album", style = body(14.sp)) }, onClick = { menuAt = null; app.navigate(Screen.Album(id)) }, leadingIcon = { Icon(Icons.Default.Album, null, Modifier.size(18.dp), tint = Ink.secondary) })
+                    }
+                    if (song.artistId != null || song.artists.isNotEmpty()) {
+                        DropdownMenuItem({ Text("Go to artist", style = body(14.sp)) }, onClick = { menuAt = null; app.openArtist(song) }, leadingIcon = { Icon(Icons.Default.Person, null, Modifier.size(18.dp), tint = Ink.secondary) })
+                    }
+                } else if (share != null) {
+                    OpenInYouTubeMusicItem(share) { menuAt = null }
+                }
+                (song?.let(::ShareItem) ?: share)?.let { item -> ShareMenuItems(item) { menuAt = null } }
             }
         }
     }
@@ -208,9 +240,16 @@ fun RequestRow(
 @Composable
 fun RemoteAlbumTile(album: RemoteAlbum, modifier: Modifier = Modifier, subtitle: String = album.artist) {
     val app = LocalApp.current
+    val wide = LocalWide.current
+    val hover = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
     var menuAt by remember { mutableStateOf<androidx.compose.ui.unit.IntOffset?>(null) }
     val status = label(app.status(album))
-    Box(modifier.onRightClickAt { pos -> menuAt = androidx.compose.ui.unit.IntOffset(pos.x.toInt(), pos.y.toInt()) }) {
+    Box(
+        modifier
+            .then(if (wide) Modifier.hoverable(hover) else Modifier)
+            .onRightClickAt { pos -> menuAt = androidx.compose.ui.unit.IntOffset(pos.x.toInt(), pos.y.toInt()) },
+    ) {
         Column(Modifier.fillMaxWidth().combinedClickable(onLongClick = { menuAt = androidx.compose.ui.unit.IntOffset.Zero }, onClick = { app.navigate(Screen.RemoteAlbum(album)) })) {
             Box {
                 Cover(null, Modifier.fillMaxWidth().shadow(10.dp, RoundedCornerShape(10.dp)), corner = 10.dp, url = album.imageUrl)
@@ -218,6 +257,14 @@ fun RemoteAlbumTile(album: RemoteAlbum, modifier: Modifier = Modifier, subtitle:
                 if (album.id in app.requesting) {
                     Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                         Spinner(size = 16.dp)
+                    }
+                } else if (wide && hovered && status == null) {
+                    Box(
+                        Modifier.align(Alignment.BottomEnd).padding(8.dp).size(34.dp)
+                            .clip(CircleShape).background(Color.White).tap { app.request(album) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Default.Add, "Request ${album.title}", Modifier.size(18.dp), tint = Color.Black)
                     }
                 }
             }

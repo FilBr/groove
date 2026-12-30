@@ -9,6 +9,8 @@ struct IOSLibraryView: View {
     let client: SubsonicClient
     @State private var section: LibrarySectionKind
     @State private var albums: [Album] = []
+    @State private var hasMoreAlbums = false
+    @State private var loadingMoreAlbums = false
     @State private var artists: [Artist] = []
     @State private var playlists: [Playlist] = []
     @State private var loading = false
@@ -151,6 +153,9 @@ struct IOSLibraryView: View {
                         AlbumListCard(album: album)
                     }
                     .buttonStyle(.plain)
+                    .onAppear {
+                        if album.id == albums.last?.id { Task { await loadMoreAlbums() } }
+                    }
                 }
             }
         } else {
@@ -160,6 +165,9 @@ struct IOSLibraryView: View {
                         AlbumTileCard(album: album)
                     }
                     .buttonStyle(.plain)
+                    .onAppear {
+                        if album.id == albums.last?.id { Task { await loadMoreAlbums() } }
+                    }
                 }
             }
         }
@@ -184,11 +192,16 @@ struct IOSLibraryView: View {
             LazyVGrid(columns: gridColumns, spacing: 18) {
                 ForEach(artists, id: \.id) { artist in
                     NavigationLink(value: IOSRoute.artist(artist.id)) {
-                        VStack(spacing: 8) {
+                        VStack(spacing: 6) {
                             CoverView(coverArt: artist.coverArt, size: 300, corner: 100, serverId: model.serverId(of: artist.id))
                             Text(artist.name)
                                 .font(.subheadline.weight(.semibold))
                                 .lineLimit(1)
+                            if artist.albumCount > 0 {
+                                Text("\(artist.albumCount) album" + (artist.albumCount == 1 ? "" : "s"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .buttonStyle(.plain)
@@ -199,16 +212,38 @@ struct IOSLibraryView: View {
 
     @ViewBuilder
     private var playlistsContent: some View {
+        let layout = Appearance.shared.libraryLayout(for: .playlists)
         if playlists.isEmpty && !loading {
             ContentUnavailableView("No Playlists", systemImage: "music.note.list", description: Text(model.showDownloaded ? "Download playlists to see them offline." : "No playlists found."))
                 .padding(.top, 40)
-        } else {
+        } else if layout == .list {
             LazyVStack(spacing: 6) {
                 ForEach(playlists, id: \.id) { playlist in
                     NavigationLink(value: IOSRoute.playlist(playlist.id)) {
                         PlaylistRowCard(playlist: playlist)
                     }
                     .buttonStyle(.plain)
+                }
+            }
+        } else {
+            LazyVGrid(columns: gridColumns, spacing: 18) {
+                ForEach(playlists, id: \.id) { playlist in
+                    NavigationLink(value: IOSRoute.playlist(playlist.id)) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            CoverView(coverArt: playlist.coverArt, size: 360, corner: 10, serverId: model.serverId(of: playlist.id))
+                            Text(playlist.name)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                            Text("\(playlist.songCount) song" + (playlist.songCount == 1 ? "" : "s"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Play", systemImage: "play.fill") { model.playPlaylist(playlist.id) }
+                        Button("Shuffle", systemImage: "shuffle") { model.playPlaylist(playlist.id, shuffle: true) }
+                    }
                 }
             }
         }
@@ -239,7 +274,9 @@ struct IOSLibraryView: View {
 
         switch section {
         case .albums:
-            albums = (try? await client.albumList(type: currentSort.rawValue, size: 200, offset: 0)) ?? []
+            let page = (try? await client.albumList(type: currentSort.rawValue, size: 120, offset: 0)) ?? []
+            albums = page
+            hasMoreAlbums = page.count == 120
         case .artists:
             artists = (try? await client.artists()) ?? []
         case .playlists:
@@ -247,6 +284,17 @@ struct IOSLibraryView: View {
             playlists = remote
             model.playlists = remote
         }
+    }
+
+    private func loadMoreAlbums() async {
+        guard hasMoreAlbums, !loadingMoreAlbums, !model.showDownloaded, !model.useUnifiedLibrary else { return }
+        loadingMoreAlbums = true
+        defer { loadingMoreAlbums = false }
+        let page = (try? await client.albumList(type: currentSort.rawValue, size: 120, offset: Int32(albums.count))) ?? []
+        let existing = Set(albums.map(\.id))
+        let fresh = page.filter { !existing.contains($0.id) }
+        albums += fresh
+        hasMoreAlbums = page.count == 120 && !fresh.isEmpty
     }
 }
 

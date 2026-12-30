@@ -22,7 +22,9 @@ struct IOSHomeView: View {
                     OfflineBanner()
                 }
                 IOSUpdateBanner()
-                if let elsewhere = model.elsewhere {
+                if let remoteSong = model.current, model.isRemote, let devName = model.now.remoteDeviceName {
+                    RemoteContinueBanner(song: remoteSong, label: (model.now.playing ? "Playing on " : "Paused on ") + devName)
+                } else if let elsewhere = model.elsewhere {
                     ElsewhereBanner(elsewhere: elsewhere)
                 }
 
@@ -38,6 +40,31 @@ struct IOSHomeView: View {
         }
         .groovePageBackground()
         .navigationTitle("Home")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if !model.offline {
+                    Button {
+                        model.refreshLibrary(clearImages: true)
+                        Task { await load(force: true) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                Button {
+                    if model.offline {
+                        model.play(model.core.downloads.allSongs(), shuffle: true)
+                    } else {
+                        Task {
+                            if let songs = try? await client.randomSongs(size: 100), !songs.isEmpty {
+                                model.play(songs)
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "shuffle")
+                }
+            }
+        }
         .refreshable {
             model.refreshLibrary(clearImages: true)
             await load(force: true)
@@ -101,12 +128,16 @@ struct IOSHomeView: View {
                 }
             case .newest:
                 if !newest.isEmpty {
-                    AlbumShelf(
-                        title: section.title,
-                        albums: Array(newest.dropFirst()),
-                        style: appearance.shelfStyle(for: section),
-                        route: .shelf(type: "newest", title: section.title)
-                    )
+                    let showFeatured = visibleSections.contains(.featured)
+                    let shelfAlbums = showFeatured ? Array(newest.dropFirst()) : newest
+                    if !shelfAlbums.isEmpty {
+                        AlbumShelf(
+                            title: section.title,
+                            albums: shelfAlbums,
+                            style: appearance.shelfStyle(for: section),
+                            route: .shelf(type: "newest", title: section.title)
+                        )
+                    }
                 }
             case .recent:
                 if !recent.isEmpty {
@@ -213,30 +244,68 @@ private struct OfflineBanner: View {
     }
 }
 
+private struct RemoteContinueBanner: View {
+    @Environment(AppModel.self) private var model
+    let song: Song
+    let label: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            CoverView(coverArt: song.coverArt, size: 160, corner: 8, serverId: model.serverId(of: song.id))
+                .frame(width: 52, height: 52)
+            VStack(alignment: .leading, spacing: 2) {
+                Kicker(label, size: 8)
+                    .foregroundStyle(model.palette.accentColor)
+                Text(song.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                if let artist = song.artist, !artist.isEmpty {
+                    Text(artist)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            Button("Play Here") { model.playHere() }
+                .buttonStyle(.borderedProminent)
+                .tint(model.palette.accentColor)
+                .controlSize(.small)
+        }
+        .padding(12)
+        .glassCard(radius: 18)
+    }
+}
+
 private struct ElsewhereBanner: View {
     @Environment(AppModel.self) private var model
     let elsewhere: Elsewhere
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "hifispeaker.fill")
-                .font(.title3)
-                .foregroundStyle(model.palette.accentColor)
+            CoverView(coverArt: elsewhere.song.coverArt, size: 160, corner: 8, serverId: model.serverId(of: elsewhere.song.id))
+                .frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Playing on \(elsewhere.app ?? "another device")")
-                    .font(.subheadline.weight(.semibold))
+                Kicker((elsewhere.playing ? "Playing on " : "Paused on ") + (elsewhere.app ?? "another device"), size: 8)
+                    .foregroundStyle(model.palette.accentColor)
                 Text(elsewhere.song.title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
+                if let artist = elsewhere.song.artist, !artist.isEmpty {
+                    Text(artist)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             Spacer()
             Button("Continue Here") { model.core.continueHere() }
                 .buttonStyle(.borderedProminent)
+                .tint(model.palette.accentColor)
                 .controlSize(.small)
         }
-        .padding(14)
-        .glassCard(radius: 16)
+        .padding(12)
+        .glassCard(radius: 18)
     }
 }
 
@@ -370,6 +439,30 @@ struct AlbumShelf: View {
                         .buttonStyle(.plain)
                     }
                 }
+            case .cards:
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(albums, id: \.id) { album in
+                            NavigationLink(value: IOSRoute.album(album.id)) {
+                                HStack(spacing: 12) {
+                                    CoverView(coverArt: album.coverArt, size: 160, corner: 8, serverId: model.serverId(of: album.id))
+                                        .frame(width: 56, height: 56)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(album.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                        if let artist = album.artist, !artist.isEmpty {
+                                            Text(artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(10)
+                                .frame(width: 248, alignment: .leading)
+                                .glassCard(radius: 14)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
             default:
                 let tileSize: CGFloat = isRegular ? (style == .compact ? 144 : 176) : (style == .compact ? 128 : 156)
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -423,7 +516,7 @@ private struct DiscoverMixShelf: View {
     }
 }
 
-private struct MixCollageView: View {
+struct MixCollageView: View {
     let mix: DiscoverMix
     var corner: CGFloat = 12
 
@@ -468,16 +561,18 @@ struct AlbumTileCard: View {
     @Environment(AppModel.self) private var model
     let album: Album
     var width: CGFloat? = nil
+    var subtitleOverride: String? = nil
 
     var body: some View {
+        let subtitle = subtitleOverride ?? album.artist
         VStack(alignment: .leading, spacing: 6) {
             CoverView(coverArt: album.coverArt, size: 360, corner: 10, serverId: model.serverId(of: album.id))
                 .frame(width: width, height: width)
             Text(album.name)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
-            if let artist = album.artist {
-                Text(artist)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -487,6 +582,8 @@ struct AlbumTileCard: View {
         .contextMenu {
             Button("Play", systemImage: "play.fill") { model.playAlbum(album.id) }
             Button("Shuffle", systemImage: "shuffle") { model.playAlbum(album.id, shuffle: true) }
+            Button("Play Next", systemImage: "text.insert") { model.playAlbumNext(album.id) }
+            Button("Add to Queue", systemImage: "text.append") { model.addAlbumToQueue(album.id) }
             Divider()
             IOSShareMenu(target: IOSShareTarget(album))
         }
@@ -498,14 +595,25 @@ struct AlbumListCard: View {
     let album: Album
 
     var body: some View {
+        let meta = [
+            album.artist,
+            album.year.flatMap { $0.int32Value > 0 ? "\($0.int32Value)" : nil },
+        ].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
         HStack(spacing: 12) {
             CoverView(coverArt: album.coverArt, size: 160, corner: 8, serverId: model.serverId(of: album.id))
                 .frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 2) {
                 Text(album.name).font(.body.weight(.medium)).lineLimit(1)
-                Text(album.artist ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if !meta.isEmpty {
+                    Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             Spacer()
+            if album.songCount > 0 {
+                Text("\(album.songCount) song" + (album.songCount == 1 ? "" : "s"))
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
         }
         .padding(.vertical, 4)
