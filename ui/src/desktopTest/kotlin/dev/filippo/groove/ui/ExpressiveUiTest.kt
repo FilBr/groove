@@ -119,7 +119,7 @@ class ExpressiveUiTest {
         }
         // Play Currents -> Let It Happen at 1:32 so WavySeekBar + morphing Pause squircle + synced lyrics show cleanly.
         core.player.load(dev.filippo.groove.demo.DemoFixtures.defaultQueueSongs(), startIndex = 0, positionMs = 92_000L, play = true)
-        val app = AppState(core, version = "0.3.4")
+        val app = AppState(core, version = "0.4.0")
         app.prefs.materialExpressive = true
         app.prefs.dynamicColor = false
 

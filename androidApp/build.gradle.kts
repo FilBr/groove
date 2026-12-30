@@ -17,8 +17,8 @@ android {
         applicationId = "dev.filippo.groove"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.3.4"
+        versionCode = 13
+        versionName = "0.4.0"
         buildConfigField("boolean", "CAR_LYRICS_ENABLED", (!playStoreBuild).toString())
         buildConfigField("boolean", "IN_APP_UPDATES_ENABLED", (!playStoreBuild).toString())
     }
