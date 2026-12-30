@@ -5,6 +5,7 @@ import dev.filippo.groove.desktop.linux.LinuxTrayState
 import dev.filippo.groove.desktop.linux.MprisLoopStatus
 import dev.filippo.groove.desktop.linux.MprisPlaybackStatus
 import dev.filippo.groove.desktop.linux.MprisSnapshot
+import dev.filippo.groove.desktop.linux.resolveMprisVolume
 import dev.filippo.groove.player.RepeatMode
 import dev.filippo.groove.subsonic.ArtistRef
 import dev.filippo.groove.subsonic.Song
@@ -157,5 +158,13 @@ class MprisSnapshotTest {
         assertTrue(active.hasTrack)
         assertTrue(active.playing)
         assertFalse(active.windowVisible)
+    }
+
+    @Test
+    fun resolveMprisVolumeFollowsRemoteAndCastBeforeLocal() {
+        assertEquals(0.45f, resolveMprisVolume(isRemote = true, remoteVolume = 45, isCasting = false, castVolume = 80, localVolume = 0.9f), 1e-6f)
+        assertEquals(0.0f, resolveMprisVolume(isRemote = true, remoteVolume = null, isCasting = false, castVolume = 80, localVolume = 0.9f), 1e-6f)
+        assertEquals(0.60f, resolveMprisVolume(isRemote = false, remoteVolume = 45, isCasting = true, castVolume = 60, localVolume = 0.9f), 1e-6f)
+        assertEquals(0.90f, resolveMprisVolume(isRemote = false, remoteVolume = 45, isCasting = false, castVolume = 60, localVolume = 0.9f), 1e-6f)
     }
 }

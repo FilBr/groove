@@ -6,6 +6,7 @@ import dev.filippo.groove.player.RepeatMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import org.freedesktop.dbus.DBusPath
 import org.freedesktop.dbus.annotations.DBusInterfaceName
@@ -23,6 +24,20 @@ import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** Picks the effective MPRIS2 volume (0..1) across remote Continuity devices, cast speakers, and local playback. */
+internal fun resolveMprisVolume(
+    isRemote: Boolean,
+    remoteVolume: Int?,
+    isCasting: Boolean,
+    castVolume: Int?,
+    localVolume: Float,
+): Float = when {
+    isRemote -> (remoteVolume ?: 0).coerceIn(0, 100) / 100f
+    isCasting -> (castVolume ?: 0).coerceIn(0, 100) / 100f
+    else -> localVolume.coerceIn(0f, 1f)
+}
 
 enum class MprisPlaybackStatus(val dbusValue: String) {
     PLAYING("Playing"),
@@ -225,6 +240,7 @@ class MprisService private constructor(
         .followRedirects(HttpClient.Redirect.NORMAL)
         .build()
     private var watchJob: Job? = null
+    private var volumeJob: Job? = null
     @Volatile private var snapshot: MprisSnapshot = currentSnapshot()
     @Volatile private var lastPosMs: Long = 0L
     @Volatile private var lastPosAtMs: Long = System.currentTimeMillis()
@@ -305,7 +321,14 @@ class MprisService private constructor(
                 }
                 "Volume" -> {
                     val level = (raw as? Number)?.toFloat()?.coerceIn(0f, 1f) ?: return
-                    dispatch { onSetVolume(level) }
+                    dispatch {
+                        val pct = (level * 100f).roundToInt().coerceIn(0, 100)
+                        when {
+                            core.nowPlaying.value.remote != null -> if (core.remoteVolume.value != null) core.setRemoteVolume(pct)
+                            core.cast.active.value != null -> if (core.cast.volume.value != null) core.cast.setVolume(pct)
+                            else -> onSetVolume(level)
+                        }
+                    }
                 }
             }
         }
@@ -323,6 +346,13 @@ class MprisService private constructor(
         watchJob = core.scope.launch {
             core.nowPlaying.collect { now ->
                 onStateChanged(now)
+            }
+        }
+        volumeJob = core.scope.launch {
+            combine(core.cast.active, core.cast.volume, core.remoteVolume) { target, castVol, remoteVol ->
+                Triple(target?.id, castVol, remoteVol)
+            }.collect {
+                publishSnapshot(core.nowPlaying.value)
             }
         }
     }
@@ -364,7 +394,14 @@ class MprisService private constructor(
     private fun buildSnapshot(now: NowPlaying): MprisSnapshot {
         val device = core.cast.active.value?.name ?: now.remoteDeviceName
         val artUrl = now.current?.let { song -> song.coverArt?.let { cachedCoverUri(it, core.serverIdOf(song.id)) } }
-        return MprisSnapshot.from(now, getVolume(), artUrl, device)
+        val volume = resolveMprisVolume(
+            isRemote = now.remote != null,
+            remoteVolume = core.remoteVolume.value,
+            isCasting = core.cast.active.value != null,
+            castVolume = core.cast.volume.value,
+            localVolume = getVolume(),
+        )
+        return MprisSnapshot.from(now, volume, artUrl, device)
     }
 
     private fun livePositionMs(now: NowPlaying): Long =
@@ -432,6 +469,7 @@ class MprisService private constructor(
 
     override fun close() {
         watchJob?.cancel()
+        volumeJob?.cancel()
         runCatching { connection.releaseBusName(BUS_NAME) }
         runCatching { connection.unExportObject(OBJECT_PATH) }
         runCatching { connection.disconnect() }
