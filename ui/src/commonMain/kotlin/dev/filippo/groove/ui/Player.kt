@@ -366,7 +366,7 @@ internal fun NowPlayingMoreButton(song: Song, accent: Color, wide: Boolean = fal
             androidx.compose.material3.DropdownMenuItem(
                 text = { Text("Start radio", style = body(14.sp)) },
                 leadingIcon = { Icon(Icons.Default.Radio, null, Modifier.size(18.dp), tint = Ink.secondary) },
-                onClick = { open = false; app.core.startSongRadio(song); app.showMessage("Starting radio from ${song.title}") },
+                onClick = { open = false; app.core.startSongRadio(song); app.setAutoplayEnabled(true); app.showMessage("Starting radio from ${song.title}") },
             )
             androidx.compose.material3.DropdownMenuItem(
                 text = { Text("Add to playlist", style = body(14.sp)) },
@@ -537,9 +537,20 @@ internal fun PlayerTransport(now: NowPlaying, p: Palette, modifier: Modifier = M
 @Composable
 private fun PlayerActions(p: Palette, modifier: Modifier = Modifier) {
     val app = LocalApp.current
+    val current = app.core.nowPlaying.collectAsState().value.current
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        var autoplay by remember { mutableStateOf(app.core.autoplay) }
-        BarIcon(Icons.Default.AllInclusive, "Autoplay similar", on = autoplay, accent = p.accent) { autoplay = !autoplay; app.core.autoplay = autoplay }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            BarIcon(Icons.Default.AllInclusive, "Autoplay similar", on = app.autoplay, accent = p.accent) {
+                app.setAutoplayEnabled(!app.autoplay)
+            }
+            BarIcon(Icons.Default.Radio, "Start radio from this song", on = false, accent = p.accent, enabled = current != null) {
+                current?.let {
+                    app.core.startSongRadio(it)
+                    app.setAutoplayEnabled(true)
+                    app.showMessage("Starting radio from ${it.title}")
+                }
+            }
+        }
         PillButton(
             if (app.playerPage == PlayerPage.Queue) "Back to cover" else "Up next",
             Icons.AutoMirrored.Filled.QueueMusic,

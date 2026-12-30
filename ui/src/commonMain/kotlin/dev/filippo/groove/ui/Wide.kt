@@ -51,12 +51,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeMute
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
@@ -65,7 +67,9 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
@@ -596,38 +600,75 @@ private fun WidePlayerBar(app: AppState, now: NowPlaying, song: Song?, modifier:
 
 @Composable
 private fun BarNowPlaying(app: AppState, song: Song, accent: Color, modifier: Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        val albumHover = remember { MutableInteractionSource() }
-        val onAlbum by albumHover.collectIsHoveredAsState()
-        Row(
-            Modifier.weight(1f, fill = false).hoverable(albumHover)
-                .tap(enabled = song.albumId != null) { song.albumId?.let { app.navigate(Screen.Album(it)) } },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Cover(song.coverArt, Modifier.size(44.dp).shadow(4.dp, RoundedCornerShape(6.dp)), size = 120, corner = 6.dp, serverId = app.core.serverIdOf(song.id))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                val line = if (onAlbum) TextDecoration.Underline else TextDecoration.None
-                Text(song.title, style = body(13.5.sp, FontWeight.SemiBold).copy(textDecoration = line), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                song.album?.let {
-                    Text(it, style = body(12.sp, color = Color.White.copy(alpha = 0.5f)).copy(textDecoration = line), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    var menuAt by remember { mutableStateOf<IntOffset?>(null) }
+    Box(modifier.onRightClickAt { pos -> menuAt = IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val albumHover = remember { MutableInteractionSource() }
+            val onAlbum by albumHover.collectIsHoveredAsState()
+            Row(
+                Modifier.weight(1f, fill = false).hoverable(albumHover)
+                    .tap(enabled = song.albumId != null) { song.albumId?.let { app.navigate(Screen.Album(it)) } },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Cover(song.coverArt, Modifier.size(44.dp).shadow(4.dp, RoundedCornerShape(6.dp)), size = 120, corner = 6.dp, serverId = app.core.serverIdOf(song.id))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val line = if (onAlbum) TextDecoration.Underline else TextDecoration.None
+                    Text(song.title, style = body(13.5.sp, FontWeight.SemiBold).copy(textDecoration = line), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    song.album?.let {
+                        Text(it, style = body(12.sp, color = Color.White.copy(alpha = 0.5f)).copy(textDecoration = line), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            song.artist?.let { artist ->
+                Box(Modifier.size(1.dp, 26.dp).background(Color.White.copy(alpha = 0.15f)))
+                val hover = remember { MutableInteractionSource() }
+                val on by hover.collectIsHoveredAsState()
+                Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        artist,
+                        Modifier.hoverable(hover).tap { app.openArtist(song) },
+                        style = body(12.5.sp, FontWeight.Medium, Color.White.copy(alpha = if (on) 1f else 0.75f))
+                            .copy(textDecoration = if (on) TextDecoration.Underline else TextDecoration.None),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    playingOn()?.let { Kicker(it, size = 8.sp, color = accent) }
                 }
             }
         }
-        song.artist?.let { artist ->
-            Box(Modifier.size(1.dp, 26.dp).background(Color.White.copy(alpha = 0.15f)))
-            val hover = remember { MutableInteractionSource() }
-            val on by hover.collectIsHoveredAsState()
-            Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    artist,
-                    Modifier.hoverable(hover).tap { app.openArtist(song) },
-                    style = body(12.5.sp, FontWeight.Medium, Color.White.copy(alpha = if (on) 1f else 0.75f))
-                        .copy(textDecoration = if (on) TextDecoration.Underline else TextDecoration.None),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+        ContextMenuAnchor(menuAt, onDismiss = { menuAt = null }) {
+            val dismiss = { menuAt = null }
+            DropdownMenuItem(
+                { Text("Start radio", style = body(14.sp)) },
+                leadingIcon = { Icon(Icons.Default.Radio, null, Modifier.size(18.dp), tint = Ink.secondary) },
+                onClick = { dismiss(); app.core.startSongRadio(song); app.setAutoplayEnabled(true); app.showMessage("Starting radio from ${song.title}") },
+            )
+            val starred = app.isStarred(song)
+            DropdownMenuItem(
+                { Text(if (starred) "Remove from favourites" else "Add to favourites", style = body(14.sp)) },
+                leadingIcon = { Icon(if (starred) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, Modifier.size(18.dp), tint = Ink.secondary) },
+                onClick = { dismiss(); app.toggleStar(song) },
+            )
+            DropdownMenuItem(
+                { Text("Add to playlist", style = body(14.sp)) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, Modifier.size(18.dp), tint = Ink.secondary) },
+                onClick = { dismiss(); app.playlistTarget = listOf(song) },
+            )
+            song.albumId?.let { id ->
+                DropdownMenuItem(
+                    { Text("Go to album", style = body(14.sp)) },
+                    leadingIcon = { Icon(Icons.Default.Album, null, Modifier.size(18.dp), tint = Ink.secondary) },
+                    onClick = { dismiss(); app.navigate(Screen.Album(id)) },
                 )
-                playingOn()?.let { Kicker(it, size = 8.sp, color = accent) }
             }
+            if (song.artistId != null || song.artists.isNotEmpty()) {
+                DropdownMenuItem(
+                    { Text(if (song.artists.distinctBy { it.id }.size > 1) "Go to artists" else "Go to artist", style = body(14.sp)) },
+                    leadingIcon = { Icon(Icons.Default.Person, null, Modifier.size(18.dp), tint = Ink.secondary) },
+                    onClick = { dismiss(); app.openArtist(song) },
+                )
+            }
+            ShareMenuItems(ShareItem(song), dismiss)
         }
     }
 }
@@ -984,6 +1025,11 @@ private fun WideLyrics(app: AppState, modifier: Modifier) {
                         ) {
                             BarToggle(Icons.Default.AllInclusive, "Autoplay similar songs", app.autoplay, accent) {
                                 app.setAutoplayEnabled(!app.autoplay)
+                            }
+                            BarToggle(Icons.Default.Radio, "Start radio from this song", false, accent) {
+                                app.core.startSongRadio(song)
+                                app.setAutoplayEnabled(true)
+                                app.showMessage("Starting radio from ${song.title}")
                             }
                             Spacer(Modifier.weight(1f))
                             BarDevices(app, accent)

@@ -139,6 +139,11 @@ struct LyricsView: View {
                 Spacer()
 
                 Menu {
+                    Button {
+                        model.startSongRadio(song)
+                    } label: {
+                        Label("Start Radio", systemImage: "dot.radiowaves.left.and.right")
+                    }
                     Menu("Rate Song") {
                         ForEach(1...5, id: \.self) { stars in
                             Button {
@@ -328,6 +333,15 @@ struct LyricsView: View {
                     help: model.autoplay ? "Autoplay is on" : "Autoplay similar songs",
                     isOn: Binding(get: { model.autoplay }, set: { model.autoplay = $0 })
                 )
+                Button { model.startSongRadio(song) } label: {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Start radio from this song")
                 Spacer()
                 DevicePicker()
                 VolumeControl()

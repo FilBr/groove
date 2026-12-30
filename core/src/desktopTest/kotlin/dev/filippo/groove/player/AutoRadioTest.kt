@@ -267,4 +267,44 @@ class AutoRadioTest {
             http.close()
         }
     }
+
+    @Test
+    fun trimAfterCurrentPreservesHistoryAndPlayingTrackWhileSeedingRadio() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val engine = FakeEngine()
+        val http = HttpClient(MockEngine { req ->
+            val body = if (req.url.encodedPath.endsWith("/getSimilarSongs")) {
+                val songs = (1..25).map { songJson("np-radio-$it") }
+                subsonic(""""similarSongs":{"song":[${songs.joinToString(",")}]}""")
+            } else {
+                subsonic(""""similarSongs2":{"song":[]}""")
+            }
+            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        })
+        try {
+            val client = SubsonicClient(http, Credentials("https://navi.test", "u", "t", "s"))
+            val player = PlayerController(engine, { client }, scope)
+            val radio = AutoRadio(MemoryStore(), player, { client }, scope, { emptySet() })
+
+            val album = (1..5).map { Song("track-$it", "Track $it", "Artist", artistId = "ar-1", duration = 180) }
+            player.load(album, 2, play = true)
+            withTimeout(2_000) {
+                while (player.state.value.current?.id != "track-3") delay(10)
+            }
+
+            player.trimAfterCurrent()
+            radio.startFrom(album[2])
+
+            withTimeout(5_000) {
+                while (player.state.value.queue.size < 3 + AutoRadio.TARGET_BATCH) delay(25)
+            }
+            assertEquals(2, player.state.value.index)
+            assertEquals("track-3", player.state.value.current?.id)
+            assertEquals(listOf("track-1", "track-2", "track-3"), player.state.value.queue.take(3).map { it.id })
+            assertTrue(player.state.value.queue.drop(3).all { it.id.startsWith("np-radio-") })
+        } finally {
+            scope.cancel()
+            http.close()
+        }
+    }
 }

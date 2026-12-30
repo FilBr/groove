@@ -1380,18 +1380,32 @@ class GrooveCore internal constructor(
 
     private var remoteRadioJob: Job? = null
 
-    /** Plays [song] immediately and seeds endless playback with a fresh batch of similar songs (locally or on the active remote device). */
+    /** Plays [song] immediately (or keeps it playing seamlessly if it's already current) and seeds endless radio with similar songs. */
     fun startSongRadio(song: Song) {
         remoteRadioJob?.cancel()
         val remote = remoteTarget()
-        playSongs(listOf(song), startIndex = 0)
+        val now = nowPlaying.value
+        val alreadyCurrent = now.current?.id == song.id
         if (remote != null) {
+            if (!alreadyCurrent) {
+                playSongs(listOf(song), startIndex = 0)
+            } else {
+                // Trim existing upcoming remote tracks so radio songs take over right after the current song without restarting it.
+                for (i in now.queue.lastIndex downTo (now.index + 1)) removeFromQueue(i)
+                if (!now.playing) control(RemoteCommand("play")) { player.play() }
+            }
             remoteRadioJob = scope.launch {
                 radio.fetchSimilarBatch(song, blocked = setOf(song.id)) { batch ->
                     if (remoteTarget() == remote) addToQueue(batch)
                 }
             }
         } else {
+            if (alreadyCurrent) {
+                player.trimAfterCurrent()
+                if (!player.state.value.playing) player.play()
+            } else {
+                playSongs(listOf(song), startIndex = 0)
+            }
             radio.startFrom(song)
         }
     }
@@ -2040,6 +2054,13 @@ class GrooveCore internal constructor(
         if (_credentials.value != null) queueMemory.restore()
     }
 
+    /** Saves the current queue immediately without ending Continuity (e.g. hiding to tray or backgrounding). */
+    @Throws(Exception::class)
+    suspend fun saveQueueNow() {
+        queueMemory.saveNow()
+    }
+
+    /** Saves the queue and signs off from Continuity (call only when the app is actually terminating). */
     @Throws(Exception::class)
     suspend fun saveSession() {
         queueMemory.saveNow()

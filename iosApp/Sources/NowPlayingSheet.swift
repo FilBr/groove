@@ -610,6 +610,17 @@ struct NowPlayingSheet: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(model.autoplay ? "Autoplay On" : "Autoplay Off")
 
+                Button {
+                    model.startSongRadio(song)
+                } label: {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(compact ? .body : .title3)
+                        .foregroundStyle(.white.opacity(0.78))
+                        .frame(width: 34, height: 34)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Start Radio")
+
                 if isRegular { Spacer() }
 
                 Button {

@@ -141,6 +141,6 @@ final class WindowSceneDelegate: UIResponder, UIWindowSceneDelegate {
         let model = AppContainer.shared.model
         model.core.foreground = false
         model.core.focused = false
-        Task { try? await model.core.saveSession() }
+        Task { try? await model.core.saveQueueNow() }
     }
 }

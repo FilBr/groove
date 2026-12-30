@@ -107,6 +107,17 @@ private struct NowPlayingInfo: View {
                         .layoutPriority(1)
                 }
             }
+            .contextMenu {
+                Button("Start Radio") { model.startSongRadio(song) }
+                Button(model.isStarred(song) ? "Remove from Favourites" : "Add to Favourites") { model.toggleStar(song) }
+                if song.albumId != nil {
+                    Button("Go to Album") { openAlbum(song) }
+                }
+                if song.artistId != nil || !song.artists.isEmpty {
+                    Button("Go to Artist") { openArtist(song) }
+                }
+                ShareMenu(item: ShareItem(song))
+            }
         } else {
             Kicker(text: "Nothing playing").foregroundStyle(.tertiary)
         }

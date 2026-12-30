@@ -204,6 +204,18 @@ class PlayerController(
         if (s.queue.withIndex().any { (i, song) -> i != s.index && song.id in changed }) refreshUrls(restartCurrent = false)
     }
 
+    /** Drops upcoming tracks after the current song without interrupting playback (used when starting radio from the playing song). */
+    fun trimAfterCurrent() {
+        val s = state.value
+        if (s.index !in s.queue.indices || s.index == s.queue.lastIndex) return
+        val kept = s.queue.subList(0, s.index + 1)
+        val items = itemsFor(kept) ?: return
+        queue.value = kept
+        unshuffled = unshuffled?.take(kept.size)
+        engine.replaceQueue(items, s.index)
+        _userActions.tryEmit(Unit)
+    }
+
     /** Drops upcoming and earlier songs that can't play (offline and not downloaded); the playing song stays. */
     fun keepOnly(playable: (String) -> Boolean) {
         val s = state.value

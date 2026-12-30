@@ -155,7 +155,11 @@ fun main(args: Array<String>) {
         val toTray = windowsTray || linuxTray != null
         var trayMenuAt by remember { mutableStateOf<java.awt.Point?>(null) }
         if (windowsTray) LaunchedEffect(Unit) { GrooveTray.install(::showWindow) { trayMenuAt = it } }
-        LaunchedEffect(windowShown.value) { linuxTray?.setWindowVisible(windowShown.value) }
+        LaunchedEffect(windowShown.value) {
+            core.foreground = windowShown.value
+            if (!windowShown.value) core.focused = false
+            linuxTray?.setWindowVisible(windowShown.value)
+        }
         trayMenuAt?.let { at ->
             key(at) {
                 TrayMenuWindow(app, at, onShow = { trayMenuAt = null; showWindow() }, onQuit = { trayMenuAt = null; quit() }) { trayMenuAt = null }
@@ -165,7 +169,9 @@ fun main(args: Array<String>) {
             onCloseRequest = {
                 if (toTray) {
                     windowShown.value = false
-                    runBlocking { runCatching { core.saveSession() } }
+                    core.foreground = false
+                    core.focused = false
+                    runBlocking { runCatching { core.saveQueueNow() } }
                 } else {
                     quit()
                 }
