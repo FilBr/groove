@@ -74,6 +74,14 @@
           "composePattern": "Check for updates|checkForUpdates"
         },
         {
+          "id": "includePreReleases",
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
+          "synced": false,
+          "macPattern": "includePreReleases|Include pre-releases",
+          "iosPattern": "includePreReleases|Include pre-releases",
+          "composePattern": "includePreReleases|Include pre-releases"
+        },
+        {
           "id": "runSetup",
           "platforms": ["macos", "ios", "android", "windows", "linux"],
           "synced": false,

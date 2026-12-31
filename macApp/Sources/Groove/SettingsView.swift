@@ -194,6 +194,13 @@ private struct AccountSettings: View {
             Section {
                 LabeledContent("Version", value: "\(version) (\(build))")
                 MacUpdateSettingsRow()
+                Toggle(isOn: Binding(
+                    get: { model.includePreReleases },
+                    set: { model.setIncludePreReleases($0) }
+                )) {
+                    Text("Include pre-releases")
+                    Text("Notify about beta and release-candidate builds.")
+                }
                 if let c = model.client?.credentials {
                     let host = serverHost(c.serverUrl)
                     LabeledContent("Navidrome server", value: serverVersion.map { "\(host) · \($0)" } ?? host)

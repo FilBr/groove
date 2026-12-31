@@ -79,6 +79,14 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     var onInstallUpdate: ((String) -> Unit)? = null
     var updateState by mutableStateOf(core.updater.state.value)
         private set
+    var includePreReleases by mutableStateOf(core.updater.includePreReleases.value)
+        private set
+
+    fun setPreReleasesEnabled(on: Boolean) {
+        if (!updatesEnabled) return
+        core.updater.setIncludePreReleases(on)
+        includePreReleases = on
+    }
 
     val showUpdateHeader: Boolean
         get() {
@@ -217,6 +225,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
         core.scope.launch { core.soulSync.collect { soulSync = it; acquire = null; completedDownloads = null } }
         core.scope.launch { core.soulSyncUnavailable.collect { soulSyncUnavailable = it } }
         core.scope.launch { core.updater.state.collect { updateState = it } }
+        core.scope.launch { core.updater.includePreReleases.collect { includePreReleases = it } }
         core.scope.launch {
             core.setupDone.collect { done ->
                 if (!done) setupPage = SetupPage.first

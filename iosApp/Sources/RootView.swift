@@ -154,7 +154,7 @@ private struct IOSUpdateHeader: View {
                 Image(systemName: "arrow.down.circle.fill")
                     .font(.subheadline)
                     .foregroundStyle(model.palette.accentColor)
-                Text("Groove \(avail.update.version) is available")
+                Text(avail.update.prerelease ? "Groove \(avail.update.version) (Pre-release) is available" : "Groove \(avail.update.version) is available")
                     .font(.footnote.weight(.semibold))
                     .lineLimit(1)
                 Spacer(minLength: 8)

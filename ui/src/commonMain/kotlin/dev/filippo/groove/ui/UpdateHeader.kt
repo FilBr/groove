@@ -60,8 +60,13 @@ internal fun UpdateHeader(app: AppState, modifier: Modifier = Modifier) {
             Icon(icon, null, Modifier.size(18.dp), tint = iconTint)
             when (state) {
                 is UpdateState.Available -> {
+                    val label = if (state.update.prerelease) {
+                        "Groove ${state.update.version} (Pre-release) is available"
+                    } else {
+                        "Groove ${state.update.version} is available"
+                    }
                     Text(
-                        "Groove ${state.update.version} is available",
+                        label,
                         Modifier.weight(1f),
                         style = body(13.sp, FontWeight.SemiBold),
                         maxLines = 1,

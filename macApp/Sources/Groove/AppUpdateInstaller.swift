@@ -97,7 +97,7 @@ struct MacUpdateHeader: View {
                 Image(systemName: "arrow.down.circle.fill")
                     .font(.system(size: 15))
                     .foregroundStyle(model.palette.accentColor)
-                Text("Groove \(avail.update.version) is available")
+                Text(avail.update.prerelease ? "Groove \(avail.update.version) (Pre-release) is available" : "Groove \(avail.update.version) is available")
                     .font(.system(size: 12.5, weight: .semibold))
                     .lineLimit(1)
                 Spacer(minLength: 8)

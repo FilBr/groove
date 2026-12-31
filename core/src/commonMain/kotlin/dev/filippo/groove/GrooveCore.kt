@@ -1925,7 +1925,11 @@ class GrooveCore internal constructor(
     /** Set false while the app is in the background so Continuity polls only during playback. */
     var foreground: Boolean
         get() = foregroundFlow.value
-        set(value) { foregroundFlow.value = value }
+        set(value) {
+            val wasForeground = foregroundFlow.value
+            foregroundFlow.value = value
+            if (value && !wasForeground && !demoMode) updater.checkIfStale()
+        }
 
     private val focusedFlow = MutableStateFlow(true)
 

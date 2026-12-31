@@ -157,6 +157,10 @@ private struct IOSAccountSettings: View {
             Section("About Groove") {
                 LabeledContent("Version", value: "\(version) (\(build))")
                 IOSUpdateSettingsRow()
+                Toggle("Include pre-releases", isOn: Binding(
+                    get: { model.includePreReleases },
+                    set: { model.setIncludePreReleases($0) }
+                ))
                 if let c = model.client?.credentials {
                     let host = serverHost(c.serverUrl)
                     LabeledContent("Navidrome server", value: serverVersion.map { "\(host) · \($0)" } ?? host)

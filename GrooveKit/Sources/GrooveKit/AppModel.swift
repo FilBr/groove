@@ -51,6 +51,7 @@ public final class AppModel {
     public private(set) var aurralUsingLocal = false
     public private(set) var soulSyncUnavailable = false
     public private(set) var updateState: UpdateState = UpdateState.Idle.shared
+    public private(set) var includePreReleases = false
     @ObservationIgnored public var onInstallUpdate: ((String) -> Void)?
 
     public var appVersion: String {
@@ -74,6 +75,10 @@ public final class AppModel {
 
     public func checkForUpdates(manual: Bool = true) {
         core.updater.check(currentVersion: appVersion, preferAppImage: false, manual: manual)
+    }
+
+    public func setIncludePreReleases(_ on: Bool) {
+        core.updater.setIncludePreReleases(on: on)
     }
 
     public func downloadUpdate(_ release: UpdateRelease) {
@@ -440,6 +445,7 @@ public final class AppModel {
             watch(core.aurralUsingLocal) { [unowned self] (v: KotlinBoolean?) in aurralUsingLocal = v?.boolValue ?? false },
             watch(core.soulSyncUnavailable) { [unowned self] (v: KotlinBoolean?) in soulSyncUnavailable = v?.boolValue ?? false },
             watch(core.updater.state) { [unowned self] (s: UpdateState?) in if let s { updateState = s } },
+            watch(core.updater.includePreReleases) { [unowned self] (b: KotlinBoolean?) in includePreReleases = b?.boolValue ?? false },
             watch(core.cast.volume) { [unowned self] (v: KotlinInt?) in castVolume = v?.intValue },
             watch(core.remoteVolume) { [unowned self] (v: KotlinInt?) in remoteVolume = v?.intValue },
             watch(core.cast.searching) { [unowned self] (b: KotlinBoolean?) in castSearching = b?.boolValue ?? false },

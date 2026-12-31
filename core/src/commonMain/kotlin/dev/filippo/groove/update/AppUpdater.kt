@@ -46,6 +46,7 @@ data class UpdateRelease(
     val assetName: String? = null,
     val assetUrl: String? = null,
     val assetSize: Long = 0L,
+    val prerelease: Boolean = false,
 ) {
     val canDownloadInApp: Boolean get() = !assetUrl.isNullOrBlank() && !assetName.isNullOrBlank()
 }
@@ -67,18 +68,42 @@ class AppUpdater(
     private val platform: String,
     private val scope: CoroutineScope,
     private val latestReleaseUrl: String = DEFAULT_LATEST_URL,
+    private val releasesListUrl: String = DEFAULT_RELEASES_LIST_URL,
     private val clockMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
+    private val _includePreReleases = MutableStateFlow(store.read(KEY_INCLUDE_PRE) == "1")
+    /** When true, checks GitHub pre-releases (betas/RCs) in addition to stable releases. */
+    val includePreReleases: StateFlow<Boolean> = _includePreReleases.asStateFlow()
+
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
+    private var lastCurrentVersion: String? = null
+    private var lastPreferAppImage: Boolean = false
 
-    /** Silently checks at most once per 24 hours on launch; restores any cached pending update while throttled. */
+    fun setIncludePreReleases(on: Boolean) {
+        if (_includePreReleases.value == on) return
+        store.write(KEY_INCLUDE_PRE, if (on) "1" else null)
+        _includePreReleases.value = on
+        if (!on) {
+            val cur = _state.value
+            if (cur is UpdateState.Available && cur.update.prerelease) {
+                store.write(KEY_CACHED_RELEASE, null)
+                _state.value = UpdateState.Idle
+            }
+        }
+        val ver = lastCurrentVersion ?: return
+        check(ver, lastPreferAppImage, manual = false)
+    }
+
+    /** Silently checks at most once per 2 hours on launch; restores any cached pending update while throttled. */
     fun checkOnLaunch(currentVersion: String, preferAppImage: Boolean = false) {
-        val current = parseVersion(currentVersion) ?: return
+        lastCurrentVersion = currentVersion
+        lastPreferAppImage = preferAppImage
+        val current = parseVersionTag(currentVersion) ?: return
         val last = store.read(KEY_LAST_CHECK)?.toLongOrNull() ?: 0L
         if (clockMs() - last < CHECK_INTERVAL_MS) {
             restoreCachedUpdate(current)
@@ -90,12 +115,22 @@ class AppUpdater(
         }
     }
 
-    private fun restoreCachedUpdate(current: List<Int>) {
+    /** Re-checks when returning to foreground if the throttle interval has elapsed. */
+    fun checkIfStale() {
+        val ver = lastCurrentVersion ?: return
+        checkOnLaunch(ver, lastPreferAppImage)
+    }
+
+    private fun restoreCachedUpdate(current: ParsedVersion) {
         if (_state.value is UpdateState.Downloading || _state.value is UpdateState.Ready) return
         val raw = store.read(KEY_CACHED_RELEASE) ?: return
         val release = runCatching { json.decodeFromString<UpdateRelease>(raw) }.getOrNull() ?: return
-        val remote = parseVersion(release.version)
-        if (remote == null || compareVersions(remote, current) <= 0) {
+        if (release.prerelease && !_includePreReleases.value) {
+            store.write(KEY_CACHED_RELEASE, null)
+            return
+        }
+        val remote = parseVersionTag(release.tag.ifBlank { release.version })
+        if (remote == null || compareVersionTags(remote, current) <= 0) {
             store.write(KEY_CACHED_RELEASE, null)
             return
         }
@@ -105,6 +140,8 @@ class AppUpdater(
 
     /** Checks GitHub Releases immediately; when [manual] is true, shows Checking / UpToDate / Failed feedback. */
     fun check(currentVersion: String, preferAppImage: Boolean = false, manual: Boolean = true) {
+        lastCurrentVersion = currentVersion
+        lastPreferAppImage = preferAppImage
         checkJob?.cancel()
         checkJob = scope.launch {
             runCatching { checkNow(currentVersion, preferAppImage, manual) }
@@ -112,7 +149,9 @@ class AppUpdater(
     }
 
     suspend fun checkNow(currentVersion: String, preferAppImage: Boolean = false, manual: Boolean = true): UpdateState {
-        val current = parseVersion(currentVersion)
+        lastCurrentVersion = currentVersion
+        lastPreferAppImage = preferAppImage
+        val current = parseVersionTag(currentVersion)
         if (current == null) {
             val res = UpdateState.UpToDate(currentVersion)
             if (manual) _state.value = res
@@ -121,10 +160,12 @@ class AppUpdater(
         val activeDownload = _state.value
         if (activeDownload is UpdateState.Downloading || activeDownload is UpdateState.Ready) return activeDownload
         if (manual) _state.value = UpdateState.Checking
+        val wantPre = _includePreReleases.value
         return try {
-            val response = http.get(latestReleaseUrl) {
+            val url = if (wantPre) releasesListUrl else latestReleaseUrl
+            val response = http.get(url) {
                 header(HttpHeaders.Accept, "application/vnd.github+json")
-                header(HttpHeaders.UserAgent, "Groove/${current.joinToString(".")}")
+                header(HttpHeaders.UserAgent, "Groove/${current.display}")
             }
             if (response.status != HttpStatusCode.OK) {
                 val msg = if (response.status == HttpStatusCode.Forbidden) "GitHub rate limit reached. Try again later."
@@ -134,21 +175,33 @@ class AppUpdater(
                 return fail
             }
             store.write(KEY_LAST_CHECK, clockMs().toString())
-            val obj = json.parseToJsonElement(response.bodyAsText()).jsonObject
-            if (obj.bool("draft") == true || obj.bool("prerelease") == true) {
-                val res = UpdateState.UpToDate(current.joinToString("."))
-                if (manual) _state.value = res
-                return res
+            val body = response.bodyAsText()
+            val candidate: Pair<JsonObject, ParsedVersion>? = if (wantPre) {
+                json.parseToJsonElement(body).jsonArray
+                    .mapNotNull { it as? JsonObject }
+                    .filter { it.bool("draft") != true }
+                    .mapNotNull { obj ->
+                        val tag = obj.str("tag_name").orEmpty().trim()
+                        if (!tag.startsWith("v", ignoreCase = true)) return@mapNotNull null
+                        val parsed = parseVersionTag(tag) ?: return@mapNotNull null
+                        obj to parsed
+                    }
+                    .maxWithOrNull { a, b -> compareVersionTags(a.second, b.second) }
+            } else {
+                val obj = json.parseToJsonElement(body).jsonObject
+                if (obj.bool("draft") == true || obj.bool("prerelease") == true) null
+                else parseVersionTag(obj.str("tag_name").orEmpty())?.let { obj to it }
             }
-            val tag = obj.str("tag_name").orEmpty()
-            val remote = parseVersion(tag)
-            if (remote == null || compareVersions(remote, current) <= 0) {
+            if (candidate == null || compareVersionTags(candidate.second, current) <= 0) {
                 store.write(KEY_CACHED_RELEASE, null)
-                val res = UpdateState.UpToDate(current.joinToString("."))
+                val res = UpdateState.UpToDate(current.display)
                 _state.value = if (manual) res else UpdateState.Idle
                 return res
             }
-            val version = remote.joinToString(".")
+            val (obj, remote) = candidate
+            val tag = obj.str("tag_name").orEmpty()
+            val version = remote.display
+            val isPre = obj.bool("prerelease") == true || remote.pre != null
             val htmlUrl = obj.str("html_url") ?: DEFAULT_RELEASES_PAGE
             val assets = obj["assets"]?.jsonArray?.mapNotNull { it as? JsonObject }.orEmpty()
             val asset = pickAsset(assets, platform, preferAppImage)
@@ -161,6 +214,7 @@ class AppUpdater(
                 assetName = asset?.str("name"),
                 assetUrl = asset?.str("browser_download_url"),
                 assetSize = asset?.long("size") ?: 0L,
+                prerelease = isPre,
             )
             store.write(KEY_CACHED_RELEASE, json.encodeToString(release))
             val dismissed = !manual && store.read(KEY_DISMISSED) == version
@@ -251,28 +305,38 @@ class AppUpdater(
         }
     }
 
+    data class ParsedVersion(val core: List<Int>, val pre: String? = null) {
+        val display: String get() = core.joinToString(".") + (pre?.let { "-$it" }.orEmpty())
+    }
+
     companion object {
         const val DEFAULT_LATEST_URL = "https://api.github.com/repos/FilBr/groove/releases/latest"
+        const val DEFAULT_RELEASES_LIST_URL = "https://api.github.com/repos/FilBr/groove/releases?per_page=15"
         const val DEFAULT_RELEASES_PAGE = "https://github.com/FilBr/groove/releases/latest"
-        private const val CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+        private const val CHECK_INTERVAL_MS = 2L * 60 * 60 * 1000
         private const val KEY_LAST_CHECK = "update.lastCheckMs"
         private const val KEY_DISMISSED = "update.dismissedVersion"
         private const val KEY_CACHED_RELEASE = "update.cachedRelease"
+        private const val KEY_INCLUDE_PRE = "update.includePreReleases"
 
-        /** Parses strings like "v0.3.1", "0.3.1", or "0.3.1 (9)" into numeric segments; null for "dev". */
-        fun parseVersion(raw: String): List<Int>? {
+        /** Parses strings like "v0.5.0-beta.1", "0.4.0", or "0.4.0 (12)" including optional pre-release tag. */
+        fun parseVersionTag(raw: String): ParsedVersion? {
             val cleaned = raw.trim()
                 .removePrefix("v")
                 .removePrefix("V")
                 .substringBefore(' ')
-                .substringBefore('-')
                 .substringBefore('+')
             if (cleaned.isEmpty()) return null
-            val parts = cleaned.split('.')
+            val corePart = cleaned.substringBefore('-')
+            val prePart = if ('-' in cleaned) cleaned.substringAfter('-').trim().ifEmpty { null } else null
+            val parts = corePart.split('.')
             if (parts.size < 2) return null
             val nums = parts.map { it.toIntOrNull() ?: return null }
-            return nums
+            return ParsedVersion(nums, prePart)
         }
+
+        /** Parses strings like "v0.3.1", "0.3.1", or "0.3.1 (9)" into numeric segments; null for "dev". */
+        fun parseVersion(raw: String): List<Int>? = parseVersionTag(raw)?.core
 
         fun compareVersions(a: List<Int>, b: List<Int>): Int {
             val max = maxOf(a.size, b.size)
@@ -280,6 +344,26 @@ class AppUpdater(
                 val av = a.getOrElse(i) { 0 }
                 val bv = b.getOrElse(i) { 0 }
                 if (av != bv) return av.compareTo(bv)
+            }
+            return 0
+        }
+
+        fun compareVersionTags(a: ParsedVersion, b: ParsedVersion): Int {
+            val coreCmp = compareVersions(a.core, b.core)
+            if (coreCmp != 0) return coreCmp
+            if (a.pre == null && b.pre == null) return 0
+            if (a.pre == null) return 1
+            if (b.pre == null) return -1
+            val ap = a.pre.split('.')
+            val bp = b.pre.split('.')
+            val max = maxOf(ap.size, bp.size)
+            for (i in 0 until max) {
+                val ai = ap.getOrNull(i) ?: return -1
+                val bi = bp.getOrNull(i) ?: return 1
+                val an = ai.toIntOrNull()
+                val bn = bi.toIntOrNull()
+                val cmp = if (an != null && bn != null) an.compareTo(bn) else ai.lowercase().compareTo(bi.lowercase())
+                if (cmp != 0) return cmp
             }
             return 0
         }

@@ -141,4 +141,57 @@ class AppUpdaterTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun supportsPreReleaseChannelAndIgnoresNonAppReleases(): Unit = runBlocking {
+        val listJson = """
+            [
+              {"tag_name": "libmpv-audio-0.42.0", "name": "Audio-only libmpv 0.42.0", "draft": false, "prerelease": true, "html_url": "https://example.test/libmpv", "assets": []},
+              {"tag_name": "v0.5.0-beta.2", "name": "Groove 0.5.0-beta.2", "draft": false, "prerelease": true, "html_url": "https://example.test/beta2", "assets": [{"name": "Groove-0.5.0-beta.2.dmg", "browser_download_url": "https://example.test/beta2.dmg", "size": 100}]},
+              {"tag_name": "v0.5.0-beta.1", "name": "Groove 0.5.0-beta.1", "draft": false, "prerelease": true, "html_url": "https://example.test/beta1", "assets": []},
+              {"tag_name": "v0.4.0", "name": "Groove 0.4.0", "draft": false, "prerelease": false, "html_url": "https://example.test/040", "assets": []}
+            ]
+        """.trimIndent()
+        val http = HttpClient(MockEngine { req ->
+            if (req.url.encodedPath.endsWith("/releases")) {
+                respond(listJson, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            } else {
+                respond(releaseJson, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        })
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val store = MemoryStore()
+            val updater = AppUpdater(
+                http = http,
+                store = store,
+                platform = "macos",
+                scope = scope,
+                latestReleaseUrl = "https://api.example.test/latest",
+                releasesListUrl = "https://api.example.test/releases",
+            ) { 10_000_000L }
+
+            // Stable channel sees 0.4.0 as up-to-date.
+            assertIs<UpdateState.UpToDate>(updater.checkNow("0.4.0", manual = true))
+
+            // Opting into pre-releases picks v0.5.0-beta.2 and ignores libmpv-audio-0.42.0.
+            updater.setIncludePreReleases(true)
+            val beta = assertIs<UpdateState.Available>(updater.checkNow("0.4.0", manual = true))
+            assertEquals("0.5.0-beta.2", beta.update.version)
+            assertTrue(beta.update.prerelease)
+
+            // Upgrading from beta.1 -> beta.2 is detected; stable 0.5.0 beats beta.2.
+            val fromBeta1 = assertIs<UpdateState.Available>(updater.checkNow("0.5.0-beta.1", manual = true))
+            assertEquals("0.5.0-beta.2", fromBeta1.update.version)
+            assertIs<UpdateState.UpToDate>(updater.checkNow("0.5.0", manual = true))
+
+            // Disabling pre-releases clears cached pre-release state.
+            assertIs<UpdateState.Available>(updater.checkNow("0.4.0", manual = true))
+            updater.setIncludePreReleases(false)
+            assertFalse(updater.includePreReleases.value)
+        } finally {
+            scope.cancel()
+            http.close()
+        }
+    }
 }

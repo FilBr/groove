@@ -1031,6 +1031,10 @@ private fun AboutGroup() {
                 else ->
                     ActionRow("Check for updates", icon = Icons.Default.Refresh) { app.checkForUpdates(manual = true) }
             }
+            RowDivider()
+            ToggleRow("Include pre-releases", "Notify about beta and release-candidate builds.", app.includePreReleases) {
+                app.setPreReleasesEnabled(it)
+            }
         }
         creds?.let {
             RowDivider()
