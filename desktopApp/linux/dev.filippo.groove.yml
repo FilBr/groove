@@ -36,7 +36,7 @@ modules:
       - chmod +x /app/bin/groove
       - install -Dm644 dev.filippo.groove.desktop /app/share/applications/dev.filippo.groove.desktop
       - install -Dm644 dev.filippo.groove.metainfo.xml /app/share/metainfo/dev.filippo.groove.metainfo.xml
-      - install -Dm644 groove.png /app/share/icons/hicolor/512x512/apps/dev.filippo.groove.png
+      - install -Dm644 dev.filippo.groove.png /app/share/icons/hicolor/512x512/apps/dev.filippo.groove.png
     sources:
       - type: dir
         path: ../build/compose/binaries/main-release/app/Groove
@@ -48,4 +48,4 @@ modules:
       - type: file
         path: dev.filippo.groove.metainfo.xml
       - type: file
-        path: ../../icons/groove.png
+        path: dev.filippo.groove.png

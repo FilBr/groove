@@ -76,7 +76,7 @@ jobs:
           cp desktopApp/build/mpv/linux/libmpv.so.2 AppDir/usr/lib/libmpv.so.2
           cp desktopApp/linux/dev.filippo.groove.desktop AppDir/dev.filippo.groove.desktop
           cp desktopApp/linux/dev.filippo.groove.metainfo.xml AppDir/usr/share/metainfo/dev.filippo.groove.metainfo.xml
-          cp icons/groove.png AppDir/dev.filippo.groove.png
+          cp desktopApp/linux/dev.filippo.groove.png AppDir/dev.filippo.groove.png
           cat <<'EOF' > AppDir/AppRun
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
