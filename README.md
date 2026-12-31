@@ -85,15 +85,16 @@ All platforms share the same Kotlin Multiplatform core and feature set (unified 
 | **iOS & iPadOS** | Native SwiftUI + `AVPlayer` | iOS 26 Liquid Glass, Keychain, AirPlay, Apple CarPlay & SiriKit, unsigned `.ipa` |
 | **Android** | Jetpack Compose + Media3 / ExoPlayer | Optional Material 3 Expressive + Material You theme, Predictive Back, Home Screen widget, Android Auto (4-tab visual browse, voice search, Coolwalk), system media output switcher, `.apk` |
 | **Windows** | Compose Desktop + bundled `libmpv` | DPAPI credential store, system tray, hardware back/forward mouse buttons, `.exe` installer |
-| **Linux** | Compose Desktop + `libmpv` | XDG paths, Freedesktop Secret Service keyring, MPRIS2 D-Bus controls, Wayland/X11 tray, `.deb` & AppImage |
+| **Linux** | Compose Desktop + bundled `libmpv` | XDG paths, Freedesktop Secret Service keyring, MPRIS2 D-Bus controls & remote volume, Wayland/X11 tray, `.deb`, AppImage & Flatpak |
 
 ## Highlights
 
-- **Spotify-Connect-style Continuity:** see and control playback on your other Groove devices, hand off full queues cleanly across any music provider without overlap, or cast to DLNA and Music Assistant speakers. Works zero-config on your home LAN via encrypted peer discovery, plus an optional tiny Docker sidecar (`hub/deploy/`) for away-from-home control and E2E-encrypted search history sync across Navidrome/OpenSubsonic, Jellyfin, Emby, Plex, WebDAV, and LMS (behind a reverse proxy or directly on port `8090` for local-IP / Tailscale setups).
-- **Song Radio & Autoplay:** 20-song incremental `AutoRadio` top-up (`getSimilarSongs` / `getSimilarSongs2` / Instant Mix / Sonic Analysis), **Start Radio** in every track menu, and configurable tap/double-click behavior.
+- **Spotify-Connect-style Continuity & Remote Volume:** see and control playback and volume on your other Groove devices (including Android hardware volume keys / Media Output Switcher and Linux MPRIS2), hand off full queues cleanly across any music provider without overlap, or cast to DLNA and Music Assistant speakers. Works zero-config on your home LAN via encrypted peer discovery, plus an optional tiny Docker sidecar (`hub/deploy/`) for away-from-home control and E2E-encrypted search history sync across Navidrome/OpenSubsonic, Jellyfin, Emby, Plex, WebDAV, and LMS (behind a reverse proxy or directly on port `8090` for local-IP / Tailscale setups).
+- **Gapless Playback, Crossfade & ReplayGain:** true single-deck gapless playback by default, optional equal-power dual-deck crossfading (1–12 s) across every platform, and track/album ReplayGain.
+- **Song Radio & Autoplay:** 20-song incremental `AutoRadio` top-up (`getSimilarSongs` / `getSimilarSongs2` / Instant Mix / Sonic Analysis), seamless 1-tap **Start Radio** in Now Playing and every track menu, and configurable tap/double-click behavior.
 - **Discovery & Missing Music (Aurral & SoulSync):** browse Discover mixes and New Releases, see tracks missing from your albums and artist discographies, and request missing songs or albums directly from Groove.
 - **Synced Lyrics & Full-Window Now Playing:** live synced lyrics across every client, 2- and 3-column Now Playing (Player + Lyrics + Up Next), and drag-reordering / swipe or hover removal in the queue.
-- **Offline Downloads & Home-Network Switching:** download albums and playlists for offline playback, configurable mobile-data bitrate, and automatic LAN ↔ public URL switching on home Wi-Fi.
+- **Offline Downloads, Home-Network Switching & In-App Updates:** download albums and playlists for offline playback, configurable mobile-data bitrate, automatic LAN ↔ public URL switching on home Wi-Fi, and persistent update prompts with in-app downloads on desktop and sideloaded Android.
 - **Easy Device Pairing:** 60-second rotating OTP codes + QR code display and native camera scanners (iOS/Android) to sync settings and credentials securely across devices.
 
 ## Download & Install
@@ -106,7 +107,7 @@ Prebuilt binaries for every release are on the [GitHub Releases](https://github.
   ```
 - **Android (+ Android Auto):** Install `Groove-*.apk`. To use sideloaded Groove in Android Auto, enable **Unknown sources** inside Android Auto's Developer Settings.
 - **Windows:** Run `Groove-*-setup.exe` (bundles audio-only `libmpv-2.dll`).
-- **Linux:** Install `Groove-*-amd64.deb` (`sudo apt install ./Groove-*-amd64.deb`) or make `Groove-*-x86_64.AppImage` executable and run it.
+- **Linux:** Install `Groove-*-amd64.deb` (`sudo apt install ./Groove-*-amd64.deb`), install the Flatpak bundle (`flatpak install --user ./Groove-*-x86_64.flatpak`), or make `Groove-*-x86_64.AppImage` executable and run it (all bundle audio-only `libmpv.so.2`).
 - **iOS / iPadOS:** Sideload `Groove-*-ios-unsigned.ipa` with [SideStore](https://sidestore.io/), [AltStore](https://altstore.io/), or TrollStore, or build directly from `iosApp/Groove.xcodeproj` in Xcode.
 - **Continuity Sidecar (optional):** Docker image at `ghcr.io/filbr/groove-sidecar` supporting Navidrome/OpenSubsonic, Jellyfin, Emby, Plex, WebDAV, and LMS (reverse proxy or direct local-IP port `8090`) — see [`hub/deploy/README.md`](hub/deploy/README.md).
 
