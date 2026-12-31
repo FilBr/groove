@@ -160,6 +160,9 @@ internal fun PlayingSongsGroup() {
     val metered by core.networkMetered.collectAsState()
     val mobileQuality by core.mobileQuality.collectAsState()
     val replayGain by core.replayGain.collectAsState()
+    val audioOutputDevice by core.audioOutputDevice.collectAsState()
+    val audioExclusive by core.audioExclusive.collectAsState()
+    val audioDevices = remember(app.listAudioDevices) { app.listAudioDevices?.invoke().orEmpty() }
     SettingsGroup("Playing songs") {
         ChoiceRow(
             if (wide) "Double-clicking a song" else "Tapping a song",
@@ -202,6 +205,31 @@ internal fun PlayingSongsGroup() {
             ) {
                 core.setReplayGain(it)
                 app.setReplayGain?.invoke(it)
+            }
+        }
+        if (app.setAudioOutputDevice != null && audioDevices.isNotEmpty()) {
+            RowDivider()
+            val selectedDevice = audioDevices.firstOrNull { it.id == audioOutputDevice } ?: audioDevices.first()
+            ChoiceRow(
+                "Audio output",
+                audioDevices,
+                selectedDevice,
+                { it.label },
+                detail = "Switch audio output device without interrupting playback.",
+            ) { dev ->
+                core.setAudioOutputDevice(dev.id)
+                app.setAudioOutputDevice?.invoke(dev.id)
+            }
+        }
+        if (app.setAudioExclusive != null) {
+            RowDivider()
+            ToggleRow(
+                "Exclusive audio mode",
+                "Bypasses the OS mixer (WASAPI / ALSA) for bit-perfect output.",
+                audioExclusive,
+            ) { on ->
+                core.setAudioExclusive(on)
+                app.setAudioExclusive?.invoke(on)
             }
         }
     }
@@ -286,6 +314,8 @@ internal fun PlaybackReset() {
     val metered by core.networkMetered.collectAsState()
     val mobileQuality by core.mobileQuality.collectAsState()
     val replayGain by core.replayGain.collectAsState()
+    val audioOutputDevice by core.audioOutputDevice.collectAsState()
+    val audioExclusive by core.audioExclusive.collectAsState()
     val prefList = if (wide) listOf(prefs.tapPlaysOnlySongPref) else listOf(prefs.tapPlaysOnlySongPref, prefs.swipeLeftPref, prefs.swipeRightPref)
     val changed = prefList.any { !it.isDefault } ||
         app.autoplay ||
@@ -294,6 +324,8 @@ internal fun PlaybackReset() {
         !lrclibFallback ||
         (metered != null && !wide && mobileQuality != StreamQuality.ORIGINAL) ||
         (app.setReplayGain != null && replayGain != ReplayGainMode.OFF) ||
+        (app.setAudioOutputDevice != null && audioOutputDevice != "auto") ||
+        (app.setAudioExclusive != null && audioExclusive) ||
         core.skippedVariants.isNotEmpty() ||
         core.variantDisplay != VariantDisplay.SHOW
     HeaderResetButton(changed) {
@@ -306,6 +338,14 @@ internal fun PlaybackReset() {
         if (app.setReplayGain != null) {
             core.setReplayGain(ReplayGainMode.OFF)
             app.setReplayGain?.invoke(ReplayGainMode.OFF)
+        }
+        if (app.setAudioOutputDevice != null) {
+            core.setAudioOutputDevice("auto")
+            app.setAudioOutputDevice?.invoke("auto")
+        }
+        if (app.setAudioExclusive != null) {
+            core.setAudioExclusive(false)
+            app.setAudioExclusive?.invoke(false)
         }
         core.skippedVariants = emptySet()
         core.variantDisplay = VariantDisplay.SHOW
@@ -553,7 +593,7 @@ internal fun LibraryLayoutsGroup() {
         "Library layouts",
         "You can also switch layout from the View chip on each Library page.",
     ) {
-        LibrarySection.entries.forEachIndexed { i, section ->
+        LibrarySection.layoutSections.forEachIndexed { i, section ->
             if (i > 0) RowDivider()
             ChoiceRow(section.label, LibraryLayout.entries, prefs.libraryLayout(section), { it.label }) {
                 prefs.setLibraryLayout(section, it)

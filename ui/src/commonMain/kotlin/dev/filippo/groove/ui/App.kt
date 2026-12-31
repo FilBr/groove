@@ -187,6 +187,8 @@ internal fun ScreenContent(app: AppState) {
                 is Screen.Album -> AlbumScreen(screen.id)
                 is Screen.Artist -> ArtistScreen(screen.id)
                 is Screen.Playlist -> PlaylistScreen(screen.id)
+                is Screen.Genre -> GenreScreen(screen.name)
+                is Screen.Decade -> DecadeScreen(screen.decade)
                 is Screen.Shelf -> ShelfScreen(screen.type, screen.title)
                 is Screen.SettingsPage -> SettingsPageScreen(screen.section)
                 is Screen.RemoteAlbum -> RemoteAlbumScreen(screen.album)

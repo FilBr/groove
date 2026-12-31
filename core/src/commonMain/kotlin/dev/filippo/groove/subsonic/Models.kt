@@ -29,7 +29,19 @@ internal class Response(
     val topSongs: Songs? = null,
     val song: Song? = null,
     val tokenInfo: TokenInfo? = null,
+    val starred2: Starred2? = null,
+    val genres: GenresList? = null,
+    val songsByGenre: Songs? = null,
 )
+
+@Serializable
+internal class Starred2(val song: List<Song> = emptyList())
+
+@Serializable
+internal class GenresList(val genre: List<SubsonicGenre> = emptyList())
+
+@Serializable
+internal class SubsonicGenre(val value: String = "", val songCount: Int = 0, val albumCount: Int = 0)
 
 @Serializable
 internal class TokenInfo(val username: String? = null)

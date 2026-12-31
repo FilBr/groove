@@ -360,4 +360,46 @@ class LibraryRepositoryTest {
         assertEquals(listOf("Paranoid Android"), repo.search("Paranoid").songs.map { it.title })
         assertEquals(listOf("Deep Focus"), repo.playlists().map { it.name })
     }
+
+    @Test
+    fun queriesFavouritesTopRatedHistoryGenresAndDecades() {
+        seedTwoServers()
+        val comeTogether = CanonicalId("srv-a", "s-come").encode()
+        val paranoid = CanonicalId("srv-b", "bs-paranoid").encode()
+
+        db.updateSongStarred(comeTogether, "2026-12-31T01:00:00Z")
+        db.updateSongStarred(paranoid, "2026-12-31T02:00:00Z")
+        assertEquals(listOf("Paranoid Android", "Come Together"), repo.favouriteSongs().map { it.title })
+
+        db.updateSongStarred(paranoid, null)
+        assertEquals(listOf("Come Together"), repo.favouriteSongs().map { it.title })
+
+        db.updateSongRating(comeTogether, 5)
+        db.updateSongRating(paranoid, 4)
+        assertEquals(listOf("Come Together", "Paranoid Android"), repo.topRatedSongs().map { it.title })
+        assertEquals(listOf("Come Together"), repo.topRatedSongs(minRating = 5).map { it.title })
+
+        db.recordSongPlayed(comeTogether, "2026-12-31T03:00:00Z")
+        db.recordSongPlayed(paranoid, "2026-12-31T04:00:00Z")
+        assertEquals(listOf("Paranoid Android", "Come Together"), repo.recentHistorySongs().map { it.title })
+
+        // Decades fall back to album.year when song.year is null.
+        val decades = repo.decades()
+        assertTrue(decades.any { it.decade == 1960 && it.label == "1960s" })
+        assertTrue(decades.any { it.decade == 1990 && it.label == "1990s" })
+        assertTrue(repo.albumsByDecade(1990).any { it.name == "OK Computer" })
+        assertTrue(repo.songsByDecade(1990).any { it.title == "Paranoid Android" })
+
+        // Seed genre on a song and verify genres / songsByGenre / albumsByGenre.
+        db.transaction { conn ->
+            conn.prepare("UPDATE songs SET genre = 'Rock' WHERE canonical_id = ?").use {
+                it.bindText(1, comeTogether)
+                it.step()
+            }
+        }
+        val genres = repo.genres()
+        assertTrue(genres.any { it.name == "Rock" && it.songCount >= 1 })
+        assertTrue(repo.songsByGenre("Rock").any { it.title == "Come Together" })
+        assertTrue(repo.albumsByGenre("Rock").any { it.name == "Abbey Road" })
+    }
 }

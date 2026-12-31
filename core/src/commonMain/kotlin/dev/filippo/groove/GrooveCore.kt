@@ -1033,13 +1033,64 @@ class GrooveCore internal constructor(
     suspend fun setStarred(id: String, starred: Boolean) {
         val target = resolve(id) ?: throw IllegalStateException("Server not found")
         target.provider.setStarred(target.remoteId, starred)
+        val cid = CanonicalId(target.serverId, target.remoteId).encode()
+        runCatching {
+            libraryDb.updateSongStarred(cid, if (starred) Clock.System.now().toString() else null)
+        }
     }
 
     @Throws(Exception::class)
     suspend fun setRating(id: String, rating: Int) {
         val target = resolve(id) ?: throw IllegalStateException("Server not found")
         target.provider.setRating(target.remoteId, rating)
+        val cid = CanonicalId(target.serverId, target.remoteId).encode()
+        runCatching { libraryDb.updateSongRating(cid, rating) }
     }
+
+    /** Starred / liked songs across all enabled sources (falls back to OpenSubsonic getStarred2 before first sync). */
+    @Throws(Exception::class)
+    suspend fun favouriteSongs(filter: SourceFilter = _sourceFilter.value): List<Song> {
+        val local = library.favouriteSongs(filter)
+        if (local.isNotEmpty() || library.hasSyncedData(filter)) return local
+        return runCatching { client.value?.starredSongs().orEmpty() }.getOrDefault(emptyList())
+    }
+
+    fun topRatedSongs(filter: SourceFilter = _sourceFilter.value, minRating: Int = 4): List<Song> =
+        library.topRatedSongs(filter, minRating)
+
+    fun recentHistorySongs(filter: SourceFilter = _sourceFilter.value): List<Song> =
+        library.recentHistorySongs(filter)
+
+    /** Genres across enabled sources (falls back to OpenSubsonic getGenres before first sync). */
+    @Throws(Exception::class)
+    suspend fun libraryGenres(filter: SourceFilter = _sourceFilter.value): List<dev.filippo.groove.library.GenreSummary> {
+        val local = library.genres(filter)
+        if (local.isNotEmpty() || library.hasSyncedData(filter)) return local
+        return runCatching {
+            client.value?.genres().orEmpty().map { (name, songs, albums) ->
+                dev.filippo.groove.library.GenreSummary(name, songs, albums)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    @Throws(Exception::class)
+    suspend fun genreSongs(genre: String, filter: SourceFilter = _sourceFilter.value): List<Song> {
+        val local = library.songsByGenre(genre, filter)
+        if (local.isNotEmpty() || library.hasSyncedData(filter)) return local
+        return runCatching { client.value?.songsByGenre(genre).orEmpty() }.getOrDefault(emptyList())
+    }
+
+    fun genreAlbums(genre: String, filter: SourceFilter = _sourceFilter.value): List<Album> =
+        library.albumsByGenre(genre, filter)
+
+    fun libraryDecades(filter: SourceFilter = _sourceFilter.value): List<dev.filippo.groove.library.YearBucket> =
+        library.decades(filter)
+
+    fun decadeAlbums(decade: Int, filter: SourceFilter = _sourceFilter.value): List<Album> =
+        library.albumsByDecade(decade, filter)
+
+    fun decadeSongs(decade: Int, filter: SourceFilter = _sourceFilter.value): List<Song> =
+        library.songsByDecade(decade, filter)
 
     private val lrcLib = dev.filippo.groove.lyrics.LrcLibClient(http, cache)
 
@@ -1244,6 +1295,25 @@ class GrooveCore internal constructor(
     fun setReplayGain(mode: ReplayGainMode) {
         store.write("replayGain", mode.name.takeIf { mode != ReplayGainMode.OFF })
         _replayGain.value = mode
+    }
+
+    private val _audioOutputDevice = MutableStateFlow(store.read("audioOutputDevice")?.takeIf { it.isNotBlank() } ?: "auto")
+    /** Selected desktop audio output device ID ("auto" = OS default). */
+    val audioOutputDevice: StateFlow<String> = _audioOutputDevice.asStateFlow()
+
+    fun setAudioOutputDevice(deviceId: String) {
+        val clean = deviceId.trim().ifEmpty { "auto" }
+        store.write("audioOutputDevice", clean.takeIf { it != "auto" })
+        _audioOutputDevice.value = clean
+    }
+
+    private val _audioExclusive = MutableStateFlow(store.read("audioExclusive") == "1")
+    /** Desktop exclusive audio output mode (WASAPI / ALSA bit-perfect bypass). */
+    val audioExclusive: StateFlow<Boolean> = _audioExclusive.asStateFlow()
+
+    fun setAudioExclusive(on: Boolean) {
+        store.write("audioExclusive", if (on) "1" else null)
+        _audioExclusive.value = on
     }
 
     private val _lrclibFallback = MutableStateFlow(store.read("lrclibFallback") != "0")
@@ -2327,6 +2397,14 @@ class GrooveCore internal constructor(
                     }
                 }
                 lastStartMs = Clock.System.now().toEpochMilliseconds()
+                if (song != null && s.playing) {
+                    val target = resolve(song.id)
+                    if (target != null) {
+                        val cid = CanonicalId(target.serverId, target.remoteId).encode()
+                        val iso = Clock.System.now().toString()
+                        launch { runCatching { libraryDb.recordSongPlayed(cid, iso) } }
+                    }
+                }
                 if (_scrobbling.value && song != null && !offline.value) launch {
                     val target = resolve(song.id)
                     if (target != null && target.provider.capabilities.scrobble) {

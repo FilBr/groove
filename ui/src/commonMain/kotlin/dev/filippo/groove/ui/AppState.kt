@@ -26,13 +26,27 @@ import kotlinx.coroutines.launch
 
 enum class Tab(val label: String) { Home("Home"), Discover("Discover"), Search("Search"), Library("Library"), Settings("Settings") }
 
-enum class LibrarySection(val label: String) { Albums("Albums"), Artists("Artists"), Playlists("Playlists") }
+enum class LibrarySection(val label: String, val hasLayout: Boolean = true) {
+    Albums("Albums"),
+    Artists("Artists"),
+    Playlists("Playlists"),
+    Favourites("Favourites", hasLayout = false),
+    Genres("Genres", hasLayout = false),
+    Years("Years", hasLayout = false),
+    History("History", hasLayout = false),
+    ;
+    companion object {
+        val layoutSections: List<LibrarySection> = entries.filter { it.hasLayout }
+    }
+}
 
 sealed interface Screen {
     data class Root(val tab: Tab) : Screen
     data class Album(val id: String) : Screen
     data class Artist(val id: String) : Screen
     data class Playlist(val id: String) : Screen
+    data class Genre(val name: String) : Screen
+    data class Decade(val decade: Int) : Screen
     data class Shelf(val type: String, val title: String) : Screen
     data class SettingsPage(val section: SettingsSection) : Screen
     data class RemoteAlbum(val album: dev.filippo.groove.discover.RemoteAlbum) : Screen
@@ -364,6 +378,10 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     var setVolume: ((Float) -> Unit)? = null
     /** Desktop libmpv ReplayGain hook; null on platforms whose audio engine doesn't support ReplayGain. */
     var setReplayGain: ((dev.filippo.groove.player.ReplayGainMode) -> Unit)? = null
+    /** Desktop audio output device hooks; null on mobile platforms. */
+    var listAudioDevices: (() -> List<dev.filippo.groove.player.AudioOutputDevice>)? = null
+    var setAudioOutputDevice: ((String) -> Unit)? = null
+    var setAudioExclusive: ((Boolean) -> Unit)? = null
     /** True when Continuity volume reports/controls OS system volume instead of in-app gain. */
     var systemVolumeControlled = false
     var volume by mutableStateOf(1f)

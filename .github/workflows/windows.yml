@@ -32,6 +32,19 @@ jobs:
         run: |
           gh release download libmpv-audio-0.42.0 -p libmpv-2.dll -D desktopApp/build/mpv/windows
           ls -l desktopApp/build/mpv/windows
+      - name: Build Windows SMTC helper DLL
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "MSVC Build Tools not found" }
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+          $outDir = (Resolve-Path "desktopApp/build/mpv/windows").Path
+          $src = (Resolve-Path "desktopApp/windows/smtc/groove_smtc.cpp").Path
+          cmd /c "`"$vcvars`" && cl /nologo /O2 /EHsc /LD /std:c++17 /DUNICODE /D_UNICODE `"$src`" /Fe:`"$outDir\groove-smtc.dll`" /link runtimeobject.lib user32.lib ole32.lib"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -ErrorAction SilentlyContinue "$outDir\groove-smtc.exp", "$outDir\groove-smtc.lib", "groove_smtc.obj"
+          Get-Item "$outDir\groove-smtc.dll"
       - run: ./gradlew.bat :desktopApp:createReleaseDistributable --console=plain
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress

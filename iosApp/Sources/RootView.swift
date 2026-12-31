@@ -5,6 +5,13 @@ enum IOSRoute: Hashable {
     case album(String)
     case artist(String)
     case playlist(String)
+    case favourites
+    case topRated
+    case genres
+    case genre(String)
+    case years
+    case decade(Int)
+    case history
     case shelf(type: String, title: String)
     case discoverMix(key: String, name: String)
 }
@@ -897,6 +904,20 @@ extension View {
                 IOSArtistDetailView(client: client, id: id)
             case .playlist(let id):
                 IOSPlaylistDetailView(client: client, id: id)
+            case .favourites:
+                IOSFavouritesView(initialTopRated: false)
+            case .topRated:
+                IOSFavouritesView(initialTopRated: true)
+            case .genres:
+                IOSGenresView()
+            case .genre(let name):
+                IOSGenreDetailView(name: name)
+            case .years:
+                IOSYearsView()
+            case .decade(let decade):
+                IOSDecadeDetailView(decade: decade)
+            case .history:
+                IOSHistoryView()
             case .shelf(let type, let title):
                 IOSShelfAllView(client: client, type: type, title: title)
             case .discoverMix(let key, let name):

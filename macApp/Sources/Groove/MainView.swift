@@ -9,7 +9,7 @@ struct Place: Equatable {
 }
 
 enum SidebarItem: Hashable {
-    case home, discover, albums, artists, playlists
+    case home, discover, albums, artists, playlists, favourites, genres, years, history
     case playlist(String)
 }
 
@@ -17,6 +17,8 @@ enum Route: Hashable {
     case album(String)
     case artist(String)
     case playlist(String)
+    case genre(String)
+    case decade(Int)
     case remoteArtist(RemoteArtist)
     case remoteAlbum(RemoteAlbum)
     case shelf(type: String, title: String)
@@ -107,6 +109,8 @@ struct MainView: View {
                                     case .album(let id): AlbumView(client: client, id: id)
                                     case .artist(let id): ArtistView(client: client, id: id)
                                     case .playlist(let id): PlaylistView(client: client, id: id)
+                                    case .genre(let name): GenreDetailView(name: name)
+                                    case .decade(let decade): DecadeDetailView(decade: decade)
                                     case .remoteArtist(let artist): RemoteArtistView(client: client, artist: artist)
                                     case .remoteAlbum(let album): RemoteAlbumView(client: client, album: album)
                                     case .shelf(let type, let title): AlbumsView(client: client, type: type, kicker: "Home", title: title)
@@ -449,6 +453,10 @@ struct MainView: View {
             case .albums: if model.showDownloaded { DownloadedLibrary(kind: .albums) } else { AlbumsView(client: client, type: albumType).id(albumType) }
             case .artists: if model.showDownloaded { DownloadedLibrary(kind: .artists) } else { ArtistsView(client: client) }
             case .playlists: if model.showDownloaded { DownloadedLibrary(kind: .playlists) } else { PlaylistsView(client: client) }
+            case .favourites: FavouritesView()
+            case .genres: GenresView()
+            case .years: YearsView()
+            case .history: HistoryView()
             case .playlist(let id): PlaylistView(client: client, id: id).id(id)
             }
         }

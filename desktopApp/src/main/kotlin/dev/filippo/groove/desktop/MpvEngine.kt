@@ -50,6 +50,8 @@ class MpvEngine(private val options: Map<String, String> = emptyMap()) : AudioEn
     @Volatile private var running = true
     private var baseVolume = 1f
     private var replayGainMode = "no"
+    private var audioDevice = "auto"
+    private var audioExclusive = false
     private var crossfadeMs = 0L
     private lateinit var activeDeck: Deck
     private var outgoingDeck: Deck? = null
@@ -82,6 +84,8 @@ class MpvEngine(private val options: Map<String, String> = emptyMap()) : AudioEn
             "audio-client-name" to "Groove",
             "volume" to (initialVolume.coerceIn(0f, 1f) * 100f).toString(),
             "replaygain" to replayGainMode,
+            "audio-device" to audioDevice,
+            "audio-exclusive" to if (audioExclusive) "yes" else "no",
         ).plus(options).forEach { (k, v) -> mpv.mpv_set_option_string(handle, k, v) }
         check(mpv.mpv_initialize(handle) >= 0) { "mpv_initialize failed" }
         mpv.mpv_observe_property(handle, 1, "pause", Mpv.FORMAT_FLAG)
@@ -164,6 +168,31 @@ class MpvEngine(private val options: Map<String, String> = emptyMap()) : AudioEn
             replayGainMode = mode
             mpv.mpv_set_property_string(activeDeck.handle, "replaygain", mode)
         }
+    }
+
+    /** Selects an mpv audio output device (e.g. "auto", "wasapi/...", "pipewire/..."). */
+    fun setAudioDevice(deviceId: String) {
+        val clean = deviceId.trim().ifEmpty { "auto" }
+        scope.launch {
+            audioDevice = clean
+            mpv.mpv_set_property_string(activeDeck.handle, "audio-device", clean)
+        }
+    }
+
+    /** Enables or disables WASAPI/ALSA exclusive audio output mode. */
+    fun setAudioExclusive(enabled: Boolean) {
+        scope.launch {
+            audioExclusive = enabled
+            mpv.mpv_set_property_string(activeDeck.handle, "audio-exclusive", if (enabled) "yes" else "no")
+        }
+    }
+
+    /** Returns available mpv audio output devices, always starting with System default ("auto"). */
+    fun listAudioDevices(): List<dev.filippo.groove.player.AudioOutputDevice> {
+        val raw = runCatching {
+            thread.submit<String?> { property("audio-device-list") }.get(1, TimeUnit.SECONDS)
+        }.getOrNull()
+        return parseAudioDevicesJson(raw)
     }
 
     override fun setCrossfadeMs(durationMs: Long) {
@@ -412,6 +441,55 @@ class MpvEngine(private val options: Map<String, String> = emptyMap()) : AudioEn
             options.isEmpty() -> arrayOf("loadfile", url, mode)
             takesIndex -> arrayOf("loadfile", url, mode, "-1", options)
             else -> arrayOf("loadfile", url, mode, options)
+        }
+
+        fun parseAudioDevicesJson(raw: String?): List<dev.filippo.groove.player.AudioOutputDevice> {
+            val fallback = listOf(dev.filippo.groove.player.AudioOutputDevice("auto", "System default"))
+            if (raw.isNullOrBlank()) return fallback
+            val deduped = linkedMapOf<String, dev.filippo.groove.player.AudioOutputDevice>()
+            deduped["auto"] = dev.filippo.groove.player.AudioOutputDevice("auto", "System default")
+            val objects = mutableListOf<String>()
+            var depth = 0
+            var start = -1
+            var inStr = false
+            var escaped = false
+            for (i in raw.indices) {
+                val c = raw[i]
+                if (inStr) {
+                    if (escaped) escaped = false
+                    else if (c == '\\') escaped = true
+                    else if (c == '"') inStr = false
+                } else {
+                    when (c) {
+                        '"' -> inStr = true
+                        '{' -> {
+                            if (depth == 0) start = i
+                            depth++
+                        }
+                        '}' -> {
+                            depth--
+                            if (depth == 0 && start >= 0) {
+                                objects += raw.substring(start, i + 1)
+                                start = -1
+                            }
+                        }
+                    }
+                }
+            }
+            fun field(obj: String, key: String): String? {
+                val m = Regex(""""$key"\s*:\s*"((?:\\.|[^"\\])*)"""").find(obj) ?: return null
+                return m.groupValues[1]
+                    .replace("""\"""", "\"")
+                    .replace("""\\""", "\\")
+                    .replace("""\/""", "/")
+            }
+            for (obj in objects) {
+                val id = field(obj, "name")?.takeIf { it.isNotBlank() } ?: continue
+                val desc = field(obj, "description").orEmpty().trim()
+                val label = if (id == "auto") "System default" else desc.ifEmpty { id }
+                deduped[id] = dev.filippo.groove.player.AudioOutputDevice(id, label)
+            }
+            return deduped.values.toList()
         }
     }
 }

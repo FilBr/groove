@@ -42,6 +42,10 @@ fun LibraryScreen() {
         LibrarySection.Albums -> AlbumsGrid()
         LibrarySection.Artists -> ArtistsGrid()
         LibrarySection.Playlists -> PlaylistsGrid()
+        LibrarySection.Favourites -> FavouritesScreen()
+        LibrarySection.Genres -> GenresScreen()
+        LibrarySection.Years -> YearsScreen()
+        LibrarySection.History -> HistoryScreen()
     }
 }
 

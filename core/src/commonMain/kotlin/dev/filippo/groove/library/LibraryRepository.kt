@@ -51,6 +51,23 @@ data class UnifiedSearchResult(
     val playlists: List<Playlist> = emptyList(),
 )
 
+data class GenreSummary(
+    val name: String,
+    val songCount: Int,
+    val albumCount: Int,
+    val coverArt: String? = null,
+    val coverArtServerId: String? = null,
+)
+
+data class YearBucket(
+    val decade: Int,
+    val label: String,
+    val albumCount: Int,
+    val songCount: Int,
+    val coverArt: String? = null,
+    val coverArtServerId: String? = null,
+)
+
 class LibraryRepository(private val database: LibraryDatabase) {
     val revision: StateFlow<Long> = database.revision
 
@@ -357,6 +374,193 @@ class LibraryRepository(private val database: LibraryDatabase) {
             coverArt = coverSource?.coverArt,
             coverArtServerId = coverSource?.serverId,
         )
+    }
+
+    fun favouriteSongs(filter: SourceFilter = SourceFilter.ALL, limit: Int = 500): List<Song> = database.read { conn ->
+        val where = filterSql(filter)
+        val sql = """
+            SELECT $SONG_COLUMNS FROM songs
+            WHERE ${where.clause} AND starred_at IS NOT NULL AND starred_at != ''
+            ORDER BY starred_at DESC, title COLLATE NOCASE ASC
+            LIMIT ?
+        """.trimIndent()
+        conn.prepare(sql).use { stmt ->
+            val idx = bindStrings(stmt, 1, where.args)
+            stmt.bindInt(idx, limit.coerceAtLeast(0))
+            readList(stmt, ::readSong)
+        }
+    }
+
+    fun topRatedSongs(filter: SourceFilter = SourceFilter.ALL, minRating: Int = 4, limit: Int = 500): List<Song> = database.read { conn ->
+        val where = filterSql(filter)
+        val sql = """
+            SELECT $SONG_COLUMNS FROM songs
+            WHERE ${where.clause} AND COALESCE(user_rating, 0) >= ?
+            ORDER BY user_rating DESC, COALESCE(play_count, 0) DESC, title COLLATE NOCASE ASC
+            LIMIT ?
+        """.trimIndent()
+        conn.prepare(sql).use { stmt ->
+            var idx = bindStrings(stmt, 1, where.args)
+            stmt.bindInt(idx++, minRating.coerceIn(1, 5))
+            stmt.bindInt(idx, limit.coerceAtLeast(0))
+            readList(stmt, ::readSong)
+        }
+    }
+
+    fun recentHistorySongs(filter: SourceFilter = SourceFilter.ALL, limit: Int = 200): List<Song> = database.read { conn ->
+        val where = filterSql(filter)
+        val sql = """
+            SELECT $SONG_COLUMNS FROM songs
+            WHERE ${where.clause} AND played_at IS NOT NULL AND played_at != ''
+            ORDER BY played_at DESC, COALESCE(play_count, 0) DESC
+            LIMIT ?
+        """.trimIndent()
+        conn.prepare(sql).use { stmt ->
+            val idx = bindStrings(stmt, 1, where.args)
+            stmt.bindInt(idx, limit.coerceAtLeast(0))
+            readList(stmt, ::readSong)
+        }
+    }
+
+    fun genres(filter: SourceFilter = SourceFilter.ALL): List<GenreSummary> = database.read { conn ->
+        val where = filterSql(filter, "s.server_id")
+        val sql = """
+            SELECT
+                TRIM(COALESCE(NULLIF(TRIM(s.genre), ''), a.genre)) AS g,
+                COUNT(*) AS song_cnt,
+                COUNT(DISTINCT s.album_canonical_id) AS album_cnt,
+                MAX(CASE WHEN COALESCE(s.cover_art, a.cover_art) IS NOT NULL AND COALESCE(s.cover_art, a.cover_art) != '' THEN s.server_id || '|' || COALESCE(s.cover_art, a.cover_art) END) AS cov
+            FROM songs s
+            LEFT JOIN albums a ON a.canonical_id = s.album_canonical_id
+            WHERE ${where.clause} AND TRIM(COALESCE(NULLIF(TRIM(s.genre), ''), a.genre, '')) != ''
+            GROUP BY LOWER(TRIM(COALESCE(NULLIF(TRIM(s.genre), ''), a.genre)))
+            ORDER BY song_cnt DESC, g COLLATE NOCASE ASC
+        """.trimIndent()
+        conn.prepare(sql).use { stmt ->
+            bindStrings(stmt, 1, where.args)
+            readList(stmt) { s ->
+                val cov = s.getTextOrNull(3)
+                val sep = cov?.indexOf('|') ?: -1
+                val serverId = if (sep > 0) cov!!.substring(0, sep) else null
+                val coverArt = if (sep > 0 && sep + 1 < cov!!.length) cov.substring(sep + 1) else null
+                GenreSummary(
+                    name = s.getText(0),
+                    songCount = s.getInt(1),
+                    albumCount = s.getInt(2),
+                    coverArt = coverArt,
+                    coverArtServerId = serverId,
+                )
+            }
+        }
+    }
+
+    fun songsByGenre(genre: String, filter: SourceFilter = SourceFilter.ALL, limit: Int = 500): List<Song> = database.read { conn ->
+        val where = filterSql(filter, "s.server_id")
+        val sql = """
+            SELECT $QUALIFIED_SONG_COLUMNS FROM songs s
+            LEFT JOIN albums a ON a.canonical_id = s.album_canonical_id
+            WHERE ${where.clause}
+              AND LOWER(TRIM(COALESCE(NULLIF(TRIM(s.genre), ''), a.genre, ''))) = LOWER(TRIM(?))
+            ORDER BY COALESCE(s.play_count, 0) DESC, s.artist_name COLLATE NOCASE ASC, s.title COLLATE NOCASE ASC
+            LIMIT ?
+        """.trimIndent()
+        conn.prepare(sql).use { stmt ->
+            var idx = bindStrings(stmt, 1, where.args)
+            stmt.bindText(idx++, genre)
+            stmt.bindInt(idx, limit.coerceAtLeast(0))
+            readList(stmt, ::readSong)
+        }
+    }
+
+    fun albumsByGenre(genre: String, filter: SourceFilter = SourceFilter.ALL, limit: Int = 200): List<Album> = database.read { conn ->
+        val where = filterSql(filter, "a.server_id")
+        val sql = """
+            SELECT DISTINCT
+                a.canonical_id, a.name, a.artist_name, a.artist_canonical_id, a.cover_art, a.year, a.genre,
+                a.song_count, a.duration, a.play_count, a.user_rating, a.played_at, a.release_types, a.is_compilation, a.musicbrainz_id
+            FROM albums a
+            LEFT JOIN songs s ON s.album_canonical_id = a.canonical_id
+            WHERE ${where.clause}
+              AND (LOWER(TRIM(COALESCE(a.genre, ''))) = LOWER(TRIM(?)) OR LOWER(TRIM(COALESCE(s.genre, ''))) = LOWER(TRIM(?)))
+            ORDER BY COALESCE(a.year, 0) DESC, a.name COLLATE NOCASE ASC
+            LIMIT ?
+        """.trimIndent()
+        conn.prepare(sql).use { stmt ->
+            var idx = bindStrings(stmt, 1, where.args)
+            stmt.bindText(idx++, genre)
+            stmt.bindText(idx++, genre)
+            stmt.bindInt(idx, limit.coerceAtLeast(0))
+            readList(stmt, ::readAlbum)
+        }
+    }
+
+    fun decades(filter: SourceFilter = SourceFilter.ALL): List<YearBucket> = database.read { conn ->
+        val where = filterSql(filter, "s.server_id")
+        val sql = """
+            SELECT
+                (COALESCE(s.year, a.year) / 10) * 10 AS decade,
+                COUNT(DISTINCT s.album_canonical_id) AS album_cnt,
+                COUNT(*) AS song_cnt,
+                MAX(CASE WHEN COALESCE(s.cover_art, a.cover_art) IS NOT NULL AND COALESCE(s.cover_art, a.cover_art) != '' THEN s.server_id || '|' || COALESCE(s.cover_art, a.cover_art) END) AS cov
+            FROM songs s
+            LEFT JOIN albums a ON a.canonical_id = s.album_canonical_id
+            WHERE ${where.clause} AND COALESCE(s.year, a.year) IS NOT NULL AND COALESCE(s.year, a.year) >= 1900 AND COALESCE(s.year, a.year) <= 2100
+            GROUP BY decade
+            ORDER BY decade DESC
+        """.trimIndent()
+        conn.prepare(sql).use { stmt ->
+            bindStrings(stmt, 1, where.args)
+            readList(stmt) { s ->
+                val dec = s.getInt(0)
+                val cov = s.getTextOrNull(3)
+                val sep = cov?.indexOf('|') ?: -1
+                val serverId = if (sep > 0) cov!!.substring(0, sep) else null
+                val coverArt = if (sep > 0 && sep + 1 < cov!!.length) cov.substring(sep + 1) else null
+                YearBucket(
+                    decade = dec,
+                    label = "${dec}s",
+                    albumCount = s.getInt(1),
+                    songCount = s.getInt(2),
+                    coverArt = coverArt,
+                    coverArtServerId = serverId,
+                )
+            }
+        }
+    }
+
+    fun albumsByDecade(decade: Int, filter: SourceFilter = SourceFilter.ALL, limit: Int = 200): List<Album> = database.read { conn ->
+        val where = filterSql(filter)
+        val sql = """
+            SELECT $ALBUM_COLUMNS FROM albums
+            WHERE ${where.clause} AND year >= ? AND year < ?
+            ORDER BY year DESC, name COLLATE NOCASE ASC
+            LIMIT ?
+        """.trimIndent()
+        conn.prepare(sql).use { stmt ->
+            var idx = bindStrings(stmt, 1, where.args)
+            stmt.bindInt(idx++, decade)
+            stmt.bindInt(idx++, decade + 10)
+            stmt.bindInt(idx, limit.coerceAtLeast(0))
+            readList(stmt, ::readAlbum)
+        }
+    }
+
+    fun songsByDecade(decade: Int, filter: SourceFilter = SourceFilter.ALL, limit: Int = 500): List<Song> = database.read { conn ->
+        val where = filterSql(filter, "s.server_id")
+        val sql = """
+            SELECT $QUALIFIED_SONG_COLUMNS FROM songs s
+            LEFT JOIN albums a ON a.canonical_id = s.album_canonical_id
+            WHERE ${where.clause} AND COALESCE(s.year, a.year) >= ? AND COALESCE(s.year, a.year) < ?
+            ORDER BY COALESCE(s.year, a.year) DESC, COALESCE(s.play_count, 0) DESC, s.title COLLATE NOCASE ASC
+            LIMIT ?
+        """.trimIndent()
+        conn.prepare(sql).use { stmt ->
+            var idx = bindStrings(stmt, 1, where.args)
+            stmt.bindInt(idx++, decade)
+            stmt.bindInt(idx++, decade + 10)
+            stmt.bindInt(idx, limit.coerceAtLeast(0))
+            readList(stmt, ::readSong)
+        }
     }
 
     private fun readAlbum(s: SQLiteStatement): Album = Album(

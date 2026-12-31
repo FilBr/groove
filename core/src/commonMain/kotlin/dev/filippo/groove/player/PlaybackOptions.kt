@@ -14,3 +14,6 @@ enum class ReplayGainMode(val mpvValue: String, val label: String) {
     TRACK("track", "Track"),
     ALBUM("album", "Album"),
 }
+
+/** An OS audio output device selectable on desktop clients. */
+data class AudioOutputDevice(val id: String, val label: String)

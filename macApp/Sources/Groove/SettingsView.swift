@@ -971,6 +971,17 @@ private struct PlaybackSettings: View {
                     Text("LRCLIB lyrics fallback")
                     Text("Fetches synced lyrics from LRCLIB when your server has none.")
                 }
+                if !model.macAudioOutputDevices.isEmpty {
+                    Picker("Audio output", selection: Binding(
+                        get: { model.macActiveAudioOutputUID ?? model.macAudioOutputDevices.first?.id ?? "" },
+                        set: { model.selectAudioOutput(uid: $0) }
+                    )) {
+                        ForEach(model.macAudioOutputDevices) { dev in
+                            Text(dev.name).tag(dev.id)
+                        }
+                    }
+                    .onAppear { model.refreshAudioOutputs() }
+                }
             }
             Section {
                 ForEach(TrackVariant.entries, id: \.name) { v in

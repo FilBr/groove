@@ -158,6 +158,20 @@ public final class AppModel {
 
     #if os(macOS)
     @ObservationIgnored private let macSystemVolume = MacSystemVolume()
+    public private(set) var macAudioOutputDevices: [MacAudioOutputDevice] = []
+    public private(set) var macActiveAudioOutputUID: String?
+
+    public func refreshAudioOutputs() {
+        macAudioOutputDevices = macSystemVolume.listOutputDevices()
+        macActiveAudioOutputUID = macSystemVolume.currentOutputDeviceUID()
+    }
+
+    public func selectAudioOutput(uid: String) {
+        if macSystemVolume.setOutputDevice(uid: uid) {
+            macActiveAudioOutputUID = uid
+            core.setAudioOutputDevice(deviceId: uid)
+        }
+    }
     #endif
     @ObservationIgnored private var systemVolumeControlled = false
 
@@ -490,6 +504,7 @@ public final class AppModel {
         macSystemVolume.startObserving { [weak self] pct in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                self.refreshAudioOutputs()
                 if let pct {
                     self.systemVolumeControlled = true
                     self.core.reportLocalVolume(percent: KotlinInt(int: Int32(pct)))
@@ -499,6 +514,7 @@ public final class AppModel {
                 }
             }
         }
+        refreshAudioOutputs()
         #else
         core.bindLocalVolume(initial: KotlinInt(int: Int32((volume * 100).rounded()))) { [weak self] pct in
             let next = Double(pct.intValue) / 100.0

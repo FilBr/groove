@@ -135,7 +135,7 @@ enum class LayoutPreset(val id: String, val label: String, val summary: String) 
             val cur = styles[s.id]?.let { id -> ShelfStyle.entries.firstOrNull { it.id == id } } ?: ShelfStyle.Tiles
             if (cur != shelfStyle(s)) return false
         }
-        for (k in LibrarySection.entries) {
+        for (k in LibrarySection.layoutSections) {
             val cur = styles[k.name.lowercase()]?.let { id -> LibraryLayout.entries.firstOrNull { it.id == id } } ?: LibraryLayout.Grid
             if (cur != libraryLayout(k)) return false
         }
@@ -148,7 +148,7 @@ enum class LayoutPreset(val id: String, val label: String, val summary: String) 
             val v = shelfStyle(s)
             if (v != ShelfStyle.Tiles) put(s.id, v.id)
         }
-        for (k in LibrarySection.entries) {
+        for (k in LibrarySection.layoutSections) {
             val v = libraryLayout(k)
             if (v != LibraryLayout.Grid) put(k.name.lowercase(), v.id)
         }

@@ -3,7 +3,14 @@ import AudioToolbox
 import CoreAudio
 import Foundation
 
-/// Reads, writes, and observes the macOS default audio output device's real system volume.
+/// A CoreAudio output device available on macOS.
+public struct MacAudioOutputDevice: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let deviceId: AudioObjectID
+    public let name: String
+}
+
+/// Reads, writes, and observes the macOS default audio output device's real system volume and available outputs.
 final class MacSystemVolume {
     private var observedDevice: AudioObjectID = kAudioObjectUnknown
     private var onChange: ((Int?) -> Void)?
@@ -162,6 +169,73 @@ final class MacSystemVolume {
         guard AudioObjectIsPropertySettable(dev, &addr, &settable) == noErr, settable.boolValue else { return }
         var value: UInt32 = muted ? 1 : 0
         AudioObjectSetPropertyData(dev, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value)
+    }
+
+    /// Lists all CoreAudio output devices currently attached to this Mac.
+    func listOutputDevices() -> [MacAudioOutputDevice] {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr, size > 0 else {
+            return []
+        }
+        let count = Int(size) / MemoryLayout<AudioObjectID>.size
+        var ids = [AudioObjectID](repeating: kAudioObjectUnknown, count: count)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids) == noErr else {
+            return []
+        }
+        return ids.compactMap { dev -> MacAudioOutputDevice? in
+            guard hasOutputStreams(dev),
+                  let uid = stringProperty(dev, selector: kAudioDevicePropertyDeviceUID),
+                  let name = stringProperty(dev, selector: kAudioObjectPropertyName) else { return nil }
+            return MacAudioOutputDevice(id: uid, deviceId: dev, name: name)
+        }
+    }
+
+    /// Returns the CoreAudio device UID of the current default output device.
+    func currentOutputDeviceUID() -> String? {
+        guard let dev = defaultOutputDevice() else { return nil }
+        return stringProperty(dev, selector: kAudioDevicePropertyDeviceUID)
+    }
+
+    /// Switches macOS's default audio output device to the device matching [uid].
+    @discardableResult
+    func setOutputDevice(uid: String) -> Bool {
+        guard let match = listOutputDevices().first(where: { $0.id == uid }) else { return false }
+        var dev = match.deviceId
+        var addr = Self.defaultOutputAddress
+        return AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, UInt32(MemoryLayout<AudioObjectID>.size), &dev) == noErr
+    }
+
+    private func hasOutputStreams(_ dev: AudioObjectID) -> Bool {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamConfiguration,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(dev, &addr, 0, nil, &size) == noErr, size > 0 else { return false }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { raw.deallocate() }
+        guard AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, raw) == noErr else { return false }
+        let list = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
+        return list.reduce(0) { $0 + Int($1.mNumberChannels) } > 0
+    }
+
+    private func stringProperty(_ dev: AudioObjectID, selector: AudioObjectPropertySelector) -> String? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, &value) == noErr,
+              let cfStr = value?.takeRetainedValue() else { return nil }
+        return cfStr as String
     }
 }
 #endif

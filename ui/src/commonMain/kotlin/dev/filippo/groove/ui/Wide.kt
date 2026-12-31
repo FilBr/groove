@@ -62,8 +62,11 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
@@ -287,6 +290,18 @@ private fun Sidebar(app: AppState, compact: Boolean, modifier: Modifier) {
             SidebarRow("Artists", Icons.Outlined.Mic, null, at(Tab.Library, LibrarySection.Artists), compact) { app.openRoot(Tab.Library, LibrarySection.Artists) }
             SidebarRow("Playlists", Icons.AutoMirrored.Filled.QueueMusic, null, at(Tab.Library, LibrarySection.Playlists), compact) {
                 app.openRoot(Tab.Library, LibrarySection.Playlists)
+            }
+            SidebarRow("Favourites", Icons.Default.FavoriteBorder, null, at(Tab.Library, LibrarySection.Favourites), compact) {
+                app.openRoot(Tab.Library, LibrarySection.Favourites)
+            }
+            SidebarRow("Genres", Icons.Default.Category, null, at(Tab.Library, LibrarySection.Genres), compact) {
+                app.openRoot(Tab.Library, LibrarySection.Genres)
+            }
+            SidebarRow("Years", Icons.Default.CalendarMonth, null, at(Tab.Library, LibrarySection.Years), compact) {
+                app.openRoot(Tab.Library, LibrarySection.Years)
+            }
+            SidebarRow("History", Icons.Default.History, null, at(Tab.Library, LibrarySection.History), compact) {
+                app.openRoot(Tab.Library, LibrarySection.History)
             }
             if (playlists.isNotEmpty()) {
                 val expanded = app.prefs.playlistsExpanded
@@ -800,6 +815,37 @@ private fun BarDevices(app: AppState, accent: Color) {
             Column(Modifier.width(320.dp).padding(horizontal = 10.dp, vertical = 4.dp)) {
                 Kicker("Play on", Modifier.padding(start = 6.dp, bottom = 6.dp), size = 9.sp)
                 DeviceList { open = false }
+                val outputs = remember(open, app.listAudioDevices) { if (open) app.listAudioDevices?.invoke().orEmpty() else emptyList() }
+                if (outputs.size > 1 && app.setAudioOutputDevice != null) {
+                    val activeOut by app.core.audioOutputDevice.collectAsState()
+                    Kicker("Audio output", Modifier.padding(start = 6.dp, top = 14.dp, bottom = 6.dp), size = 9.sp)
+                    outputs.forEach { dev ->
+                        val selected = dev.id == activeOut
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) accent.copy(alpha = 0.16f) else Color.Transparent)
+                                .tap {
+                                    app.core.setAudioOutputDevice(dev.id)
+                                    app.setAudioOutputDevice?.invoke(dev.id)
+                                    open = false
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Default.Speaker, null, Modifier.size(16.dp), tint = if (selected) accent else Ink.secondary)
+                            Text(
+                                dev.label,
+                                Modifier.weight(1f),
+                                style = body(13.sp, if (selected) FontWeight.SemiBold else FontWeight.Normal, if (selected) Color.White else Ink.secondary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

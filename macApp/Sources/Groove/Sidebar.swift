@@ -30,6 +30,10 @@ struct Sidebar: View {
                     row("Albums", icon: "square.stack", item: .albums)
                     row("Artists", icon: "music.mic", item: .artists)
                     row("Playlists", icon: "music.note.list", item: .playlists)
+                    row("Favourites", icon: "heart", item: .favourites)
+                    row("Genres", icon: "guitars", item: .genres)
+                    row("Years", icon: "calendar", item: .years)
+                    row("History", icon: "clock.arrow.circlepath", item: .history)
 
                     if !playlists.isEmpty {
                         Button { withAnimation(.snappy) { playlistsExpanded.toggle() } } label: {

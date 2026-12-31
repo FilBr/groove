@@ -284,6 +284,20 @@ class SubsonicClient(
     suspend fun randomSongs(size: Int = 50): List<Song> =
         call("getRandomSongs", mapOf("size" to size)).randomSongs?.song.orEmpty()
 
+    @Throws(Exception::class)
+    suspend fun starredSongs(): List<Song> =
+        call("getStarred2", cached = true).starred2?.song.orEmpty()
+
+    @Throws(Exception::class)
+    suspend fun genres(): List<Triple<String, Int, Int>> =
+        call("getGenres", cached = true).genres?.genre.orEmpty()
+            .filter { it.value.isNotBlank() }
+            .map { Triple(it.value.trim(), it.songCount, it.albumCount) }
+
+    @Throws(Exception::class)
+    suspend fun songsByGenre(genre: String, count: Int = 200, offset: Int = 0): List<Song> =
+        call("getSongsByGenre", mapOf("genre" to genre, "count" to count, "offset" to offset), cached = true).songsByGenre?.song.orEmpty()
+
     /** OpenSubsonic structured lyrics (synced preferred), falling back to the legacy plain-text endpoint. */
     @Throws(Exception::class)
     suspend fun lyrics(song: Song): Lyrics? {

@@ -470,6 +470,7 @@ struct DevicePicker: View {
     var body: some View {
         Button {
             model.findSpeakersIfStale()
+            model.refreshAudioOutputs()
             open.toggle()
         } label: {
             Image(systemName: model.castTarget != nil ? "hifispeaker.fill" : "airplayaudio")
@@ -518,9 +519,19 @@ struct DevicePicker: View {
                     }
                 }
 
-                popoverSection("AirPlay & Bluetooth Audio") {
+                popoverSection("Audio Output & AirPlay") {
+                    ForEach(model.macAudioOutputDevices) { dev in
+                        popoverRow(
+                            dev.name,
+                            symbol: "hifispeaker",
+                            selected: model.macActiveAudioOutputUID == dev.id
+                        ) {
+                            model.selectAudioOutput(uid: dev.id)
+                            open = false
+                        }
+                    }
                     HStack(spacing: 8) {
-                        Text("Audio output")
+                        Text("AirPlay")
                             .font(.system(size: 13))
                             .foregroundStyle(.white.opacity(0.9))
                         Spacer()

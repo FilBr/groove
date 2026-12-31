@@ -147,6 +147,19 @@
           "composePattern": "replayGain"
         },
         {
+          "id": "audioOutputDevice",
+          "platforms": ["macos", "windows", "linux"],
+          "synced": false,
+          "macPattern": "macAudioOutputDevices|Audio output",
+          "composePattern": "audioOutputDevice|Audio output"
+        },
+        {
+          "id": "audioExclusive",
+          "platforms": ["windows", "linux"],
+          "synced": false,
+          "composePattern": "audioExclusive|Exclusive audio mode"
+        },
+        {
           "id": "swipeLeft",
           "prefKey": { "ios": "ui.swipeLeft", "compose": "swipeLeft" },
           "platforms": ["ios", "android"],

@@ -94,12 +94,18 @@ fun main(args: Array<String>) {
     }
     val app = AppState(core, System.getProperty("groove.version") ?: "dev")
     var mpris: MprisService? = null
+    var smtc: WindowsSmtc? = null
     app.setVolume = { level ->
         engine.setVolume(level)
         mpris?.updateVolume()
     }
     app.setReplayGain = { engine.setReplayGain(it.mpvValue) }
     engine.setReplayGain(core.replayGain.value.mpvValue)
+    app.listAudioDevices = { engine.listAudioDevices() }
+    app.setAudioOutputDevice = { engine.setAudioDevice(it) }
+    app.setAudioExclusive = { engine.setAudioExclusive(it) }
+    engine.setAudioDevice(core.audioOutputDevice.value)
+    engine.setAudioExclusive(core.audioExclusive.value)
     app.restoreVolume()
     val systemVolume = if (!demo) SystemVolume.forOs(os) else null
     val initialSysVol = systemVolume?.getPercent()
@@ -131,6 +137,9 @@ fun main(args: Array<String>) {
         if (!ok) app.showMessage("Couldn't launch the update installer.")
     }
     if (!demo) core.updater.checkOnLaunch(app.version, app.preferAppImage)
+    if (os == DesktopOs.WINDOWS) {
+        smtc = WindowsSmtc.start(core, paths.coverCacheDir)
+    }
     if (os == DesktopOs.LINUX) {
         mpris = MprisService.start(
             core = core,
@@ -163,6 +172,7 @@ fun main(args: Array<String>) {
             GrooveTray.remove()
             linuxTray?.close()
             mpris?.close()
+            smtc?.close()
             systemVolumeWatch?.close()
             systemVolume?.close()
             runBlocking { runCatching { core.saveSession() } }

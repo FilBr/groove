@@ -297,6 +297,40 @@ class LibraryDatabase(
         }
     }
 
+    /** Updates a song's starred state locally so Favourites reflects toggles immediately. */
+    fun updateSongStarred(canonicalId: String, starredAt: String?) = transaction { conn ->
+        conn.prepare("UPDATE songs SET starred_at = ? WHERE canonical_id = ?").use { stmt ->
+            stmt.bindTextOrNull(1, starredAt)
+            stmt.bindText(2, canonicalId)
+            stmt.step()
+        }
+    }
+
+    /** Updates a song's rating locally so Top Rated reflects changes immediately. */
+    fun updateSongRating(canonicalId: String, rating: Int) = transaction { conn ->
+        conn.prepare("UPDATE songs SET user_rating = ? WHERE canonical_id = ?").use { stmt ->
+            if (rating > 0) stmt.bindInt(1, rating) else stmt.bindNull(1)
+            stmt.bindText(2, canonicalId)
+            stmt.step()
+        }
+    }
+
+    /** Records a local play timestamp and increments play_count so Listening History stays live. */
+    fun recordSongPlayed(canonicalId: String, playedAtIso: String) = transaction { conn ->
+        conn.prepare("UPDATE songs SET played_at = ?, play_count = COALESCE(play_count, 0) + 1 WHERE canonical_id = ?").use { stmt ->
+            stmt.bindText(1, playedAtIso)
+            stmt.bindText(2, canonicalId)
+            stmt.step()
+        }
+        conn.prepare(
+            "UPDATE albums SET played_at = ? WHERE canonical_id = (SELECT album_canonical_id FROM songs WHERE canonical_id = ?)",
+        ).use { stmt ->
+            stmt.bindText(1, playedAtIso)
+            stmt.bindText(2, canonicalId)
+            stmt.step()
+        }
+    }
+
     private fun deleteServerEntities(conn: SQLiteConnection, serverId: String) {
         conn.prepare(
             "DELETE FROM playlist_entries WHERE playlist_canonical_id IN (SELECT canonical_id FROM playlists WHERE server_id = ?)",
