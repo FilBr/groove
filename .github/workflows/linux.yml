@@ -29,7 +29,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            dpkg-dev fakeroot desktop-file-utils appstream libfuse2 python3-yaml flatpak flatpak-builder
+            dpkg-dev fakeroot desktop-file-utils appstream libfuse2 python3-yaml flatpak flatpak-builder elfutils
 
       - name: Bundle audio-only libmpv.so.2 (built by libmpv.yml)
         env:

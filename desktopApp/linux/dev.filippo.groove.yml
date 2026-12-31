@@ -20,6 +20,9 @@ finish-args:
 modules:
   - name: groove
     buildsystem: simple
+    build-options:
+      strip: false
+      no-debuginfo: true
     build-commands:
       - mkdir -p /app/opt/groove /app/bin /app/lib
       - cp -r groove-dist/* /app/opt/groove/
