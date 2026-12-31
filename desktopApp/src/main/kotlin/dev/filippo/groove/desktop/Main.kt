@@ -167,16 +167,23 @@ fun main(args: Array<String>) {
         CoroutineScope(Dispatchers.Default).launch { runCatching { core.setUpFromDevice(code) }.onFailure { println("GROOVE_JOIN failed: ${redact(it.message)}") } }
     }
 
+    val cleanedUp = java.util.concurrent.atomic.AtomicBoolean(false)
+    fun cleanupOnShutdown() {
+        if (!cleanedUp.compareAndSet(false, true)) return
+        GrooveTray.remove()
+        linuxTray?.close()
+        mpris?.close()
+        smtc?.close()
+        systemVolumeWatch?.close()
+        systemVolume?.close()
+        runBlocking { kotlinx.coroutines.withTimeoutOrNull(2_000) { runCatching { core.saveSession() } } }
+        engine.release()
+    }
+    Runtime.getRuntime().addShutdownHook(Thread({ cleanupOnShutdown() }, "groove-shutdown"))
+
     application {
         fun quit() {
-            GrooveTray.remove()
-            linuxTray?.close()
-            mpris?.close()
-            smtc?.close()
-            systemVolumeWatch?.close()
-            systemVolume?.close()
-            runBlocking { runCatching { core.saveSession() } }
-            engine.release()
+            cleanupOnShutdown()
             exitApplication()
         }
         // Keep Groove playing in the tray on Windows, and on Linux when a StatusNotifierHost is registered.

@@ -39,8 +39,8 @@ private val Verified = AttributeKey<Pair<String, String>>("verified")
 
 fun Application.sidecarModule(sidecar: Sidecar, verifier: Verifier) {
     install(WebSockets) {
-        pingPeriod = 20.seconds
-        timeout = 45.seconds
+        pingPeriod = 10.seconds
+        timeout = 20.seconds
         maxFrameSize = 1L shl 20
     }
     routing {

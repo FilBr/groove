@@ -43,6 +43,7 @@ internal data class SidecarWire(
     val name: String? = null,
     val body: String? = null,
     val user: String? = null,
+    val peers: List<String>? = null,
 )
 
 /** One candidate sidecar endpoint + the headers needed to probe `/health` and authenticate `/ws`. */
@@ -198,6 +199,12 @@ internal class SidecarLink(
     /** A message from another of this user's devices: sender id, kind, body. */
     var onMessage: ((String, String, String) -> Unit)? = null
 
+    /** Fired when a peer's WebSocket connection to the sidecar drops (quit, shutdown, or timeout). */
+    var onPeerGone: ((String) -> Unit)? = null
+
+    /** Fired on sidecar catch-up with the set of currently connected peer device IDs. */
+    var onReadyPeers: ((Set<String>) -> Unit)? = null
+
     /** Caught up: a good moment to send this device's copy of the shared documents. */
     var onReady: (() -> Unit)? = null
 
@@ -280,9 +287,11 @@ internal class SidecarLink(
                     when (wire.t) {
                         "ok" -> _connected.value = true
                         "ready" -> {
+                            wire.peers?.let { onReadyPeers?.invoke(it.toSet()) }
                             onReady?.invoke()
                             _ready.tryEmit(Unit)
                         }
+                        "gone" -> if (wire.from != null) onPeerGone?.invoke(wire.from)
                         "msg" -> if (wire.from != null && wire.kind != null && wire.body != null) onMessage?.invoke(wire.from, wire.kind, wire.body)
                         "doc" -> if (wire.name != null && wire.body != null) onDoc?.invoke(wire.name, wire.body)
                         "err" -> println("Groove sidecar: ${wire.body}")

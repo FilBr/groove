@@ -193,6 +193,7 @@ class GrooveContinuity internal constructor(
         store.write(KEY_PAUSED_AT, at.toString())
     }
     private var statuses: Map<String, DeviceStatus> = emptyMap()
+    private var lanSeen: Map<String, Long> = emptyMap()
     private var online: Map<String, DeviceStatus> = emptyMap()
     private var outbox: List<ServerCommand> = emptyList()
     private val executed = LinkedHashSet<String>()
@@ -210,10 +211,13 @@ class GrooveContinuity internal constructor(
 
     override fun start() {
         restoreCache()
-        sync?.onMessage = { from, kind, body -> if (kind == KIND) scope.launch { receive(from, body) } }
+        sync?.onMessage = { from, kind, body -> if (kind == KIND) scope.launch { receive(from, body, viaLan = true) } }
         sync?.onPeerFound = { publishRequests.tryEmit(Unit) }
-        sidecar?.onMessage = { from, kind, body -> if (kind == KIND) scope.launch { receive(from, body) } }
+        sidecar?.onMessage = { from, kind, body -> if (kind == KIND) scope.launch { receive(from, body, viaLan = false) } }
+        sidecar?.onPeerGone = { from -> scope.launch { peerGone(from) } }
+        sidecar?.onReadyPeers = { peers -> scope.launch { reconcileSidecarPeers(peers) } }
         jobs += scope.launch { sidecar?.ready?.collect { publishRequests.tryEmit(Unit) } }
+        jobs += scope.launch { foreground.drop(1).collect { fg -> if (fg) stateLock.withLock { refresh() } } }
         queueMemory.onTakenOver = { takenOver(it) }
         jobs += scope.launch { publishLoop() }
         jobs += scope.launch { volumePublishLoop() }
@@ -445,7 +449,7 @@ class GrooveContinuity internal constructor(
         publishRequests.tryEmit(Unit)
     }
 
-    private suspend fun receive(from: String, body: String) {
+    private suspend fun receive(from: String, body: String, viaLan: Boolean = false) {
         val status = runCatching { json.decodeFromString(DeviceStatus.serializer(), body) }.getOrNull() ?: return
         // Only this user's devices count, even inside the same sync group.
         if (status.id != from || status.id == deviceId || !status.user.matches(me())) return
@@ -456,7 +460,13 @@ class GrooveContinuity internal constructor(
             if (!status.bye && (statuses[from]?.at ?: 0) > status.at) return
             isNew = from !in online
             val receivedAt = now()
-            statuses = if (status.bye) statuses - from else statuses + (from to status.copy(seen = receivedAt))
+            if (status.bye) {
+                statuses = statuses - from
+                lanSeen = lanSeen - from
+            } else {
+                statuses = statuses + (from to status.copy(seen = receivedAt))
+                if (viaLan) lanSeen = lanSeen + (from to receivedAt)
+            }
             refresh()
             // Compare command age on the sender's clock so wall-clock skew across devices never drops commands.
             due = status.cmds.filter { it.to == deviceId && it.id !in executed && (status.at - it.at) in -5_000 until COMMAND_TTL_MS }
@@ -467,6 +477,33 @@ class GrooveContinuity internal constructor(
         // Lets a device that just appeared learn about this one right away.
         if (isNew && !status.bye) publishRequests.tryEmit(Unit)
         due.forEach(::execute)
+    }
+
+    /** Immediately clears a peer whose sidecar WebSocket disconnected (e.g. shutdown or crash). */
+    private suspend fun peerGone(from: String) {
+        if (from == deviceId) return
+        stateLock.withLock {
+            if (from !in statuses) return
+            val recentLan = lanSeen[from]?.let { now() - it < LAN_GRACE_MS } == true
+            if (recentLan) return
+            statuses = statuses - from
+            lanSeen = lanSeen - from
+            refresh()
+        }
+    }
+
+    /** Drops cached/stale remote peers that are absent after a fresh sidecar sync. */
+    private suspend fun reconcileSidecarPeers(connectedPeers: Set<String>) {
+        stateLock.withLock {
+            val now = now()
+            val stale = statuses.keys.filter { id ->
+                id !in connectedPeers && (lanSeen[id]?.let { now - it < LAN_GRACE_MS } != true)
+            }
+            if (stale.isEmpty()) return
+            statuses = statuses - stale.toSet()
+            lanSeen = lanSeen - stale.toSet()
+            refresh()
+        }
     }
 
     /** Drops devices that went quiet. */
@@ -481,7 +518,11 @@ class GrooveContinuity internal constructor(
 
     private suspend fun refresh() {
         val now = now()
-        statuses = statuses.filterValues { now - it.seen < ONLINE_MS }
+        statuses = statuses.filterValues { st ->
+            val ttl = if (st.playing) PLAYING_ONLINE_MS else ONLINE_MS
+            now - st.seen < ttl
+        }
+        lanSeen = lanSeen.filterKeys { it in statuses }
         online = statuses
         _devices.value = listOf(DeviceInfo(deviceId, deviceName, platform)) +
             online.values.sortedBy { it.name }.map { DeviceInfo(it.id, it.name, it.platform) }
@@ -493,7 +534,10 @@ class GrooveContinuity internal constructor(
         val key = cacheKey ?: return
         val cache = store.read(key)?.let { runCatching { json.decodeFromString(ContinuityCache.serializer(), it) }.getOrNull() } ?: return
         val now = now()
-        statuses = cache.statuses.filter { it.id != deviceId && now - it.seen < ONLINE_MS }.associateBy { it.id }
+        statuses = cache.statuses.filter {
+            val ttl = if (it.playing) PLAYING_ONLINE_MS else ONLINE_MS
+            it.id != deviceId && now - it.seen < ttl
+        }.associateBy { it.id }
         online = statuses
         if (online.isEmpty()) return
         _devices.value = listOf(DeviceInfo(deviceId, deviceName, platform)) +
@@ -662,7 +706,7 @@ class GrooveContinuity internal constructor(
     private suspend fun publishLoop() {
         val heartbeat = flow {
             while (true) {
-                delay(HEARTBEAT_MS)
+                delay(if (player.state.value.playing) PLAYING_HEARTBEAT_MS else HEARTBEAT_MS)
                 if (foreground.value || player.state.value.playing) {
                     sync?.announce()
                     emit(Unit)
@@ -798,8 +842,11 @@ class GrooveContinuity internal constructor(
         const val CATCH_UP_MS = 400L
         const val RELEASE_WAIT_MS = 3_000L
         const val HEARTBEAT_MS = 30_000L
+        const val PLAYING_HEARTBEAT_MS = 10_000L
         const val ONLINE_MS = 75_000L
-        const val EXPIRE_EVERY_MS = 15_000L
+        const val PLAYING_ONLINE_MS = 25_000L
+        const val LAN_GRACE_MS = 5_000L
+        const val EXPIRE_EVERY_MS = 5_000L
         const val COMMAND_TTL_MS = 20_000L
         const val MAX_EXECUTED = 500
         const val PAUSED_ACTIVE_MS = 10 * 60_000L

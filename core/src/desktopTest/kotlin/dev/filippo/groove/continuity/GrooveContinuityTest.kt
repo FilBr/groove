@@ -505,6 +505,39 @@ class GrooveContinuityTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun abruptSidecarDisconnectClearsRemotePlayingImmediately() = runBlocking(Dispatchers.Default) {
+        val verifier = Verifier { auth -> auth.username?.takeIf { md5Hex("pw-$it" + auth.salt) == auth.token } }
+        val server = embeddedServer(Netty, port = DISCONNECT_PORT) { sidecarModule(Sidecar(MemoryDocStore()), verifier) }.start(wait = false)
+        val scopeA = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val scopeB = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val url = "http://127.0.0.1:$DISCONNECT_PORT"
+            val a = device(scopeA, "WIN", "filippo", null, url, sidecar = true)
+            val b = device(scopeB, "PHONE", "filippo", null, url, sidecar = true)
+            a.continuity.start()
+            b.continuity.start()
+
+            a.player.load(listOf(Song("s1", "One", duration = 180)))
+            waitFor("PHONE to see WIN playing") {
+                b.continuity.activeDeviceId.value == "WIN" && b.continuity.remote.value?.state?.playing == true
+            }
+
+            // Simulate abrupt power-off / crash on WIN (no bye=true sent; WebSocket just drops).
+            scopeA.cancel()
+
+            waitFor("PHONE to clear WIN immediately on sidecar disconnect") {
+                b.continuity.activeDeviceId.value == "PHONE" &&
+                    b.continuity.remote.value == null &&
+                    b.continuity.devices.value.none { it.id == "WIN" }
+            }
+        } finally {
+            scopeA.cancel()
+            scopeB.cancel()
+            server.stop(0, 0)
+        }
+    }
 }
 
 private const val TEST_PORT = 47924
@@ -515,5 +548,6 @@ private const val RESTART_CLAIM_PORT = 47928
 private const val CLOCK_SKEW_PORT = 47929
 private const val NON_SUBSONIC_PORT = 47930
 private const val VOLUME_PORT = 47931
+private const val DISCONNECT_PORT = 47932
 
 private fun md5Hex(text: String) = MessageDigest.getInstance("MD5").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }

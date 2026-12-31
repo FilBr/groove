@@ -24,6 +24,7 @@ internal data class Wire(
     val name: String? = null,
     val body: String? = null,
     val user: String? = null,
+    val peers: List<String>? = null,
 )
 
 /** Shared documents kept per user, e.g. search history. */
@@ -83,7 +84,7 @@ class Sidecar(private val docs: DocStore, private val maxDevicesPerUser: Int = 1
                 docs.read(user, name)?.takeIf(SEALED_DOC::matches)?.let { conn.send(Wire("doc", name = name, body = it)) }
             }
             room.latest.filterKeys { it.first != device }.values.forEach { conn.outbox.trySend(it) }
-            conn.send(Wire("ready"))
+            conn.send(Wire("ready", peers = room.conns.keys.filter { it != device }))
             true
         }
         if (!accepted) {
@@ -111,6 +112,8 @@ class Sidecar(private val docs: DocStore, private val maxDevicesPerUser: Int = 1
                 if (room.conns[device] === conn) {
                     room.conns.remove(device)
                     room.latest.keys.removeAll { it.first == device }
+                    val gone = encode(Wire("gone", from = device))
+                    room.conns.values.forEach { it.outbox.trySend(gone) }
                 }
                 conn.outbox.close()
                 if (room.conns.isEmpty()) rooms.remove(user)
