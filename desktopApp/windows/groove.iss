@@ -3,6 +3,9 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+#ifndef FileVersion
+  #define FileVersion AppVersion
+#endif
 #ifndef AppDir
   #define AppDir "..\build\compose\binaries\main-release\app\Groove"
 #endif
@@ -16,7 +19,7 @@ AppName=Groove
 AppVersion={#AppVersion}
 AppVerName=Groove {#AppVersion}
 AppPublisher=Filippo
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#FileVersion}
 DefaultDirName={autopf}\Groove
 DefaultGroupName=Groove
 DisableDirPage=no

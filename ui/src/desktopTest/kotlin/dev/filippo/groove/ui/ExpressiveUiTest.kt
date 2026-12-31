@@ -60,7 +60,7 @@ class ExpressiveUiTest {
     fun expressiveChromeAndControlsRenderCleanly() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val core = GrooveCore(MemoryStore(), FakeEngine(), "android", "Pixel", scope, null, dev.filippo.groove.library.LibraryDatabase.IN_MEMORY_PATH)
-        val app = AppState(core, version = "0.4.0")
+        val app = AppState(core, version = "0.5.0-beta.1")
         assertFalse(app.prefs.materialExpressive)
         app.prefs.materialExpressive = true
         assertTrue(app.prefs.materialExpressive)
@@ -119,7 +119,7 @@ class ExpressiveUiTest {
         }
         // Play Currents -> Let It Happen at 1:32 so WavySeekBar + morphing Pause squircle + synced lyrics show cleanly.
         core.player.load(dev.filippo.groove.demo.DemoFixtures.defaultQueueSongs(), startIndex = 0, positionMs = 92_000L, play = true)
-        val app = AppState(core, version = "0.4.0")
+        val app = AppState(core, version = "0.5.0-beta.1")
         app.prefs.materialExpressive = true
         app.prefs.dynamicColor = false
 
