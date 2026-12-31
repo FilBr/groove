@@ -70,7 +70,7 @@ jobs:
         env:
           TAG: ${{ inputs.release || inputs.tag }}
         run: |
-          version=${TAG#v}; [[ $version =~ ^[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.]+)?$ ]] || version=0.5.0-beta.1
+          version=${TAG#v}; [[ $version =~ ^[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.]+)?$ ]] || version=0.5.0-beta.2
           mkdir -p out AppDir/usr/lib AppDir/usr/share/metainfo
           cp -r desktopApp/build/compose/binaries/main-release/app/Groove AppDir/usr/groove
           cp desktopApp/build/mpv/linux/libmpv.so.2 AppDir/usr/lib/libmpv.so.2
@@ -95,7 +95,7 @@ jobs:
         env:
           TAG: ${{ inputs.release || inputs.tag }}
         run: |
-          version=${TAG#v}; [[ $version =~ ^[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.]+)?$ ]] || version=0.5.0-beta.1
+          version=${TAG#v}; [[ $version =~ ^[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.]+)?$ ]] || version=0.5.0-beta.2
           flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
           mkdir -p out
