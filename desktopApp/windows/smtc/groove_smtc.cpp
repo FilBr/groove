@@ -151,7 +151,10 @@ void applyPending(SmtcContext* ctx) {
                 HSTRING hAlbum = makeHString(copy.album);
                 music->put_Title(hTitle);
                 music->put_Artist(hArtist);
-                music->put_AlbumTitle(hAlbum);
+                ComPtr<IMusicDisplayProperties2> music2;
+                if (SUCCEEDED(music.As(&music2)) && music2) {
+                    music2->put_AlbumTitle(hAlbum);
+                }
                 WindowsDeleteString(hTitle);
                 WindowsDeleteString(hArtist);
                 WindowsDeleteString(hAlbum);
