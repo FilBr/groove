@@ -101,8 +101,26 @@ fun main(args: Array<String>) {
     app.setReplayGain = { engine.setReplayGain(it.mpvValue) }
     engine.setReplayGain(core.replayGain.value.mpvValue)
     app.restoreVolume()
-    core.bindLocalVolume((app.volume * 100f).toInt()) { percent ->
-        javax.swing.SwingUtilities.invokeLater { app.changeVolume(percent / 100f) }
+    val systemVolume = if (!demo) SystemVolume.forOs(os) else null
+    val initialSysVol = systemVolume?.getPercent()
+    var systemVolumeWatch: AutoCloseable? = null
+    if (systemVolume != null && initialSysVol != null) {
+        app.systemVolumeControlled = true
+        core.bindLocalVolume(initialSysVol) { percent ->
+            if (systemVolume.setPercent(percent)) {
+                core.reportLocalVolume(percent)
+                javax.swing.SwingUtilities.invokeLater {
+                    if (app.volume < 0.99f) app.changeVolume(1f)
+                }
+            }
+        }
+        systemVolumeWatch = systemVolume.watch { percent ->
+            core.reportLocalVolume(percent)
+        }
+    } else {
+        core.bindLocalVolume((app.volume * 100f).toInt()) { percent ->
+            javax.swing.SwingUtilities.invokeLater { app.changeVolume(percent / 100f) }
+        }
     }
     val mac = os == DesktopOs.MACOS
     app.searchShortcut = if (mac) "⌘F" else "Ctrl+F"
@@ -145,6 +163,8 @@ fun main(args: Array<String>) {
             GrooveTray.remove()
             linuxTray?.close()
             mpris?.close()
+            systemVolumeWatch?.close()
+            systemVolume?.close()
             runBlocking { runCatching { core.saveSession() } }
             engine.release()
             exitApplication()

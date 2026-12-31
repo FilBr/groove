@@ -964,6 +964,13 @@ private struct PlaybackSettings: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                Toggle(isOn: Binding(
+                    get: { model.lrclibFallback },
+                    set: { model.setLrclibFallback($0) }
+                )) {
+                    Text("LRCLIB lyrics fallback")
+                    Text("Fetches synced lyrics from LRCLIB when your server has none.")
+                }
             }
             Section {
                 ForEach(TrackVariant.entries, id: \.name) { v in
@@ -989,11 +996,12 @@ private struct PlaybackSettings: View {
             } footer: {
                 Footer("Skipped in shuffle and autoplay based on track titles such as “Song (Live)” or “Song - Acoustic”. Live albums always show every track.")
             }
-            ResetSettingsSection(changed: doubleClick != nil || model.autoplay || !model.scrobbling || model.crossfadeSeconds != 0 || !skipped.isEmpty || display != .show) {
+            ResetSettingsSection(changed: doubleClick != nil || model.autoplay || !model.scrobbling || model.crossfadeSeconds != 0 || !model.lrclibFallback || !skipped.isEmpty || display != .show) {
                 doubleClick = nil
                 model.autoplay = false
                 model.core.setScrobbling(on: true)
                 model.core.setCrossfadeSeconds(seconds: 0)
+                model.setLrclibFallback(true)
                 model.core.skippedVariants = []
                 model.core.variantDisplay = .show
                 variantsChanged()

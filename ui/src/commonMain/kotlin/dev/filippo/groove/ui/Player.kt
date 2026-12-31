@@ -53,6 +53,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AllInclusive
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Devices
@@ -550,6 +551,7 @@ private fun PlayerActions(p: Palette, modifier: Modifier = Modifier) {
                     app.showMessage("Starting radio from ${it.title}")
                 }
             }
+            SleepTimerButton(p.accent, wide = false)
         }
         PillButton(
             if (app.playerPage == PlayerPage.Queue) "Back to cover" else "Up next",
@@ -557,6 +559,95 @@ private fun PlayerActions(p: Palette, modifier: Modifier = Modifier) {
         ) { app.playerPage = if (app.playerPage == PlayerPage.Queue) PlayerPage.Cover else PlayerPage.Queue }
         BarIcon(Icons.Default.Lyrics, "Lyrics", on = app.playerPage == PlayerPage.Lyrics, accent = p.accent) {
             app.playerPage = if (app.playerPage == PlayerPage.Lyrics) PlayerPage.Cover else PlayerPage.Lyrics
+        }
+    }
+}
+
+@Composable
+internal fun SleepTimerButton(accent: Color, wide: Boolean = false) {
+    val app = LocalApp.current
+    val timer by app.core.sleepTimer.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Box {
+        if (timer.active) {
+            Row(
+                Modifier
+                    .height(if (wide) 28.dp else 36.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.18f))
+                    .hoverable(hover)
+                    .tap { open = true }
+                    .padding(horizontal = if (wide) 8.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(Icons.Default.Bedtime, "Sleep timer: ${timer.label}", Modifier.size(if (wide) 14.dp else 16.dp), tint = accent)
+                Text(
+                    timer.shortLabel,
+                    style = body(if (wide) 11.sp else 12.sp, FontWeight.SemiBold, accent).copy(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                )
+            }
+        } else if (wide) {
+            Box(
+                Modifier.size(28.dp).clip(CircleShape)
+                    .hoverable(hover).tap { open = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.Bedtime, "Sleep timer", Modifier.size(17.dp), tint = if (hovered) Color.White else Ink.secondary)
+            }
+        } else {
+            BarIcon(Icons.Default.Bedtime, "Sleep timer", on = false, accent = accent) { open = true }
+        }
+        androidx.compose.material3.DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = Color(0xFF1C1C21),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Ink.stroke),
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Kicker("Sleep timer", color = if (timer.active) accent else Ink.secondary, size = 9.sp)
+                if (timer.active) {
+                    Text(timer.label, Modifier.padding(top = 2.dp), style = body(13.sp, FontWeight.SemiBold).copy(fontFeatureSettings = "tnum"))
+                }
+            }
+            if (timer.mode == dev.filippo.groove.player.SleepTimerMode.DURATION) {
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text("+10 minutes", style = body(14.sp)) },
+                    onClick = { open = false; app.core.extendSleepTimer(10) },
+                )
+            }
+            dev.filippo.groove.player.SleepTimer.PRESETS_MINUTES.forEach { mins ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text("$mins minutes", style = body(14.sp)) },
+                    onClick = {
+                        open = false
+                        app.core.startSleepTimer(mins)
+                        app.showMessage("Sleep timer set for $mins minutes")
+                    },
+                )
+            }
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("End of track", style = body(14.sp)) },
+                onClick = {
+                    open = false
+                    app.core.startSleepTimerEndOfTrack()
+                    app.showMessage("Playback will stop at the end of this track")
+                },
+            )
+            if (timer.active) {
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text("Turn off", style = body(14.sp, color = Color(0xFFF87171))) },
+                    onClick = {
+                        open = false
+                        app.core.cancelSleepTimer()
+                        app.showMessage("Sleep timer off")
+                    },
+                )
+            }
         }
     }
 }
@@ -691,7 +782,7 @@ private data class LyricSlide(val songId: String, val index: Int, val current: S
 private fun LyricsPeek(song: Song, now: NowPlaying, modifier: Modifier = Modifier) {
     val app = LocalApp.current
     val client = LocalClient.current
-    val lyrics by load(client, song.id, cached = { if (app.core.serverIdOf(song.id) == null) client.cachedLyrics(song) else null }) { app.core.lyrics(song) }
+    val lyrics by load(client, song.id, cached = { app.core.cachedLyrics(song) }) { app.core.lyrics(song) }
     val lines = (lyrics as? Load.Ok)?.value?.let { l -> l.lines.filter { it.value.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { l.synced to it } }
     if (app.playerPage != PlayerPage.Cover) return
     // Fixed height reserves space while lyrics load or change length so the cover never jumps on track change.
@@ -722,7 +813,7 @@ private fun LyricsPeek(song: Song, now: NowPlaying, modifier: Modifier = Modifie
 internal fun BarLyrics(song: Song, now: NowPlaying, modifier: Modifier = Modifier, onOpen: () -> Unit) {
     val app = LocalApp.current
     val client = LocalClient.current
-    val lyrics by load(client, song.id, cached = { if (app.core.serverIdOf(song.id) == null) client.cachedLyrics(song) else null }) { app.core.lyrics(song) }
+    val lyrics by load(client, song.id, cached = { app.core.cachedLyrics(song) }) { app.core.lyrics(song) }
     val l = lyrics
     val list = (l as? Load.Ok)?.value?.lines?.filter { it.value.isNotBlank() }.orEmpty()
     val status = when {
@@ -779,7 +870,7 @@ fun LyricsPane(modifier: Modifier = Modifier) {
     val client = LocalClient.current
     val now by app.core.nowPlaying.collectAsState()
     val song = now.current ?: return
-    val lyrics by load(client, song.id, cached = { if (app.core.serverIdOf(song.id) == null) client.cachedLyrics(song) else null }) { app.core.lyrics(song) }
+    val lyrics by load(client, song.id, cached = { app.core.cachedLyrics(song) }) { app.core.lyrics(song) }
     val position = rememberPosition(now, 300)
     when (val l = lyrics) {
         Load.Loading -> Box(modifier, contentAlignment = Alignment.Center) { Spinner() }

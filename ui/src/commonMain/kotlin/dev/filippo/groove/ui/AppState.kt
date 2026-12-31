@@ -364,6 +364,8 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     var setVolume: ((Float) -> Unit)? = null
     /** Desktop libmpv ReplayGain hook; null on platforms whose audio engine doesn't support ReplayGain. */
     var setReplayGain: ((dev.filippo.groove.player.ReplayGainMode) -> Unit)? = null
+    /** True when Continuity volume reports/controls OS system volume instead of in-app gain. */
+    var systemVolumeControlled = false
     var volume by mutableStateOf(1f)
         private set
 
@@ -378,7 +380,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     fun changeVolume(value: Float) {
         volume = value.coerceIn(0f, 1f)
         setVolume?.invoke(volume)
-        core.reportLocalVolume((volume * 100f).toInt())
+        if (!systemVolumeControlled) core.reportLocalVolume((volume * 100f).toInt())
         core.saveSetting("volume", if (volume == 1f) null else volume.toString())
     }
 
@@ -386,7 +388,7 @@ class AppState(val core: GrooveCore, /** App version (and build), shown under Ab
     fun restoreVolume() {
         volume = core.setting("volume")?.toFloatOrNull() ?: 1f
         setVolume?.invoke(volume)
-        core.reportLocalVolume((volume * 100f).toInt())
+        if (!systemVolumeControlled) core.reportLocalVolume((volume * 100f).toInt())
     }
 
     /** Wide layout's place: tab, library section, page stack and search, for browser-style back and forward. */

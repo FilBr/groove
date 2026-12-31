@@ -329,6 +329,7 @@ class GrooveContinuity internal constructor(
             val st = session.state
             val optimistic = when (command.action) {
                 "toggle" -> st.copy(playing = !st.playing, positionMs = session.positionNow())
+                "pause" -> st.copy(playing = false, positionMs = session.positionNow())
                 "seek" -> st.copy(positionMs = command.value ?: st.positionMs)
                 "shuffle" -> st.copy(shuffle = command.value == 1L)
                 "repeat" -> st.copy(repeat = command.value?.toInt() ?: st.repeat)

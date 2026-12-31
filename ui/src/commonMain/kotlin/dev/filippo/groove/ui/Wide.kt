@@ -594,6 +594,7 @@ private fun WidePlayerBar(app: AppState, now: NowPlaying, song: Song?, modifier:
                 BarToggle(Icons.Default.AllInclusive, "Autoplay similar songs when the queue ends", app.autoplay, accent) {
                     app.setAutoplayEnabled(!app.autoplay)
                 }
+                SleepTimerButton(accent, wide = true)
                 BarToggle(Icons.AutoMirrored.Outlined.FormatListBulleted, "Up next", app.queueOpen, accent) { app.queueOpen = !app.queueOpen }
                 BarDevices(app, accent)
                 BarVolume(app, accent)
@@ -1036,6 +1037,7 @@ private fun WideLyrics(app: AppState, modifier: Modifier) {
                                 app.setAutoplayEnabled(true)
                                 app.showMessage("Starting radio from ${song.title}")
                             }
+                            SleepTimerButton(accent, wide = true)
                             Spacer(Modifier.weight(1f))
                             BarDevices(app, accent)
                             BarVolume(app, accent)

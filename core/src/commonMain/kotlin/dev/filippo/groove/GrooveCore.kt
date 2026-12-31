@@ -1041,11 +1041,28 @@ class GrooveCore internal constructor(
         target.provider.setRating(target.remoteId, rating)
     }
 
+    private val lrcLib = dev.filippo.groove.lyrics.LrcLibClient(http, cache)
+
     @Throws(Exception::class)
     suspend fun lyrics(song: Song): Lyrics? {
         if (demoMode) return DemoFixtures.lyricsFor(song)
-        val target = resolve(song.id) ?: return null
-        return target.provider.lyrics(song.copy(id = target.remoteId))
+        val providerLyrics = resolve(song.id)?.let { target ->
+            runCatching { target.provider.lyrics(song.copy(id = target.remoteId)) }.getOrNull()
+        }
+        if (providerLyrics != null && providerLyrics.lines.isNotEmpty()) return providerLyrics
+        if (_lrclibFallback.value && !offline.value) {
+            lrcLib.fetch(song)?.let { return it }
+        }
+        return providerLyrics
+    }
+
+    /** Cached lyrics without making network calls (checks Subsonic cache and LRCLIB cache). */
+    fun cachedLyrics(song: Song): Lyrics? {
+        if (demoMode) return DemoFixtures.lyricsFor(song)
+        if (serverIdOf(song.id) == null) {
+            client.value?.cachedLyrics(song)?.takeIf { it.lines.isNotEmpty() }?.let { return it }
+        }
+        return if (_lrclibFallback.value) lrcLib.peek(song) else null
     }
 
     var demoMode: Boolean = false
@@ -1227,6 +1244,15 @@ class GrooveCore internal constructor(
     fun setReplayGain(mode: ReplayGainMode) {
         store.write("replayGain", mode.name.takeIf { mode != ReplayGainMode.OFF })
         _replayGain.value = mode
+    }
+
+    private val _lrclibFallback = MutableStateFlow(store.read("lrclibFallback") != "0")
+    /** Fetches synced lyrics from LRCLIB when the music server has none. */
+    val lrclibFallback: StateFlow<Boolean> = _lrclibFallback.asStateFlow()
+
+    fun setLrclibFallback(on: Boolean) {
+        store.write("lrclibFallback", if (on) null else "0")
+        _lrclibFallback.value = on
     }
 
     private val _crossfadeSeconds = MutableStateFlow(
@@ -1784,6 +1810,7 @@ class GrooveCore internal constructor(
         }
         if (changed.any { it.startsWith("ha") }) cast.refresh()
         if ("castHidden" in changed) cast.reloadHidden()
+        if ("lrclibFallback" in changed) _lrclibFallback.value = store.read("lrclibFallback") != "0"
         if (changed.any { it.startsWith("spotify") || it == "youtubeApiKey" }) {
             spotifyApi = null
             scope.launch { directLinks.clear() }
@@ -1940,6 +1967,28 @@ class GrooveCore internal constructor(
         val target = remoteTarget() ?: return
         _continuity.value?.command(target, RemoteCommand("volume", percent.coerceIn(0, 100).toLong()))
     }
+
+    private val sleepTrackKey: StateFlow<String?> = nowPlaying
+        .map { np -> np.current?.let { "${np.index}:${it.id}" } }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    private val sleepTimerController = dev.filippo.groove.player.SleepTimer(
+        scope = scope,
+        trackKey = sleepTrackKey,
+        onPause = { pause() },
+        localVolume = { if (remoteTarget() == null && cast.active.value == null) _localVolume.value else null },
+        setLocalVolume = { pct ->
+            if (remoteTarget() == null && cast.active.value == null) onLocalVolumeSet?.invoke(pct)
+        },
+    )
+
+    val sleepTimer: StateFlow<dev.filippo.groove.player.SleepTimerState> = sleepTimerController.state
+
+    fun startSleepTimer(minutes: Int, fadeOut: Boolean = true) = sleepTimerController.startMinutes(minutes, fadeOut)
+    fun startSleepTimerEndOfTrack() = sleepTimerController.startEndOfTrack()
+    fun extendSleepTimer(minutes: Int) = sleepTimerController.extendMinutes(minutes)
+    fun cancelSleepTimer() = sleepTimerController.cancel()
 
     init {
         engines.setCrossfadeMs(_crossfadeSeconds.value * 1000L)
@@ -2140,6 +2189,7 @@ class GrooveCore internal constructor(
     }
 
     fun toggle() = control(RemoteCommand("toggle")) { player.toggle() }
+    fun pause() = control(RemoteCommand("pause")) { player.pause() }
     fun next() = control(RemoteCommand("next")) { player.next() }
     fun previous() = control(RemoteCommand("previous")) { player.previous() }
     fun seekTo(ms: Long) = control(RemoteCommand("seek", ms)) { player.seekTo(ms) }

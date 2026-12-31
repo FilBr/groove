@@ -92,6 +92,29 @@ public final class AppModel {
         core.updater.cancelDownload()
     }
 
+    public func setLrclibFallback(_ on: Bool) {
+        core.setLrclibFallback(on: on)
+    }
+
+    public func startSleepTimer(minutes: Int) {
+        core.startSleepTimer(minutes: Int32(minutes), fadeOut: true)
+        showToast("Sleep timer set for \(minutes) minutes")
+    }
+
+    public func startSleepTimerEndOfTrack() {
+        core.startSleepTimerEndOfTrack()
+        showToast("Playback will stop at the end of this track")
+    }
+
+    public func extendSleepTimer(minutes: Int) {
+        core.extendSleepTimer(minutes: Int32(minutes))
+    }
+
+    public func cancelSleepTimer() {
+        core.cancelSleepTimer()
+        showToast("Sleep timer off")
+    }
+
     public var outputVolume: Double {
         get {
             if isRemote { return Double(remoteVolume ?? 0) / 100 }
@@ -126,16 +149,25 @@ public final class AppModel {
     }
     public private(set) var scrobbling = true
     public private(set) var crossfadeSeconds = 0
+    public private(set) var lrclibFallback = true
+    public private(set) var sleepTimer = SleepTimerState(mode: .off, remainingMs: 0, totalMs: 0, fadeOut: true)
     public private(set) var mobileQuality: StreamQuality = .original
     public private(set) var downloadsWifiOnly = false
     public private(set) var networkMetered: Bool? = nil
     public private(set) var carStarredOverrides: [String: Bool] = [:]
 
+    #if os(macOS)
+    @ObservationIgnored private let macSystemVolume = MacSystemVolume()
+    #endif
+    @ObservationIgnored private var systemVolumeControlled = false
+
     public var volume: Double = UserDefaults.standard.object(forKey: "volume") as? Double ?? 1 {
         didSet {
             engine.volume = Float(volume)
             UserDefaults.standard.set(volume, forKey: "volume")
-            core.reportLocalVolume(percent: KotlinInt(int: Int32((volume * 100).rounded())))
+            if !systemVolumeControlled {
+                core.reportLocalVolume(percent: KotlinInt(int: Int32((volume * 100).rounded())))
+            }
         }
     }
 
@@ -366,6 +398,8 @@ public final class AppModel {
             watch(core.offlineOnly) { [unowned self] (b: KotlinBoolean?) in offlineOnly = b?.boolValue ?? false },
             watch(core.scrobbling) { [unowned self] (b: KotlinBoolean?) in scrobbling = b?.boolValue ?? true },
             watch(core.crossfadeSeconds) { [unowned self] (v: KotlinInt?) in crossfadeSeconds = v?.intValue ?? 0 },
+            watch(core.lrclibFallback) { [unowned self] (b: KotlinBoolean?) in lrclibFallback = b?.boolValue ?? true },
+            watch(core.sleepTimer) { [unowned self] (s: SleepTimerState?) in if let s { sleepTimer = s } },
             watch(core.mobileQuality) { [unowned self] (q: StreamQuality?) in if let q { mobileQuality = q } },
             watch(core.downloadsWifiOnly) { [unowned self] (b: KotlinBoolean?) in downloadsWifiOnly = b?.boolValue ?? false },
             watch(core.networkMetered) { [unowned self] (b: KotlinBoolean?) in networkMetered = b?.boolValue },
@@ -434,6 +468,38 @@ public final class AppModel {
             }
         }
         engine.volume = Float(volume)
+        #if os(macOS)
+        let initialSysVol = macSystemVolume.currentPercent()
+        systemVolumeControlled = initialSysVol != nil
+        let initialReported = initialSysVol ?? Int((volume * 100).rounded())
+        core.bindLocalVolume(initial: KotlinInt(int: Int32(initialReported))) { [weak self] pct in
+            let target = Int(pct.intValue)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.macSystemVolume.setPercent(target) {
+                    self.systemVolumeControlled = true
+                    if self.volume < 0.99 { self.volume = 1.0 }
+                    self.core.reportLocalVolume(percent: KotlinInt(int: Int32(target)))
+                } else {
+                    self.systemVolumeControlled = false
+                    let next = Double(target) / 100.0
+                    if abs(self.volume - next) > 0.005 { self.volume = next }
+                }
+            }
+        }
+        macSystemVolume.startObserving { [weak self] pct in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let pct {
+                    self.systemVolumeControlled = true
+                    self.core.reportLocalVolume(percent: KotlinInt(int: Int32(pct)))
+                } else {
+                    self.systemVolumeControlled = false
+                    self.core.reportLocalVolume(percent: KotlinInt(int: Int32((self.volume * 100).rounded())))
+                }
+            }
+        }
+        #else
         core.bindLocalVolume(initial: KotlinInt(int: Int32((volume * 100).rounded()))) { [weak self] pct in
             let next = Double(pct.intValue) / 100.0
             Task { @MainActor [weak self] in
@@ -441,6 +507,7 @@ public final class AppModel {
                 self.volume = next
             }
         }
+        #endif
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         lastSystemVolume = session.outputVolume

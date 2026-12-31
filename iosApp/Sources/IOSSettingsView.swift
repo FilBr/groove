@@ -500,6 +500,13 @@ private struct IOSPlaybackSettings: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                Toggle(isOn: Binding(
+                    get: { model.lrclibFallback },
+                    set: { model.setLrclibFallback($0) }
+                )) {
+                    Text("LRCLIB lyrics fallback")
+                    Text("Fetches synced lyrics from LRCLIB when your server has none.")
+                }
             }
 
             Section {

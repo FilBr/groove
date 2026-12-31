@@ -40,6 +40,7 @@ struct PlayerBar: View {
                     help: model.autoplay ? "Autoplay is on: similar songs play when the queue ends" : "Autoplay similar songs when the queue ends",
                     isOn: Binding(get: { model.autoplay }, set: { model.autoplay = $0 })
                 )
+                SleepTimerControl()
                 BarToggle(icon: "list.bullet", help: "Up Next", isOn: $showQueue)
                 DevicePicker()
                 VolumeControl()
@@ -582,6 +583,57 @@ struct DevicePicker: View {
         case "macos": "laptopcomputer"
         default: "desktopcomputer"
         }
+    }
+}
+
+struct SleepTimerControl: View {
+    @Environment(AppModel.self) private var model
+    @State private var hover = false
+
+    var body: some View {
+        let timer = model.sleepTimer
+        Menu {
+            if timer.active {
+                Text("Sleep timer: \(timer.label)")
+                Divider()
+            }
+            if timer.mode == .duration {
+                Button("+10 minutes") { model.extendSleepTimer(minutes: 10) }
+                Divider()
+            }
+            ForEach([15, 30, 45, 60], id: \.self) { mins in
+                Button("\(mins) minutes") { model.startSleepTimer(minutes: mins) }
+            }
+            Button("End of track") { model.startSleepTimerEndOfTrack() }
+            if timer.active {
+                Divider()
+                Button("Turn Off", role: .destructive) { model.cancelSleepTimer() }
+            }
+        } label: {
+            if timer.active {
+                HStack(spacing: 4) {
+                    Image(systemName: "moon.zzz.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(timer.shortLabel)
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                }
+                .foregroundStyle(model.palette.accentColor)
+                .padding(.horizontal, 8)
+                .frame(height: 26)
+                .background(model.palette.accentColor.opacity(0.18), in: Capsule())
+            } else {
+                Image(systemName: "moon.zzz")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(hover ? .white : .secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .onHover { hover = $0 }
+        .help(timer.active ? "Sleep timer: \(timer.label)" : "Sleep timer")
     }
 }
 

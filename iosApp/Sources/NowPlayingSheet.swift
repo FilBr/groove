@@ -621,6 +621,8 @@ struct NowPlayingSheet: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Start Radio")
 
+                IOSSleepTimerButton(compact: compact)
+
                 if isRegular { Spacer() }
 
                 Button {
@@ -667,6 +669,50 @@ struct NowPlayingSheet: View {
             }
             .padding(.horizontal, horizontalPadding)
         }
+    }
+}
+
+private struct IOSSleepTimerButton: View {
+    @Environment(AppModel.self) private var model
+    let compact: Bool
+
+    var body: some View {
+        let timer = model.sleepTimer
+        Menu {
+            if timer.active {
+                Text("Sleep timer: \(timer.label)")
+            }
+            if timer.mode == .duration {
+                Button("+10 minutes") { model.extendSleepTimer(minutes: 10) }
+            }
+            ForEach([15, 30, 45, 60], id: \.self) { mins in
+                Button("\(mins) minutes") { model.startSleepTimer(minutes: mins) }
+            }
+            Button("End of track") { model.startSleepTimerEndOfTrack() }
+            if timer.active {
+                Button("Turn Off", role: .destructive) { model.cancelSleepTimer() }
+            }
+        } label: {
+            if timer.active {
+                HStack(spacing: 4) {
+                    Image(systemName: "moon.zzz.fill")
+                        .font(.caption2.weight(.semibold))
+                    Text(timer.shortLabel)
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                }
+                .foregroundStyle(model.palette.accentColor)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(model.palette.accentColor.opacity(0.18), in: Capsule())
+            } else {
+                Image(systemName: "moon.zzz")
+                    .font(compact ? .body : .title3)
+                    .foregroundStyle(.white.opacity(0.74))
+                    .frame(width: 34, height: 34)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(timer.active ? "Sleep Timer \(timer.label)" : "Sleep Timer")
     }
 }
 

@@ -125,6 +125,14 @@
           "composePattern": "crossfadeSeconds|CrossfadeRow"
         },
         {
+          "id": "lrclibFallback",
+          "platforms": ["macos", "ios", "android", "windows", "linux"],
+          "synced": true,
+          "macPattern": "lrclibFallback|LRCLIB",
+          "iosPattern": "lrclibFallback|LRCLIB",
+          "composePattern": "lrclibFallback|LRCLIB"
+        },
+        {
           "id": "mobileQuality",
           "platforms": ["ios", "android"],
           "phoneOnly": true,

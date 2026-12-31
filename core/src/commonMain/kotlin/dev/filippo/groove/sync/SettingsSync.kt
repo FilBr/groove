@@ -59,7 +59,7 @@ internal val SYNCED_KEYS = listOf(
     "haUrl", "haToken", "haLocalUrl",
     "spotifyClientId", "spotifyClientSecret", "youtubeApiKey",
     "castHidden", "castLeavingHome", "castRememberVolume",
-    "skippedVariants", "variantDisplay", "showMissing",
+    "skippedVariants", "variantDisplay", "showMissing", "lrclibFallback",
 )
 
 /** The Navidrome sign-in, handed over once when a new device is set up, never synced afterwards. */

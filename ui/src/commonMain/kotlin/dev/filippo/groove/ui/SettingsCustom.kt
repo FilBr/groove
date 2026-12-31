@@ -156,6 +156,7 @@ internal fun PlayingSongsGroup() {
     val wide = LocalWide.current
     val scrobbling by core.scrobbling.collectAsState()
     val crossfadeSeconds by core.crossfadeSeconds.collectAsState()
+    val lrclibFallback by core.lrclibFallback.collectAsState()
     val metered by core.networkMetered.collectAsState()
     val mobileQuality by core.mobileQuality.collectAsState()
     val replayGain by core.replayGain.collectAsState()
@@ -176,6 +177,10 @@ internal fun PlayingSongsGroup() {
         }
         RowDivider()
         CrossfadeRow(crossfadeSeconds) { core.setCrossfadeSeconds(it) }
+        RowDivider()
+        ToggleRow("LRCLIB lyrics fallback", "Fetches synced lyrics from LRCLIB when your server has none.", lrclibFallback) {
+            core.setLrclibFallback(it)
+        }
         if (metered != null && !wide) {
             RowDivider()
             ChoiceRow(
@@ -277,6 +282,7 @@ internal fun PlaybackReset() {
     val wide = LocalWide.current
     val scrobbling by core.scrobbling.collectAsState()
     val crossfadeSeconds by core.crossfadeSeconds.collectAsState()
+    val lrclibFallback by core.lrclibFallback.collectAsState()
     val metered by core.networkMetered.collectAsState()
     val mobileQuality by core.mobileQuality.collectAsState()
     val replayGain by core.replayGain.collectAsState()
@@ -285,6 +291,7 @@ internal fun PlaybackReset() {
         app.autoplay ||
         !scrobbling ||
         crossfadeSeconds != 0 ||
+        !lrclibFallback ||
         (metered != null && !wide && mobileQuality != StreamQuality.ORIGINAL) ||
         (app.setReplayGain != null && replayGain != ReplayGainMode.OFF) ||
         core.skippedVariants.isNotEmpty() ||
@@ -294,6 +301,7 @@ internal fun PlaybackReset() {
         app.setAutoplayEnabled(false)
         core.setScrobbling(true)
         core.setCrossfadeSeconds(0)
+        core.setLrclibFallback(true)
         if (metered != null && !wide) core.setMobileQuality(StreamQuality.ORIGINAL)
         if (app.setReplayGain != null) {
             core.setReplayGain(ReplayGainMode.OFF)

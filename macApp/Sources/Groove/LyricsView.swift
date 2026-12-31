@@ -342,6 +342,7 @@ struct LyricsView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Start radio from this song")
+                SleepTimerControl()
                 Spacer()
                 DevicePicker()
                 VolumeControl()
